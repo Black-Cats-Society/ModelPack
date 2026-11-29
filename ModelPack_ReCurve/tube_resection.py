@@ -1442,7 +1442,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             title = "Region Select" if label == "Region" else label
             button.setToolTip(title + "\n" + button.toolTip())
         self._layout_selection_actions(docked=False)
-        layout.addWidget(self.selection_panel,panel_row,0,1,2)
+        layout.addWidget(self.selection_panel, panel_row + 1, 0, 1, 2)
         self.selection_panel.hide()
         self._selection_compact_size = None
         self.hard_edge_panel = QtWidgets.QWidget(self)
@@ -1475,11 +1475,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         group_tools(self, buttons_data)
 
     def _run_tool(self, name, command):
-        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP'):return command()
+        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'Select'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
-                "UnBevel":"unbevel","Select":"selection","Plane Deform":"linear_shift",
+                "UnBevel":"unbevel","Plane Deform":"linear_shift",
                 "Hard Edges":"hard_edges","Mirror Cut":"mirror_cut","Mirror Dup":"mirror_dup",
                 "Reset Tube":"reset_tube","Edge Flow":"edge_flow","Make Planar":"make_planar"}.get(name)
         if kind in ('mirror_cut','mirror_dup','reset_tube'):return command()
@@ -1536,10 +1536,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self.unbevel_panel.hide();self.layout().activate()
                 if self._unbevel_compact_size is not None:self.resize(self._unbevel_compact_size)
                 self._unbevel_compact_size = None
-            if kind!="selection" and not self.selection_panel.isHidden():
-                self._set_selection_panel_visible(False);self.layout().activate()
-                if self._selection_compact_size is not None:self.resize(self._selection_compact_size)
-                self._selection_compact_size = None
             self._active_tool = kind
         finally:self._changing_tool = False
 
@@ -2032,7 +2028,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._selection_palette = None
         host.hide()
         self.selection_panel.setParent(self)
-        self.layout().addWidget(self.selection_panel, self._panel_row, 0, 1, 2)
+        self.layout().addWidget(self.selection_panel, self._panel_row + 1, 0, 1, 2)
         self.selection_panel.layout().setContentsMargins(0, 5, 0, 0)
         self.selection_skip.setMinimumWidth(0)
         self.selection_skip.setMaximumWidth(16777215)
@@ -2040,18 +2036,19 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         host.deleteLater()
 
     def tool_selection(self):
-        self._prepare_tool("selection")
         showing = self.selection_panel.isHidden()
         if showing:
-            cmds.setToolTo("selectSuperContext")
             self._selection_compact_size = QtCore.QSize(self.size())
-        else:
+        elif self._active_tool == "selection":
             selection_ui.shutdown()
             self._active_tool = None
-        self._set_selection_panel_visible(showing);self.layout().activate()
-        if showing:self.resize(self.width(),max(self.height(),self.sizeHint().height()))
+        self._set_selection_panel_visible(showing)
+        self.layout().activate()
+        if showing:
+            self.resize(self.size().expandedTo(self.sizeHint()))
         elif self._selection_compact_size is not None:
-            self.resize(self._selection_compact_size);self._selection_compact_size = None
+            self.resize(self.width(), max(self._selection_compact_size.height(), self.sizeHint().height()))
+            self._selection_compact_size = None
         self._sync_slide_button()
 
     def tool_selection_region(self):
@@ -2066,7 +2063,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def tool_selection_path(self):
         self._prepare_tool('selection')
-        if self.selection_panel.isHidden():self.tool_selection()
+        if self.selection_panel.isHidden():
+            self.tool_selection()
         result=selection_ui.toggle_path(self);self._sync_slide_button()
         return result
 
