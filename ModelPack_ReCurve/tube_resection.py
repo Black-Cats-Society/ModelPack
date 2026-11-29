@@ -1415,7 +1415,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             button.setAccessibleName(label)
             button.setIcon(selection_icon(label))
             button.setIconSize(QtCore.QSize(24, 24))
-            button.setMinimumHeight(34)
+            button.setFixedSize(38, 38)
+            button.setStyleSheet("QPushButton { min-height: 36px; max-height: 36px; padding: 0; }")
             button.setFocusPolicy(QtCore.Qt.NoFocus)
             button.clicked.connect(command)
             self.selection_actions[label] = button
@@ -1796,6 +1797,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._sync_slide_button()
 
     def _sync_slide_button(self):
+        self._position_selection_palette()
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
             return
@@ -1970,51 +1972,66 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _set_selection_panel_visible(self, visible):
         panel = self.selection_panel
         if visible and getattr(self, '_dock_scroll', None) is not None:
-            try:
-                self._dock_selection_panel()
-            except RuntimeError:
-                self._undock_selection_panel()
+            self._attach_selection_palette()
         elif not visible:
             panel.hide()
-            self._undock_selection_panel()
+            self._detach_selection_palette()
         panel.setVisible(visible)
+        self._position_selection_palette()
 
-    def _dock_selection_panel(self):
-        import maya.OpenMayaUI as mui
-        from shiboken6 import wrapInstance
-
-        if getattr(self, '_selection_dock_open', False):
+    def _attach_selection_palette(self):
+        if getattr(self, '_selection_palette', None) is not None:
             return
-
-        def on_close(*_):
-            if self._selection_dock_open and not getattr(self, '_model_pack_closed', False):
-                self.tool_selection()
-
-        self._selection_dock_open = True
-        cmds.workspaceControl(SELECTION_DOCK_NAME, label='Select', retain=False,
-                              initialWidth=70, minimumWidth=60,
-                              dockToControl=(DOCK_NAME, 'left'), closeCommand=on_close)
-        pointer = mui.MQtUtil.findControl(SELECTION_DOCK_NAME)
-        if not pointer:
-            raise RuntimeError('Maya did not create the Select workspace control.')
-        host = wrapInstance(int(pointer), QtWidgets.QWidget)
-        layout = host.layout() or QtWidgets.QVBoxLayout(host)
-        layout.setContentsMargins(4, 0, 4, 4)
-        layout.setAlignment(QtCore.Qt.AlignBottom)
-        self.selection_panel.setStyleSheet(self.styleSheet())
+        host = QtWidgets.QFrame(self._dock_scroll.window())
+        host.setObjectName('modelPackSelectionPalette')
+        host.setStyleSheet(self.styleSheet() + """
+            QFrame#modelPackSelectionPalette {
+                background: #282b30; border: 1px solid #464b53; border-radius: 6px;
+            }
+            QFrame#modelPackSelectionPalette QSpinBox { padding: 2px; }
+        """)
+        host.setFocusPolicy(QtCore.Qt.NoFocus)
+        layout = QtWidgets.QVBoxLayout(host)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
         layout.addWidget(self.selection_panel)
+        self._selection_palette = host
+        self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
+        self.selection_skip.setFixedWidth(44)
         self._layout_selection_actions(docked=True)
 
-    def _undock_selection_panel(self):
-        if not getattr(self, '_selection_dock_open', False):
+    def _position_selection_palette(self):
+        host = getattr(self, '_selection_palette', None)
+        if host is None:
             return
-        self._selection_dock_open = False
+        anchor = self._dock_scroll
+        visible = anchor.isVisible() and self.isVisible() and not self.selection_panel.isHidden()
+        if visible:
+            host.adjustSize()
+            corner = host.parentWidget().mapFromGlobal(
+                anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
+            )
+            host.move(max(0, corner.x() - host.width() - 6),
+                      max(0, corner.y() - host.height() - 6))
+            if host.isHidden():
+                host.show()
+                host.raise_()
+        else:
+            host.hide()
+
+    def _detach_selection_palette(self):
+        host = getattr(self, '_selection_palette', None)
+        if host is None:
+            return
+        self._selection_palette = None
+        host.hide()
         self.selection_panel.setParent(self)
-        self.selection_panel.setStyleSheet('')
         self.layout().addWidget(self.selection_panel, self._panel_row, 0, 1, 2)
+        self.selection_panel.layout().setContentsMargins(0, 5, 0, 0)
+        self.selection_skip.setMinimumWidth(0)
+        self.selection_skip.setMaximumWidth(16777215)
         self._layout_selection_actions(docked=False)
-        if cmds.workspaceControl(SELECTION_DOCK_NAME, exists=True):
-            cmds.deleteUI(SELECTION_DOCK_NAME)
+        host.deleteLater()
 
     def tool_selection(self):
         self._prepare_tool("selection")
@@ -2476,7 +2493,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
 
 DOCK_NAME = 'ModelPackWorkspaceControl'
-SELECTION_DOCK_NAME = 'ModelPackSelectionWorkspaceControl'
 
 
 def close_toolbox():
@@ -2552,7 +2568,7 @@ def show_floating_toolbox(panel):
     scroll = panel._dock_scroll
     if scroll is not None:
         selection_visible = not panel.selection_panel.isHidden()
-        panel._undock_selection_panel()
+        panel._detach_selection_palette()
         panel.selection_panel.setVisible(selection_visible)
         scroll.takeWidget()
         panel._dock_scroll = None

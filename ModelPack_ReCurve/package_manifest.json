@@ -1,6 +1,6 @@
 {
   "product": "Model Pack + ReCurve + Fast Draft",
-  "version": "0.1.157-recurve-fastdraft",
+  "version": "0.1.158-recurve-fastdraft",
   "recurve_version": "0.8.5",
   "recurve_model_pack_build": "0.1.3",
   "tested_platform": "Windows / Autodesk Maya 2027",
@@ -10,7 +10,7 @@
     "INSTALL_EN.txt": "411b325994500167fa694b114bc7d85d2eefc47d895ffb8b4ab21bfb9e532410",
     "INSTALL_RU.txt": "cf219d43204cb927704478010a0834d04e7ad62b5026c688fa95fc0ca6781a1a",
     "MERGE_NOTES_RU.md": "0ea7aeb68d1970411d38336146919d62f157efdf7e68fe6f5691fed10104168e",
-    "README.md": "f30388986ab7d271e8a462c2494a5bf512e53782a47eac78f1cd5acda9e4bce6",
+    "README.md": "51f74b3c56235679e897781fde221ab81932e71c1fe8c609ecc9f7908f6abb1e",
     "THIRD_PARTY_NOTICES.md": "e4f3e89feeed94bd19bf68d68cc6978706dd804c6549226f697ae6444b8dbca6",
     "UPSTREAM_README_RU.md": "6abd9c29c0f7b63d96ce208260a08969aae0fa52f563d6714aa25d2049b46be3",
     "VALIDATION.md": "5d24b6eb0ed616a727f4074d444774a8f52e9797a3a7cd23567c8b910873e633",
@@ -62,7 +62,7 @@
     "icons/surface_fit.svg": "17aa373cf3ea796eb1c2477d06f13ba3b5f23014e5fa39f48e6136246f4112a3",
     "icons/triangles.svg": "539221f371f94fcabc41b37e4a32404303d938536f291e7249abc7e45c86e781",
     "icons/unbevel.svg": "9913b5e2d62b41c84b662a80e7cfc0a3e16bbd1ac18c5396889a9f885c409197",
-    "install_model_pack.py": "46f543966003ad758fc740cf9f87800202b530d4b4345d75b9ce25ea77f9a870",
+    "install_model_pack.py": "48f4a39c85bc92174d58af62cd583d1c640ae193eada932bee85278f2e763413",
     "install_recurve.py": "731de97bd4934dbc3ffc21923429bc1184d18504254fe3f6ff4611b20663321e",
     "launch_model_pack.py": "79ef38f317003b61c61dbd77b7504de17ceae3816d1fc3c7365f8c5caac8427b",
     "model_pack_auto_merge.py": "ed309eae50d8238edad661733da7428ff7aebaef34f833cd8ee6e87557d40a50",
@@ -192,7 +192,7 @@
     "slide_for_maya/edit_session.py": "4e685f3f7d7e165d5adb430ab13086849ee8b0a23d5759db7a9767d3be1ea9f9",
     "slide_for_maya/multiple.py": "803c8531b5843c7afd7f7037efa7e7d51e65b23004d0f6ab0b273446a8959917",
     "slide_for_maya/ui.py": "3d45649920c0d6fb6ca9f9b55439f0d2b8be09f96d55836bbcffbe2b887a1c9a",
-    "tube_resection.py": "b3033a63cb0664c21641cc2ff54dfbebce1a5a84f34b76d167e8a1c5811e19d8"
+    "tube_resection.py": "6b059aee2c5086eeee6522d19394e00df58021ab561cf693546ebd876d2ca21e"
   },
   "fast_draft_version": "0.1.3 (embedded host, cylinder sections, soft walls and editable cap history)",
   "surface_fit_version": "0.1.10",
