@@ -1,6 +1,7 @@
 """Apply explicitly published local Model Pack builds when Maya is idle."""
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parent
 STATE = ROOT.parent / '.modelpack_updates'
 REQUEST = STATE / 'request.json'
 _SERVICE = None
+_INSTALL_LOCK = ROOT.parent / '.modelpack_install.lock'
 
 
 def write_json(path, data):
@@ -47,6 +49,30 @@ def source_path():
             if package.__spec__ is not None:
                 package.__spec__.submodule_search_locations = package.__path__
     importlib.invalidate_caches()
+
+
+def _recovery_pending():
+    if _INSTALL_LOCK.exists():return True
+    try:return any(ROOT.parent.glob('.modelpack-install-*'))
+    except OSError:return True  # Cannot prove clean: attempt recovery, fail closed.
+
+
+def _recover_before_package():
+    """Repair an interrupted release swap before package code or the UI starts.
+
+    The loader plugin runs this even earlier; this covers manual shelf
+    commands, an old already-loaded plugin, and bridge.startup().
+    """
+    if not _recovery_pending():return []
+    installer = ROOT / 'model_pack_release_install.py'
+    if not installer.is_file():
+        raise RuntimeError('Model Pack update recovery is needed but '
+                           + str(installer) + ' is missing.')
+    spec = importlib.util.spec_from_file_location(
+        '_model_pack_release_install_bridge', str(installer))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.recover_at_startup(ROOT)
 
 
 def windows():
@@ -109,6 +135,7 @@ def repair_shelves(save=False):
 
 def open_toolbox():
     source_path()
+    _recover_before_package()
     start()
     if busy_reason():return  # An open live tool retains its current geometry/session.
     module = importlib.import_module('launch_model_pack')
@@ -118,6 +145,7 @@ def open_toolbox():
 def install():
     """One-time native installation; requires permission to write Maya preferences."""
     from maya import cmds
+    _recover_before_package()
     source_path()
     installer = importlib.import_module('install_model_pack')
     importlib.reload(installer).validate_package(ROOT)
@@ -202,6 +230,7 @@ def start():
 
 def startup():
     source_path()
+    _recover_before_package()
     repair_shelves(save=False)
     return start()
 

@@ -966,7 +966,7 @@ class ResectMenuWidget(QtWidgets.QWidget):
 # --------------------------------------------------------------------------- #
 #  MAIN TOOLBOX UI
 # --------------------------------------------------------------------------- #
-from model_pack_theme import Dialog as ModelPackDialog
+from model_pack_theme import Dialog as ModelPackDialog, set_docked
 
 
 class ModelPackToolbox(ToolPanels,ModelPackDialog):
@@ -1146,6 +1146,12 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         finally:
             menu.deleteLater()
 
+    def _toggle_window_mode(self):
+        self._requested_window_mode = (WINDOW_FLOATING if self._dock_scroll is not None
+                                       else WINDOW_DOCKED)
+        # Reparent after the button event completes, never during an active edit.
+        self._window_mode_timer.start(0)
+
     def _window_mode_busy(self):
         app = QtWidgets.QApplication
         drag = getattr(app.instance(), '_model_pack_parameter_drag', None)
@@ -1184,7 +1190,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(6)
         from model_pack_theme import TitleBar
-        self._title_bar = TitleBar(self, self._open_settings)
+        self._title_bar = TitleBar(self, lambda: self._check_for_update(manual=True), self._toggle_window_mode)
         layout.addWidget(self._title_bar, 0, 0, 1, 2)
 
         self.icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
@@ -2470,6 +2476,7 @@ def show_docked_toolbox(panel):
     scroll.setWidget(panel)
     panel._dock_scroll = scroll
     panel.show()
+    set_docked(panel, True)
 
 
 def show_floating_toolbox(panel):
@@ -2487,15 +2494,22 @@ def show_floating_toolbox(panel):
             panel._dock_scroll = scroll
             panel.show()
             raise
-    panel.setParent(get_maya_main_window(), panel._floating_flags)
+    maya_window = get_maya_main_window()
+    panel.setParent(maya_window, panel._floating_flags)
     panel.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
     panel.layout().setAlignment(QtCore.Qt.Alignment())
     panel._title_bar.set_docked(False)
     if panel._floating_geometry is not None:
-        panel.setGeometry(panel._floating_geometry)
+        panel.resize(panel._floating_geometry.size())
     else:
         panel.adjustSize()
     panel.show()
+    screen = maya_window.screen() if maya_window is not None else panel.screen()
+    if screen is not None:
+        bounds = screen.availableGeometry()
+        panel.move(bounds.x() + max(0, (bounds.width() - panel.width()) // 2),
+                   bounds.y() + max(0, (bounds.height() - panel.height()) // 2))
+    set_docked(panel, False)
 
 
 def _show_toolbox_window(panel):

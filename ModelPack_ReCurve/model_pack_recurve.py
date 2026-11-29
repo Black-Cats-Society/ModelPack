@@ -89,10 +89,10 @@ class CountField(QtWidgets.QFrame):
         super().__init__(parent)
         self.setObjectName('recurveCountField')
         self.setStyleSheet('''
-            QFrame#recurveCountField {background:#393d43;border:1px solid #464b53;border-radius:9px;}
+            QFrame#recurveCountField {background:#3b3b3b;border:1px solid #4b4b4b;border-radius:9px;}
             QFrame#recurveCountField QSpinBox {background:transparent;border:none;padding:0;min-height:0;font-size:14px;}
             QFrame#recurveCountField QToolButton {background:transparent;border:none;padding:0;min-height:0;border-radius:5px;}
-            QFrame#recurveCountField QToolButton:hover {background:#454a51;}
+            QFrame#recurveCountField QToolButton:hover {background:#484848;}
         ''')
         self.setMinimumHeight(34)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)

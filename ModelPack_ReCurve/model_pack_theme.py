@@ -6,69 +6,75 @@ class Dialog(QtWidgets.QDialog):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor('#353940'), 1))
-        painter.setBrush(QtGui.QColor('#282b30'))
-        painter.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 13, 13)
+        painter.setPen(QtGui.QPen(QtGui.QColor('#3a3a3a'), 1))
+        painter.setBrush(QtGui.QColor('#2b2b2b'))
+        frame = QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        if getattr(self, '_model_pack_docked', False):
+            # A dock owns the whole tab rectangle; rounded corners would leak it.
+            painter.drawRect(frame)
+        else:
+            painter.drawRoundedRect(frame, 13, 13)
         painter.end()
 
 
 STYLE = """
-QDialog { background: #282b30; border: 1px solid #353940; border-radius: 13px; }
-QWidget { color: #f1f2f3; font-family: 'Segoe UI'; font-size: 12px; }
+QDialog { background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: 13px; }
+QWidget { color: #f1f1f1; font-family: 'Segoe UI'; font-size: 12px; }
 QLabel { background: transparent; border: none; }
 QPushButton, QToolButton {
-    background: #393d43; border: 1px solid #464b53; border-radius: 9px;
+    background: #3b3b3b; border: 1px solid #4b4b4b; border-radius: 9px;
     padding: 5px 9px; min-height: 20px;
 }
-QPushButton:hover, QToolButton:hover { background: #454a51; border-color: #68717a; }
-QPushButton:pressed, QToolButton:pressed { background: #30353a; }
+QPushButton:hover, QToolButton:hover { background: #484848; border-color: #6d6d6d; }
+QPushButton:pressed, QToolButton:pressed { background: #333333; }
 QPushButton:checked, QPushButton[primary="true"] {
-    background: #d3e4dd; color: #202c32; border-color: #d3e4dd;
+    background: #d3e4dd; color: #2a2a2a; border-color: #d3e4dd;
 }
 QPushButton:checked:hover, QPushButton[primary="true"]:hover { background: #e1eee8; }
-QPushButton#modelPackTool { background:#353b41; border-color:#464e50; border-radius:6px; }
-QPushButton#modelPackTool:hover { background:#40484b; border-color:#75867e; }
+QPushButton#modelPackTool { background:#3b3b3b; border-color:#4b4b4b; border-radius:6px; }
+QPushButton#modelPackTool:hover { background:#454545; border-color:#75867e; }
 QPushButton#modelPackTool:checked { background:#3c514a; border-color:#779786; color:#e5e9e7; }
 QPushButton#modelPackTool:checked:hover { background:#465b53; }
-QWidget#modelPackOffsetSettings QSlider::groove:horizontal, QGroupBox#modelPackNonplanarHP QSlider::groove:horizontal { height:4px; background:#444e53; border-radius:2px; }
+QWidget#modelPackOffsetSettings QSlider::groove:horizontal, QGroupBox#modelPackNonplanarHP QSlider::groove:horizontal { height:4px; background:#4b4b4b; border-radius:2px; }
 QWidget#modelPackOffsetSettings QSlider::sub-page:horizontal, QGroupBox#modelPackNonplanarHP QSlider::sub-page:horizontal { background:#779786; border-radius:2px; }
 QWidget#modelPackOffsetSettings QSlider::handle:horizontal, QGroupBox#modelPackNonplanarHP QSlider::handle:horizontal { width:9px; margin:-4px 0; background:#d3e4dd; border-radius:3px; }
-QWidget#modelPackOffsetSettings QSlider::handle:horizontal:disabled { background:#626b72; }
-QWidget#modelPackOffsetSettings QSlider::sub-page:horizontal:disabled { background:#4c565a; }
-QPushButton:disabled { color: #797f87; background: #303339; border-color: #3b3f45; }
+QWidget#modelPackOffsetSettings QSlider::handle:horizontal:disabled { background:#676767; }
+QWidget#modelPackOffsetSettings QSlider::sub-page:horizontal:disabled { background:#505050; }
+QPushButton:disabled { color: #7d7d7d; background: #333333; border-color: #3e3e3e; }
 QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit {
-    background: #393d43; color: #f1f2f3; border: 1px solid #464b53;
+    background: #3b3b3b; color: #f1f1f1; border: 1px solid #4b4b4b;
     border-radius: 9px; padding: 5px 8px; min-height: 20px;
-    selection-background-color: #d3e4dd; selection-color: #202c32;
+    selection-background-color: #d3e4dd; selection-color: #2a2a2a;
 }
 QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QLineEdit:focus { border-color: #a6c7bb; }
 QSpinBox::up-button, QDoubleSpinBox::up-button { width: 19px; border: none; }
 QSpinBox::down-button, QDoubleSpinBox::down-button { width: 19px; border: none; }
-QGroupBox { border: 1px solid #464b53; border-radius: 9px; margin-top: 10px; padding: 9px; }
+QGroupBox { border: 1px solid #4b4b4b; border-radius: 9px; margin-top: 10px; padding: 9px; }
 QGroupBox::title { subcontrol-origin: margin; left: 9px; padding: 0 4px; }
-QListWidget { background: #30343a; border: 1px solid #464b53; border-radius: 9px; padding: 4px; }
+QListWidget { background: #333333; border: 1px solid #4b4b4b; border-radius: 9px; padding: 4px; }
 QListWidget::item { padding: 5px; border-radius: 4px; }
-QListWidget::item:selected { background: #d3e4dd; color: #202c32; }
+QListWidget::item:selected { background: #d3e4dd; color: #2a2a2a; }
 QCheckBox { spacing: 7px; background: transparent; }
-QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #69717a; border-radius: 4px; background: #393d43; }
+QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #6d6d6d; border-radius: 4px; background: #3b3b3b; }
 QCheckBox::indicator:checked { background: #d3e4dd; border-color: #d3e4dd; }
-QMenu { background: #282b30; border: 1px solid #464b53; padding: 6px; }
+QMenu { background: #2b2b2b; border: 1px solid #4b4b4b; padding: 6px; }
 QMenu::item { padding: 6px 20px; border-radius: 5px; }
-QMenu::item:selected { background: #454a51; }
-QMenu::separator { height: 1px; background: #464b53; margin: 5px; }
-QToolTip { background: #282b30; color: #e5e9ed; border: 1px solid #555e66; padding: 5px; }
+QMenu::item:selected { background: #484848; }
+QMenu::separator { height: 1px; background: #4b4b4b; margin: 5px; }
+QToolTip { background: #2b2b2b; color: #e9e9e9; border: 1px solid #5a5a5a; padding: 5px; }
 QFrame#modelPackHeader { background: transparent; border: none; }
 QLabel#modelPackTitle { font-size: 15px; }
-QPushButton#modelPackClose { background: transparent; color: #a3aab4; border: none; font-size: 20px; padding: 0; min-height: 24px; }
-QPushButton#modelPackClose:hover { color: white; background: #454a51; }
-QToolButton#modelPackSettings { background: transparent; border: none; padding: 0; min-height: 24px; }
-QToolButton#modelPackSettings:hover, QToolButton#modelPackSettings:pressed { background: #454a51; }
+QPushButton#modelPackClose { background: transparent; color: #a8a8a8; border: none; font-size: 20px; padding: 0; min-height: 24px; }
+QPushButton#modelPackClose:hover { color: white; background: #484848; }
+QToolButton#modelPackUpdate, QToolButton#modelPackWindowMode { background: transparent; border: none; padding: 0; min-height: 24px; }
+QToolButton#modelPackUpdate:hover, QToolButton#modelPackUpdate:pressed,
+QToolButton#modelPackWindowMode:hover, QToolButton#modelPackWindowMode:pressed { background: #484848; }
 """
 
 
 class TitleBar(QtWidgets.QFrame):
     """A compact title bar that can drag and close a floating window."""
-    def __init__(self, window, open_settings=None):
+    def __init__(self, window, check_updates=None, toggle_window_mode=None):
         super().__init__(window)
         self.setObjectName('modelPackHeader')
         self._window = window
@@ -80,17 +86,20 @@ class TitleBar(QtWidgets.QFrame):
         title.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         layout.addWidget(title)
         layout.addStretch()
-        if open_settings is not None:
-            from model_pack_tool_icons import settings_icon
-            settings = QtWidgets.QToolButton(self)
-            settings.setObjectName('modelPackSettings')
-            settings.setAccessibleName('Model Pack Settings')
-            settings.setToolTip('Model Pack Settings')
-            settings.setFixedSize(24, 24)
-            settings.setIconSize(QtCore.QSize(18, 18))
-            settings.setIcon(settings_icon())
-            settings.clicked.connect(lambda checked=False: open_settings(settings))
-            layout.addWidget(settings)
+        from model_pack_tool_icons import icon
+        for name, tooltip, callback in (('_update', 'Check for Update', check_updates),
+                                        ('_window_mode', 'Docked / Floating', toggle_window_mode)):
+            if callback is None:
+                continue
+            button = QtWidgets.QToolButton(self)
+            button.setObjectName('modelPackUpdate' if name == '_update' else 'modelPackWindowMode')
+            button.setAccessibleName(tooltip)
+            button.setToolTip(tooltip)
+            button.setFixedSize(24, 24)
+            button.setIconSize(QtCore.QSize(18, 18))
+            button.setIcon(icon(name))
+            button.clicked.connect(lambda checked=False, action=callback: action())
+            layout.addWidget(button)
         close = QtWidgets.QPushButton('\u00d7', self)
         close.setObjectName('modelPackClose')
         close.setFixedSize(24, 24)
@@ -284,6 +293,12 @@ class ParameterDrag(QtCore.QObject):
                     obj.grabMouse()
                     return True
         return False
+
+
+def set_docked(window, docked):
+    """Docked panels fill their tab; floating windows keep the rounded frame."""
+    window._model_pack_docked = bool(docked)
+    window.update()
 
 
 def apply(window):
