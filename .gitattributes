@@ -1,1 +1,2 @@
-* -text
+# Release manifests hash exact on-disk bytes; keep Maya package files byte-identical.
+ModelPack_ReCurve/** -text
