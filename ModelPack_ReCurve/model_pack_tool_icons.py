@@ -3,21 +3,27 @@ from PySide6 import QtCore,QtGui,QtWidgets,QtSvg
 
 GROUPS={
  'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP'),
- 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Edge Flow','Auto Merge','Select','ExtrudeX','Crease','Make Planar'),
- 'Curves':('ReSegments','Control Curve','Pencil Curve','Reset Tube','Curve Editor','Intersect Curve'),
- 'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Curve Mesh','Floater Pattern')}
+ 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar'),
+ 'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
+ 'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
 def settings_icon():
     return icon('_settings')
 
 
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
+    'Region': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/>',
+    'Path': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 3v14h14" stroke-width="2.7"/>',
+    'Grow': '<path d="M8 3h8v18H8z" fill="currentColor" stroke="none"/><path d="M8 7h8M8 17h8" stroke="#353b41" stroke-width="1"/><path d="m5 8-3 4 3 4m14-8 3 4-3 4" stroke-width="2"/>',
+    'Shrink': '<path d="M8 3h8v18H8z" opacity=".55"/><path d="M8 7h8v10H8z" fill="currentColor" stroke="none"/><path d="m2 8 3 4-3 4m20-8-3 4 3 4" stroke-width="2"/>',
+    'Along Loop': '<path d="M12 2l7 3 3 7-3 7-7 3-7-3-3-7 3-7zM12 7l3.5 1.5L17 12l-1.5 3.5L12 17l-3.5-1.5L7 12l1.5-3.5z" opacity=".68"/><path d="M5 5l7-3v5L8.5 8.5zM19 5l3 7h-5l-1.5-3.5zM19 19l-7 3v-5l3.5-1.5zM5 19l-3-7h5l1.5 3.5z" fill="currentColor" stroke="none"/>',
+    'Across Ring': '<path d="M12 2l6 2 4 5v6l-4 5-6 2-6-2-4-5V9l4-5zM12 2v20M6 4 4 12l2 8m12-16 2 8-2 8" opacity=".68"/><path d="M6 4h12l1 3H5zm-2 6h16v4H4zm1 7h14l-1 3H6z" fill="currentColor" stroke="none"/>',
     '_settings': '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6" stroke-width="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
 'Clean History': '<path d="M5 5h14v16H5zM3 3h18M9 8v9m6-9v9"/>',
 'ExtrudeX': '<path d="M3 14l9 5 9-5-9-5zM12 9V2m-3 3 3-3 3 3"/>',
-'Crease': '<path d="M3 18l9-12 9 12M5 20l7-9 7 9"/>',
+'Crease': '<path d="M2.5 8.5 4.5 17 8.5 21h7l4-4 2-8.5M7 11.5 8.5 21m8.5-9.5L15.5 21"/><path d="M4.5 5.5 21.5 8.5M15 3.5l-8 8" stroke-width="0.8" opacity=".55"/><path d="M2.5 8.5 4.5 5.5 9 3.5h6l4.5 2 2 3-4.5 3H7Z" stroke-width="2.4"/>',
 'Make Planar': '<path d="M2 17h20M5 4v9m7-9v9m7-9v9M3 11l2 2 2-2m3 0 2 2 2-2m3 0 2 2 2-2"/>',
 'Nonplanar HP': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
 'Curve Editor': '<path d="M3 19C4 3 20 21 21 5M2 18h3v3H2zM19 3h3v3h-3z"/>',

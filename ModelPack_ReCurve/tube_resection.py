@@ -1400,18 +1400,25 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.selection_panel.setObjectName("selectionActions")
         selection_layout = QtWidgets.QGridLayout(self.selection_panel)
         selection_layout.setContentsMargins(0,5,0,0)
-        commands = (('Region',self.tool_selection_region,0,0,1),
-                    ("Path",self.tool_selection_path,0,1,1),
-                    ("Grow",lambda:self.tool_selection_grow(),1,0,1),
-                    ("Shrink",lambda:self.tool_selection_grow(shrink=True),1,1,1),
-                    ('Along Loop',lambda:self.tool_selection_periodic(),2,0,1),
-                    ('Across Ring',lambda:self.tool_selection_periodic(across=True),2,1,1))
+        from model_pack_tool_icons import icon as selection_icon
+        commands = (
+            ('Region', self.tool_selection_region),
+            ('Path', self.tool_selection_path),
+            ('Grow', lambda: self.tool_selection_grow()),
+            ('Shrink', lambda: self.tool_selection_grow(shrink=True)),
+            ('Along Loop', lambda: self.tool_selection_periodic()),
+            ('Across Ring', lambda: self.tool_selection_periodic(across=True)),
+        )
         self.selection_actions = {}
-        for label,command,row,col,span in commands:
-            button = QtWidgets.QPushButton(label,self.selection_panel)
-            button.setMinimumHeight(32);button.clicked.connect(command)
+        for label, command in commands:
+            button = QtWidgets.QPushButton(self.selection_panel)
+            button.setAccessibleName(label)
+            button.setIcon(selection_icon(label))
+            button.setIconSize(QtCore.QSize(24, 24))
+            button.setMinimumHeight(34)
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.clicked.connect(command)
             self.selection_actions[label] = button
-            selection_layout.addWidget(button,row,col,1,span)
         self.selection_actions['Region'].setCheckable(True)
         self.selection_actions['Region'].setToolTip("Выделите контур полигонами и кликните внутри. Shift сохраняет контур.")
         self.selection_actions['Path'].setCheckable(True)
@@ -1422,17 +1429,18 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self.selection_actions[label].setToolTip("Без модификаторов — Maya · Ctrl — широкое направление · Shift — узкое.")
         for label in ('Along Loop','Across Ring'):
             self.selection_actions[label].setToolTip("Повторить группу полигонов, рёбер или вершин целиком с заданным пропуском. Вершины следуют двум направлениям сетки четырёхугольников; рёбра — вдоль петли/поперёк кольца.")
-        skip_row = QtWidgets.QWidget(self.selection_panel)
-        skip_layout = QtWidgets.QHBoxLayout(skip_row)
-        skip_layout.setContentsMargins(0,0,0,0)
-        skip_layout.addWidget(QtWidgets.QLabel("Пропускать элементов",skip_row))
-        self.selection_skip = QtWidgets.QSpinBox(skip_row)
-        self.selection_skip.setRange(0,1000)
+        self.selection_skip = QtWidgets.QSpinBox(self.selection_panel)
+        self.selection_skip.setAccessibleName("Пропускать элементов")
+        self.selection_skip.setRange(0, 1000)
         self.selection_skip.setValue(int(cmds.optionVar(q="ModelPack_SelectionSkip")))
-        self.selection_skip.setToolTip("Сколько компонентов пропускать между целыми группами. 0 — без промежутка. Один компонент: 1 — каждый второй, 2 — каждый третий.")
-        self.selection_skip.valueChanged.connect(lambda value:cmds.optionVar(intValue=("ModelPack_SelectionSkip",value)))
-        skip_layout.addWidget(self.selection_skip)
-        selection_layout.addWidget(skip_row,3,0,1,2)
+        self.selection_skip.setToolTip("Пропуск между группами. 0 — без пропуска, 1 — каждый второй, 2 — каждый третий.")
+        self.selection_skip.valueChanged.connect(
+            lambda value: cmds.optionVar(intValue=("ModelPack_SelectionSkip", value))
+        )
+        for label, button in self.selection_actions.items():
+            title = "Region Select" if label == "Region" else label
+            button.setToolTip(title + "\n" + button.toolTip())
+        self._layout_selection_actions(docked=False)
         layout.addWidget(self.selection_panel,panel_row,0,1,2)
         self.selection_panel.hide()
         self._selection_compact_size = None
@@ -1528,7 +1536,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 if self._unbevel_compact_size is not None:self.resize(self._unbevel_compact_size)
                 self._unbevel_compact_size = None
             if kind!="selection" and not self.selection_panel.isHidden():
-                self.selection_panel.hide();self.layout().activate()
+                self._set_selection_panel_visible(False);self.layout().activate()
                 if self._selection_compact_size is not None:self.resize(self._selection_compact_size)
                 self._selection_compact_size = None
             self._active_tool = kind
@@ -1952,6 +1960,62 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._unbevel_compact_size = None
         self._sync_slide_button()
 
+    def _layout_selection_actions(self, docked):
+        layout = self.selection_panel.layout()
+        columns = 1 if docked else 2
+        for index, button in enumerate(self.selection_actions.values()):
+            layout.addWidget(button, index // columns, index % columns)
+        layout.addWidget(self.selection_skip, len(self.selection_actions) // columns, 0, 1, columns)
+
+    def _set_selection_panel_visible(self, visible):
+        panel = self.selection_panel
+        if visible and getattr(self, '_dock_scroll', None) is not None:
+            try:
+                self._dock_selection_panel()
+            except RuntimeError:
+                self._undock_selection_panel()
+        elif not visible:
+            panel.hide()
+            self._undock_selection_panel()
+        panel.setVisible(visible)
+
+    def _dock_selection_panel(self):
+        import maya.OpenMayaUI as mui
+        from shiboken6 import wrapInstance
+
+        if getattr(self, '_selection_dock_open', False):
+            return
+
+        def on_close(*_):
+            if self._selection_dock_open and not getattr(self, '_model_pack_closed', False):
+                self.tool_selection()
+
+        self._selection_dock_open = True
+        cmds.workspaceControl(SELECTION_DOCK_NAME, label='Select', retain=False,
+                              initialWidth=70, minimumWidth=60,
+                              dockToControl=(DOCK_NAME, 'left'), closeCommand=on_close)
+        pointer = mui.MQtUtil.findControl(SELECTION_DOCK_NAME)
+        if not pointer:
+            raise RuntimeError('Maya did not create the Select workspace control.')
+        host = wrapInstance(int(pointer), QtWidgets.QWidget)
+        layout = host.layout() or QtWidgets.QVBoxLayout(host)
+        layout.setContentsMargins(4, 0, 4, 4)
+        layout.setAlignment(QtCore.Qt.AlignBottom)
+        self.selection_panel.setStyleSheet(self.styleSheet())
+        layout.addWidget(self.selection_panel)
+        self._layout_selection_actions(docked=True)
+
+    def _undock_selection_panel(self):
+        if not getattr(self, '_selection_dock_open', False):
+            return
+        self._selection_dock_open = False
+        self.selection_panel.setParent(self)
+        self.selection_panel.setStyleSheet('')
+        self.layout().addWidget(self.selection_panel, self._panel_row, 0, 1, 2)
+        self._layout_selection_actions(docked=False)
+        if cmds.workspaceControl(SELECTION_DOCK_NAME, exists=True):
+            cmds.deleteUI(SELECTION_DOCK_NAME)
+
     def tool_selection(self):
         self._prepare_tool("selection")
         showing = self.selection_panel.isHidden()
@@ -1961,7 +2025,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         else:
             selection_ui.shutdown()
             self._active_tool = None
-        self.selection_panel.setVisible(showing);self.layout().activate()
+        self._set_selection_panel_visible(showing);self.layout().activate()
         if showing:self.resize(self.width(),max(self.height(),self.sizeHint().height()))
         elif self._selection_compact_size is not None:
             self.resize(self._selection_compact_size);self._selection_compact_size = None
@@ -2202,6 +2266,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             event.accept()
             return
         self._model_pack_closed = True
+        self._set_selection_panel_visible(False)
         self._window_mode_timer.stop()
         self._release_check_timer.stop()
         self._scene_reset_timer.stop()
@@ -2411,6 +2476,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
 
 DOCK_NAME = 'ModelPackWorkspaceControl'
+SELECTION_DOCK_NAME = 'ModelPackSelectionWorkspaceControl'
 
 
 def close_toolbox():
@@ -2476,6 +2542,8 @@ def show_docked_toolbox(panel):
     scroll.setWidget(panel)
     panel._dock_scroll = scroll
     panel.show()
+    if not panel.selection_panel.isHidden():
+        panel._set_selection_panel_visible(True)
     set_docked(panel, True)
 
 
@@ -2483,6 +2551,9 @@ def show_floating_toolbox(panel):
     """Restore the classic standalone window without closing the toolbox."""
     scroll = panel._dock_scroll
     if scroll is not None:
+        selection_visible = not panel.selection_panel.isHidden()
+        panel._undock_selection_panel()
+        panel.selection_panel.setVisible(selection_visible)
         scroll.takeWidget()
         panel._dock_scroll = None
         try:
