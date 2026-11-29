@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.159-recurve-fastdraft",
+  "tag_name": "v0.1.160-recurve-fastdraft",
   "draft": false,
   "prerelease": true,
-  "published_at": "2026-11-29T19:09:06Z",
-  "body": "Исправлено исчезновение компактной панели Select за 3D-видом Maya. Панель открывается поверх вида у нижнего левого края Model Pack. Кнопки сохранили размер 38×38. Проверено в изолированном тесте Maya 2027.\r\n",
+  "published_at": "2026-11-29T19:13:18Z",
+  "body": "Панель Select остаётся открытой при переключении инструментов. Повторное нажатие Select скрывает панель и сохраняет текущий инструмент. Проверено в Maya 2027.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.159-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.159-recurve-fastdraft/ModelPack_0.1.159-recurve-fastdraft.zip",
-      "size": 952019,
-      "digest": "sha256:9c65a8635a381d23c916520cfc3e375756e6262ef60ed073165b3f46318d9e8c"
+      "name": "ModelPack_0.1.160-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.160-recurve-fastdraft/ModelPack_0.1.160-recurve-fastdraft.zip",
+      "size": 951986,
+      "digest": "sha256:5ee57c44db335b34a2a054c67816da59ae153e842c88622176002618ed6cfb53"
     }
   ]
 }
