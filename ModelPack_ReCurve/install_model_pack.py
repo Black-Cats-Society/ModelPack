@@ -4,7 +4,7 @@ import hashlib
 import json
 import sys
 
-VERSION='0.1.111-recurve-fastdraft'
+VERSION='0.1.154-recurve-fastdraft'
 ANNOTATION='Model Pack by Black Cats Society'
 REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.py',
           'model_pack_fast_mirror_node.py','model_pack_paths.py','slide_for_maya/core.py',
@@ -13,7 +13,7 @@ REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.
           'model_pack_selection/ui.py','model_pack_selection/path_mode.py','icons/Model_pack.png','model_pack_recurve.py',
           'recurve.py','recurve_strip.py','recurve_bulk.py','recurve_uv.py','recurve_colors.py',
           'recurve_normals.py','recurve_controls.py','recurve_faces.py','recurve_panel.py','install_recurve.py',
-          'recurve_saved_curves.py','model_pack_curve_nodes.py',
+          'recurve_saved_curves.py','model_pack_curve_nodes.py','model_pack_control_editor.py','model_pack_curve_mesh.py','model_pack_curve_mesh_node.py',
           'icons/resegments.svg','icons/control_curve.svg','icons/ngons.svg',
           'icons/triangles.svg','icons/apply.svg','icons/cancel.svg',
           'icons/resegments_active.svg','icons/control_curve_active.svg',
@@ -35,6 +35,9 @@ REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.
           'model_pack_floater_pattern.py','model_pack_floater_pattern_geometry.py','model_pack_pattern_lattice.py','model_pack_pattern_waves.py',
           'icons/floater.svg','icons/floater_active.svg')
 
+
+REQUIRED += ('model_pack_surface_fit.py','model_pack_surface_fit_node.py','model_pack_surface_fit_ui.py','icons/surface_fit.svg')
+REQUIRED += ('model_pack_nonplanar_hp.py',)
 
 def validate_package(folder):
     folder=Path(folder).resolve()

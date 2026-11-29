@@ -135,8 +135,29 @@ def selection_frames(meshes,pivot=None):
     local=om.MTransformationMatrix(active_world).rotation(asQuaternion=True).asMatrix()
     result={}
     for space,pose in ((0,om.MMatrix()),(1,local)):
-        values=list(pose);values[12:15]=center;result[space]=om.MMatrix(values)
+        values=list(pose);values[12:15]=center if space else [0.,0.,0.];result[space]=om.MMatrix(values)
     return result
+
+
+def automatic_direction(nodes):
+    """Keep the occupied half only when the entire input is on one side."""
+    distances=[]
+    for node in nodes:
+        if cmds.nodeType(node)!='modelPackMirrorCut':continue
+        selection=om.MSelectionList();selection.add(node)
+        dependency=om.MFnDependencyNode(selection.getDependNode(0))
+        incoming=om.MFnMesh(dependency.findPlug('inputMesh',False).asMObject())
+        world=_mesh_fn(source(node)).dagPath().inclusiveMatrix()
+        inverse=frame(node).inverse();axis=cmds.getAttr(node+'.axis')
+        distances.extend((point*world*inverse)[axis] for point in incoming.getPoints())
+    if not distances:return None
+    tolerance=max(1e-7,max(map(abs,distances))*1e-8)
+    positive=any(d>tolerance for d in distances);negative=any(d<-tolerance for d in distances)
+    if positive==negative:return None
+    value=1 if positive else 0
+    for node in nodes:
+        if cmds.getAttr(node+'.direction')!=value:cmds.setAttr(node+'.direction',value)
+    return value
 
 
 def write_many(nodes,pose):

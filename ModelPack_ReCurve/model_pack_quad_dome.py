@@ -146,7 +146,7 @@ class Host(QtCore.QObject):
     def __init__(self,window):
         super().__init__(window);self.window_ref=weakref.ref(window);self.panel=None;self.session=None
         self.compact_size=QtCore.QSize(window.size());self.stopped=False;self.callbacks=[];self.anchor=None
-        self.valid=False
+        self.valid=False;self.history=None
     def window(self):
         w=self.window_ref();return w if w is not None and isValid(w) else None
     def start(self):
@@ -155,7 +155,7 @@ class Host(QtCore.QObject):
         layout.setContentsMargins(0,5,0,0);layout.setSpacing(6)
         self.height=QtWidgets.QDoubleSpinBox(self.panel);self.height.setDecimals(3)
         self.height.setRange(-1000000.,1000000.)
-        self.height.setToolTip('Positive — dome · Negative — recess · Zero — original surface')
+        self.height.setToolTip('Положительное значение — купол, отрицательное — углубление, 0 — исходная поверхность.')
         self.height.setKeyboardTracking(False);self.height.setSingleStep(max(self.session.height*display_scale()*.05,.001))
         self.rings=QtWidgets.QSpinBox(self.panel);self.rings.setRange(1,32);self.rings.setValue(3);self.rings.setKeyboardTracking(False)
         for title,field in (('Height',self.height),('Rings',self.rings)):
@@ -177,6 +177,8 @@ class Host(QtCore.QObject):
         self.callbacks.extend(om.MSceneMessage.addCallback(kind,lambda *_:shutdown()) for kind in (om.MSceneMessage.kBeforeNew,om.MSceneMessage.kBeforeOpen))
         self.height.setValue(self.session.height*display_scale())
         QtWidgets.QApplication.instance().installEventFilter(self);set_button(window,True)
+        from model_pack_theme import PreviewHistory
+        self.history=PreviewHistory(self,(self.height,self.rings,self.split),self.change)
         window.layout().activate();window.resize(window.width(),window.sizeHint().height())
     def change(self,*_):
         if self.stopped:return
@@ -188,13 +190,23 @@ class Host(QtCore.QObject):
     def press(self):
         if cmds.draggerContext(CONTEXT,q=True,button=True)!=1 or QtWidgets.QApplication.keyboardModifiers()&QtCore.Qt.AltModifier:self.anchor=None;return
         self.anchor=tuple(cmds.draggerContext(CONTEXT,q=True,anchorPoint=True));self.start_height=self.session.height
+        if self.history:self.history.begin()
     def drag(self):
         if self.anchor is None:return
         end=cmds.draggerContext(CONTEXT,q=True,dragPoint=True)
         self.height.setValue((self.start_height+(end[0]-self.anchor[0])*self.session.geometry.patch.scale*.003)*display_scale())
-    def release(self):self.drag();self.anchor=None
+    def release(self):
+        self.drag();self.anchor=None
+        if self.history:self.history.end()
     def tool_changed(self):
-        if not self.stopped and cmds.currentCtx()!=CONTEXT:shutdown(apply=True)
+        QtCore.QTimer.singleShot(0, self.finish_context_change)
+
+    def finish_context_change(self):
+        if self.stopped or _HOST is not self or cmds.currentCtx() == CONTEXT:
+            return
+        timer = getattr(self.window(), '_scene_reset_timer', None)
+        if timer is None or not timer.isActive():
+            shutdown(apply=True)
     def owns_input(self,target):
         window=self.window()
         if window is not None and (target is window or window.isAncestorOf(target)):return True
@@ -222,6 +234,7 @@ class Host(QtCore.QObject):
         event.accept();return True
     def stop(self,apply=False):
         if self.stopped:return
+        if self.history:self.history.close()
         self.stopped=True
         app=QtWidgets.QApplication.instance()
         if app:app.removeEventFilter(self)

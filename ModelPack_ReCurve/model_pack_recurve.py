@@ -9,6 +9,7 @@ import importlib
 from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
 from maya import cmds
+from maya.api import OpenMaya as om
 import recurve_colors
 
 ROOT = Path(__file__).resolve().parent
@@ -43,10 +44,16 @@ def ensure_runtime():
     ready = ready and hasattr(sys.modules['recurve'], 'INPUT_GUARD')
     ready = ready and getattr(sys.modules['recurve'], 'MODEL_PACK_BUILD', None) == '0.1.3'
     ready = ready and callable(getattr(sys.modules['recurve'].Session, 'set_align_to_curve', None))
+    if ready and not hasattr(sys.modules['recurve'].Session, 'set_cv_soft_selection'):
+        reload_runtime()
     ready = ready and callable(getattr(sys.modules['recurve'].Session, 'save_curves', None))
     ready = ready and callable(getattr(sys.modules['recurve'].WheelListener, 'set_application_active', None))
     ready = ready and callable(getattr(sys.modules['recurve'], 'copy_mesh_data', None))
-    if ready and (not callable(getattr(sys.modules['recurve'].WheelListener,'wheel_action',None)) or
+    if ready and (not getattr(sys.modules['recurve'].WheelListener, 'guards_preview_undo', False) or
+                  not getattr(sys.modules['recurve'].Session, 'preserves_initial_preview', False) or
+                  not hasattr(sys.modules['recurve_strip'], 'align_closed_rows') or
+                  not isinstance(getattr(sys.modules['recurve'].Session, 'source', None), property) or
+                  not callable(getattr(sys.modules['recurve'].WheelListener,'wheel_action',None)) or
                   not callable(getattr(sys.modules['recurve'], 'transfer_face_groups', None)) or
                   not getattr(sys.modules['recurve'],'VERTEX_COLOR_SUPPORT',False)):
         reload_runtime()
@@ -93,7 +100,7 @@ class CountField(QtWidgets.QFrame):
         mark = QtWidgets.QLabel(self);mark.setPixmap(icon(name).pixmap(20, 20));row.addWidget(mark)
         self.minus = QtWidgets.QToolButton(self);self.minus.setText('−')
         self.plus = QtWidgets.QToolButton(self);self.plus.setText('+')
-        for button, text in ((self.minus, 'Decrease'), (self.plus, 'Increase')):
+        for button, text in ((self.minus, 'Уменьшить значение на один шаг.'), (self.plus, 'Увеличить значение на один шаг.')):
             button.setFixedSize(22, 26);button.setFocusPolicy(QtCore.Qt.NoFocus)
             button.setToolTip(text);button.setCursor(QtCore.Qt.PointingHandCursor)
         row.addWidget(self.minus)
@@ -150,20 +157,87 @@ def panel_type():
             self.mode = QtWidgets.QComboBox(self)
             self.mode.addItem(icon('ngons'), 'N-gons');self.mode.addItem(icon('triangles'), 'Triangles')
             self.mode.setMinimumHeight(34);self.mode.setMinimumWidth(100)
-            self.mode.setToolTip('Keep surrounding N-gons or split them into triangles. Tap Alt to switch.')
+            self.mode.setToolTip('Сохранять соседние N-gons или разбивать их на треугольники. Alt переключает режим.')
             self.settings.addWidget(self.mode, 1)
             self.align_curve = QtWidgets.QCheckBox('Align to Curve', self)
             self.align_curve.setObjectName('recurveAlignToCurve')
             self.align_curve.setChecked(False);self.align_curve.setEnabled(False)
             self.align_curve.setFocusPolicy(QtCore.Qt.NoFocus)
-            self.align_curve.setToolTip('Fit the selected edge flow to its control curves. '
-                                       'Turning this off restores the original detail while keeping CV edits.')
+            self.align_curve.setToolTip('Притянуть исходные рёбра к управляющим кривым. Отключение возвращает исходные детали, сохраняя правки CV.')
             layout.addWidget(self.align_curve)
+            self.cv_soft_panel = QtWidgets.QWidget(self)
+            cv_row = QtWidgets.QHBoxLayout(self.cv_soft_panel)
+            cv_row.setContentsMargins(0, 0, 0, 0)
+            cv_label = QtWidgets.QLabel('CV Soft Select', self.cv_soft_panel)
+            self.cv_soft_mode = QtWidgets.QComboBox(self.cv_soft_panel)
+            self.cv_soft_mode.addItems(['Use Maya', 'Volume', 'Surface'])
+            self.cv_soft_mode.setToolTip('Мягкое выделение CV кривой в Maya. Use Maya использует исходные настройки Maya.')
+            self.cv_soft_radius = QtWidgets.QDoubleSpinBox(self.cv_soft_panel)
+            self.cv_soft_radius.setRange(.001, 1e6)
+            self.cv_soft_radius.setDecimals(3)
+            self.cv_soft_radius.setSingleStep(.1)
+            self.cv_soft_radius.setKeyboardTracking(False)
+            self.cv_soft_radius.setToolTip('Радиус мягкого выделения точек кривой в единицах сцены.')
+            cv_label.setBuddy(self.cv_soft_radius)
+            cv_row.addWidget(cv_label)
+            cv_row.addWidget(self.cv_soft_mode)
+            cv_row.addWidget(self.cv_soft_radius)
+            layout.addWidget(self.cv_soft_panel)
+            self.cv_soft_mode.currentIndexChanged.connect(self.change_cv_soft_selection)
+            self.cv_soft_radius.valueChanged.connect(self.change_cv_soft_selection)
+            from model_pack_surface_fit_ui import Ramp
+            self.influence_panel = QtWidgets.QWidget(self)
+            influence_layout = QtWidgets.QVBoxLayout(self.influence_panel)
+            influence_layout.setContentsMargins(0, 0, 0, 0)
+            distance_row = QtWidgets.QHBoxLayout()
+            self.influence_mode = QtWidgets.QComboBox(self.influence_panel)
+            self.influence_mode.addItems(['Distance', 'Edge Count'])
+            self.influence_mode.setToolTip('Выберите единицы ширины бокового влияния кривой.')
+            self.influence_edges = QtWidgets.QSpinBox(self.influence_panel)
+            self.influence_edges.setRange(0, 1000000)
+            self.influence_edges.setKeyboardTracking(False)
+            self.influence_edges.setToolTip('Число рядов соседних вершин, на которые влияет кривая с каждой стороны цепочки.')
+            self.influence_edges.hide()
+            distance_label = QtWidgets.QLabel('Influence', self.influence_panel)
+            self.influence_distance = QtWidgets.QDoubleSpinBox(self.influence_panel)
+            self.influence_distance.setRange(0., 1e9)
+            self.influence_distance.setDecimals(4)
+            self.influence_distance.setSingleStep(.1)
+            self.influence_distance.setSuffix(' ' + cmds.currentUnit(query=True, linear=True))
+            self.influence_distance.setKeyboardTracking(False)
+            self.influence_distance.setToolTip('Расстояние влияния вдоль рёбер меша. При 0 деформируется только исходная цепочка.')
+            self.influence_label = distance_label
+            distance_label.setBuddy(self.influence_distance)
+            distance_row.addWidget(distance_label)
+            distance_row.addWidget(self.influence_mode)
+            distance_row.addWidget(self.influence_distance)
+            distance_row.addWidget(self.influence_edges)
+            influence_layout.addLayout(distance_row)
+            falloff_row = QtWidgets.QHBoxLayout()
+            falloff_row.addWidget(QtWidgets.QLabel('Falloff', self.influence_panel))
+            self.falloff_mode = QtWidgets.QComboBox(self.influence_panel)
+            self.falloff_mode.addItems(['Linear', 'Smooth', 'Slow Start', 'Fast Start'])
+            falloff_row.addWidget(self.falloff_mode)
+            influence_layout.addLayout(falloff_row)
+            self.influence_ramp = Ramp(self.influence_panel)
+            influence_layout.addWidget(self.influence_ramp)
+            layout.addWidget(self.influence_panel)
+            self.influence_distance.valueChanged.connect(self.change_influence)
+            self.influence_ramp.changed.connect(self.change_influence)
+            self.influence_ramp.started.connect(self.begin_falloff_edit)
+            self.influence_ramp.finished.connect(self.end_falloff_edit)
+            self.falloff_undo = []
+            self.falloff_redo = []
+            self.falloff_session = None
+            self.falloff_start = None
+            self.influence_edges.valueChanged.connect(self.change_influence)
+            self.influence_mode.currentIndexChanged.connect(self.change_influence)
+            self.falloff_mode.currentIndexChanged.connect(self.change_falloff_mode)
             self.save_curves = QtWidgets.QPushButton('Save Curves', self)
             self.save_curves.setObjectName('recurveSaveCurves')
             self.save_curves.setMinimumHeight(32);self.save_curves.setAutoDefault(False)
             self.save_curves.setFocusPolicy(QtCore.Qt.NoFocus)
-            self.save_curves.setToolTip('Keep editable curves driving the mesh after leaving Control Curve and reopening the scene.')
+            self.save_curves.setToolTip('Сохранить управляющие кривые и редактирование меша после завершения инструмента и повторного открытия сцены.')
             layout.addWidget(self.save_curves)
             self.ngons = QtWidgets.QRadioButton(self);self.connect = QtWidgets.QRadioButton(self)
             self.ngons.hide();self.connect.hide()
@@ -176,8 +250,8 @@ def panel_type():
             for button in (self.apply, self.cancel):
                 button.setMinimumHeight(32);button.setAutoDefault(False);button.setFocusPolicy(QtCore.Qt.NoFocus)
                 actions.addWidget(button)
-            self.apply.setToolTip('Apply the live preview · Space / Enter')
-            self.cancel.setToolTip('Restore the original mesh · Esc')
+            self.apply.setToolTip('Применить предпросмотр: Space или Enter.')
+            self.cancel.setToolTip('Восстановить исходный меш: Esc.')
             self.feedback = Feedback(self);layout.addWidget(self.feedback)
             self.apply.clicked.connect(lambda: self.defer(lambda: recurve.handle_finish(True)))
             self.cancel.clicked.connect(lambda: self.defer(lambda: recurve.handle_finish(False)))
@@ -210,6 +284,7 @@ def panel_type():
             session = recurve.SESSION
             if session is None:
                 self.segment_undo.clear();self.segment_redo.clear();self.undo_session = None
+                self.falloff_undo.clear();self.falloff_redo.clear();self.falloff_session = None
             self.apply.setEnabled(session is not None);self.cancel.setEnabled(session is not None)
             if session is not None and session.controls is not None:
                 with QtCore.QSignalBlocker(self.control_points):self.control_points.setValue(session.controls.number)
@@ -217,6 +292,32 @@ def panel_type():
                 self.align_curve.setChecked(session is not None and session.align_to_curve)
             self.align_curve.setEnabled(session is not None and session.face_region is None and session.controls is not None)
             self.align_curve.setVisible(self.section == 'controls' and (session is None or session.face_region is None))
+            self.cv_soft_panel.setVisible(self.section == 'controls')
+            self.cv_soft_panel.setEnabled(session is not None and session.controls is not None)
+            if session is not None and session.controls is not None:
+                radius = session.cv_soft_radius
+                if radius is None:
+                    radius = cmds.softSelect(query=True, softSelectDistance=True)
+                with QtCore.QSignalBlocker(self.cv_soft_mode), QtCore.QSignalBlocker(self.cv_soft_radius):
+                    self.cv_soft_mode.setCurrentIndex(session.cv_soft_mode)
+                    self.cv_soft_radius.setValue(radius)
+                self.cv_soft_radius.setEnabled(bool(session.cv_soft_mode))
+            self.influence_panel.setVisible(self.section == 'controls' and (session is None or session.face_region is None))
+            self.influence_panel.setEnabled(session is not None and session.controls is not None)
+            if session is not None and session.face_region is None:
+                with QtCore.QSignalBlocker(self.influence_distance):
+                    self.influence_distance.setSuffix(' ' + cmds.currentUnit(query=True, linear=True))
+                    self.influence_distance.setValue(om.MDistance(session.influence_distance, om.MDistance.kCentimeters).asUnits(om.MDistance.uiUnit()))
+                with QtCore.QSignalBlocker(self.influence_edges):
+                    self.influence_edges.setValue(session.influence_edges)
+                with QtCore.QSignalBlocker(self.influence_mode):
+                    self.influence_mode.setCurrentIndex(int(session.influence_by_edges))
+                with QtCore.QSignalBlocker(self.falloff_mode):
+                    self.falloff_mode.setCurrentIndex(int(session.influence_smooth))
+                self.sync_influence_display()
+                if self.influence_ramp.grip is None:
+                    self.influence_ramp.knots = [list(point) for point in session.influence_falloff]
+                    self.influence_ramp.update()
             self.save_curves.setEnabled(session is not None and session.controls is not None)
             self.save_curves.setVisible(self.section == 'controls')
             window = self.window_ref()
@@ -232,9 +333,88 @@ def panel_type():
             self.mode.setVisible(section == 'segments');self.curve_field.setVisible(section == 'controls')
             self.align_curve.setVisible(section == 'controls' and (recurve.SESSION is None or recurve.SESSION.face_region is None))
             self.save_curves.setVisible(section == 'controls')
+            self.cv_soft_panel.setVisible(section == 'controls')
+            self.influence_panel.setVisible(section == 'controls' and (recurve.SESSION is None or recurve.SESSION.face_region is None))
             self.fit_owner()
             window = self.window_ref()
             if window is not None and isValid(window):sync_buttons(window)
+
+        def change_cv_soft_selection(self, *_):
+            session = recurve.SESSION
+            if session is None or session.controls is None:
+                return
+            mode = self.cv_soft_mode.currentIndex()
+            session.set_cv_soft_selection(mode, self.cv_soft_radius.value())
+            self.cv_soft_radius.setEnabled(bool(mode))
+
+        def sync_influence_display(self):
+            from recurve_controls import falloff_weight
+            by_edges = self.influence_mode.currentIndex() == 1
+            self.influence_distance.setVisible(not by_edges)
+            self.influence_edges.setVisible(by_edges)
+            self.influence_label.setBuddy(self.influence_edges if by_edges else self.influence_distance)
+            profile = self.falloff_mode.currentIndex()
+            self.influence_ramp.interpolator = (
+                lambda x, knots: falloff_weight(x, knots, profile)
+            ) if profile else None
+            self.influence_ramp.update()
+
+        def falloff_state(self, session):
+            return session.influence_smooth, session.influence_falloff
+
+        def begin_falloff_edit(self):
+            session = recurve.SESSION
+            if session is not self.falloff_session:
+                self.falloff_session = session
+                self.falloff_undo.clear()
+                self.falloff_redo.clear()
+            if session is not None and session.controls is not None:
+                self.falloff_start = self.falloff_state(session)
+
+        def end_falloff_edit(self):
+            before, self.falloff_start = self.falloff_start, None
+            session = recurve.SESSION
+            if before is None or session is not self.falloff_session or session.controls is None:
+                return
+            after = self.falloff_state(session)
+            if before != after:
+                self.falloff_undo.append((before, after, session.controls.signature()))
+                self.falloff_redo.clear()
+
+        def change_falloff_mode(self):
+            self.begin_falloff_edit()
+            self.change_influence()
+            self.end_falloff_edit()
+
+        def restore_falloff(self, redo):
+            session = recurve.SESSION
+            stack = self.falloff_redo if redo else self.falloff_undo
+            if session is not self.falloff_session or not stack:
+                return
+            step = stack[-1]
+            profile, knots = step[1 if redo else 0]
+            session.set_control_influence(
+                session.influence_distance, knots, edges=session.influence_edges,
+                by_edges=session.influence_by_edges, smooth=profile,
+            )
+            stack.pop()
+            (self.falloff_undo if redo else self.falloff_redo).append(step)
+
+        def change_influence(self, *_):
+            session = recurve.SESSION
+            if session is None or session.controls is None or session.face_region is not None:
+                return
+            distance = om.MDistance(self.influence_distance.value(), om.MDistance.uiUnit()).asCentimeters()
+            try:
+                self.sync_influence_display()
+                session.set_control_influence(
+                    distance, self.influence_ramp.knots,
+                    edges=self.influence_edges.value(),
+                    by_edges=self.influence_mode.currentIndex() == 1,
+                    smooth=self.falloff_mode.currentIndex(),
+                )
+            except (ValueError, RuntimeError) as error:
+                self.feedback.setText(str(error))
 
         def change_curve_alignment(self,enabled):
             if enabled != self.align_curve.isChecked():return
@@ -282,15 +462,28 @@ def panel_type():
             self.segment_undo.append((before, after, signature));self.segment_redo.clear()
 
         def undo_shortcut(self, obj, event):
-            if not event.modifiers() & QtCore.Qt.ControlModifier:return False
-            if event.key() not in (QtCore.Qt.Key_Z, QtCore.Qt.Key_Y):return False
+            modifiers = event.modifiers()
+            native_z = (self.section in ('segments', 'controls') and event.key() == QtCore.Qt.Key_Z
+                        and modifiers in (QtCore.Qt.NoModifier, QtCore.Qt.ShiftModifier))
+            if not native_z and not modifiers & QtCore.Qt.ControlModifier:
+                return False
+            if event.key() not in (QtCore.Qt.Key_Z, QtCore.Qt.Key_Y):
+                return False
             focus = QtWidgets.QApplication.focusWidget()
             if any(self.owns(target) and isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox)) for target in (obj, focus)):
                 return False
             session = recurve.SESSION
             if session is None:return False
-            if self.section != 'segments' and session.controls is not None and session.controls.paths() is not None:return False
             redo = event.key() == QtCore.Qt.Key_Y or bool(event.modifiers() & QtCore.Qt.ShiftModifier)
+            if self.section != 'segments' and session.controls is not None and session.controls.paths() is not None:
+                stack = self.falloff_redo if redo else self.falloff_undo
+                if session is not self.falloff_session or not stack or session.controls.signature() != stack[-1][2]:
+                    return False
+                if not event.isAutoRepeat():
+                    self.defer(lambda: self.restore_falloff(redo))
+                return True
+            if native_z and self.section != 'segments':
+                return False
             stack = self.segment_redo if redo else self.segment_undo
             if session.controls is not None:
                 signature = session.controls.signature()
@@ -344,7 +537,7 @@ def sync_buttons(window):
     visible = panel is not None and isValid(panel) and not panel.isHidden()
     if hasattr(window, 'resegments_button'):
         window.resegments_button.setChecked(visible and panel.section == 'segments')
-        window.control_curve_button.setChecked(visible and panel.section == 'controls')
+        window.control_curve_button.setChecked(bool(getattr(window, '_control_curve_editor', None)) or (visible and panel.section == 'controls'))
     for label, section in zip(getattr(window, 'recurve_shortcut_labels', ()), ('segments', 'controls')):
         label.setVisible(visible and panel.section == section)
 
@@ -365,6 +558,30 @@ def unlock_width(window):
 
 def open_panel(window, section='segments', view=None):
     if not isValid(window):return None
+    editor = getattr(window, '_control_curve_editor', None)
+    if section == 'controls':
+        if editor is not None:
+            return editor
+        close_panel(window)
+        window._prepare_tool('recurve')
+        from model_pack_control_editor import Editor, selected_mesh
+        try:
+            editor = Editor(window, ENGINE, view or resolve_view())
+        except (RuntimeError, ValueError) as error:
+            window._active_tool = None
+            cmds.warning('Control Curve: ' + str(error))
+            return None
+        window._control_curve_editor = editor
+        window.layout().addWidget(editor, window._panel_row, 0, 1, 2)
+        editor.show()
+        _, component = selected_mesh()
+        if component.hasFn(om.MFn.kMeshEdgeComponent):
+            editor.add_curves()
+        window.adjustSize()
+        sync_buttons(window)
+        return editor
+    if editor is not None:
+        editor.finish(True)
     window._prepare_tool('recurve')
     recurve = ENGINE
     lock_width(window)
@@ -396,6 +613,10 @@ def request(window, section):
     generation = window._recurve_request_generation
     def run():
         if not isValid(window) or generation != window._recurve_request_generation:return
+        editor = getattr(window, '_control_curve_editor', None)
+        if section == 'controls' and editor is not None:
+            editor.finish(True)
+            return
         panel = getattr(window, '_recurve_panel', None)
         if panel is not None and isValid(panel) and not panel.isHidden() and panel.section == section:
             close_panel(window)
@@ -405,6 +626,9 @@ def request(window, section):
 
 
 def close_panel(window):
+    editor = getattr(window, '_control_curve_editor', None)
+    if editor is not None:
+        editor.finish(True)
     panel = getattr(window, '_recurve_panel', None)
     if panel is None or not isValid(panel):
         unlock_width(window);return
@@ -460,3 +684,4 @@ def detach(window):
     close_panel(window)
     if owner() is window:
         ENGINE.MENU_HOST = None;ENGINE.INPUT_GUARD = input_guard;OWNER = None
+

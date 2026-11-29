@@ -52,7 +52,7 @@ def _create_progress_window(status):
             self.label=QtWidgets.QLabel(status,self);layout.addWidget(self.label)
             self.bar=QtWidgets.QProgressBar(self);self.bar.setRange(0,100)
             self.bar.setValue(0);layout.addWidget(self.bar)
-            self.cancel=QtWidgets.QPushButton('Отмена',self)
+            self.cancel=QtWidgets.QPushButton('Cancel',self)
             self.cancel.clicked.connect(self.reject);layout.addWidget(self.cancel)
             self.setMinimumWidth(330)
 

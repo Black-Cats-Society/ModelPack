@@ -85,7 +85,7 @@ def short_arc(fn,source,row,axis,reference=None):
     return None
 
 
-def discover(fn,source,first,closed):
+def discover(fn,source,first,closed, *, neighbors_only=False):
     cache={};it=om.MItMeshVertex(source)
     def faces_at(vertex):
         if vertex not in cache:
@@ -95,6 +95,7 @@ def discover(fn,source,first,closed):
     index=0
     while index<len(rows):
         row=rows[index];pairs=list(zip(row,row[1:]+row[:1] if closed else row[1:]))
+        row_vertices=set(row)
         choices=[]
         for a,b in pairs:
             options=[]
@@ -105,7 +106,7 @@ def discover(fn,source,first,closed):
                 if vs[(j+1)%4]==b:op=(vs[(j+3)%4],vs[(j+2)%4])
                 elif vs[(j-1)%4]==b:op=(vs[(j+1)%4],vs[(j+2)%4])
                 else:continue
-                if not set(op)&set(row):options.append((f,op[0],op[1]))
+                if op[0] not in row_vertices and op[1] not in row_vertices:options.append((f,op[0],op[1]))
             choices.append(options)
         if choices and all(choices):
             for seed in choices[0]:
@@ -126,6 +127,8 @@ def discover(fn,source,first,closed):
                 fids=[p[0] for p in path]
                 if any(f in used for f in fids):continue
                 used.update(fids);bands.append((index,other,fids))
+        if neighbors_only:
+            break
         index+=1
         if len(rows)>2048:raise ValueError('Circular strip is too long for this operation.')
     return rows,bands
@@ -216,6 +219,15 @@ def build_rows(source,rows,fits,bands,count,connect,triangulate,curves=None,fixe
         band_faces.update(fids)
     faceparts=[]
     owners=[]
+    counts=om.MIntArray()
+    indices=om.MIntArray()
+
+    def add_face(part, owner):
+        faceparts.append(part)
+        owners.append(owner)
+        counts.append(len(part))
+        for corner in part:
+            indices.append(corner[0])
     # Record = new vertex, original face, two original face-corner indices, weight.
     def record(r,k,f,i=None):
         pp=params[r]
@@ -245,10 +257,19 @@ def build_rows(source,rows,fits,bands,count,connect,triangulate,curves=None,fixe
             for k in range(count):
                 part=[rec(ra,k),rec(ra,k+1,True),rec(rb,k+1,True),rec(rb,k)]
                 if not forward:part.reverse()
-                faceparts.append(part)
-                owners.append(source_span(ra,k+0.5)[1])
+                add_face(part, source_span(ra,k+0.5)[1])
             continue
-        vs=list(fn.getPolygonVertices(f));corners=[]
+        vs=list(fn.getPolygonVertices(f))
+        if excluded.isdisjoint(vs):
+            # UV/color/normal correspondence is the identity for this face.
+            # Reconstruct it only when transferring attributes, one face at a time.
+            faceparts.append(None)
+            owners.append(f)
+            counts.append(len(vs))
+            for vertex in vs:
+                indices.append(mapping[vertex])
+            continue
+        corners=[]
         for j,a in enumerate(vs):
             b=vs[(j+1)%len(vs)]
             corners.append((mapping[a],f,j,j,0.0))
@@ -270,33 +291,55 @@ def build_rows(source,rows,fits,bands,count,connect,triangulate,curves=None,fixe
         if split:
             reduced=[(c[0],c[2],c[3],c[4]) for c in clean]
             for part in triangulate(reduced,points):
-                faceparts.append([(a,f,b,c,w) for a,b,c,w in part])
-                owners.append(f)
+                add_face([(a,f,b,c,w) for a,b,c,w in part], f)
         else:
-            faceparts.append(clean)
-            owners.append(f)
-    counts=[len(p) for p in faceparts];indices=[c[0] for p in faceparts for c in p]
+            add_face(clean, f)
     data=om.MFnMeshData().create();out=om.MFnMesh()
     out.create([om.MPoint(*p) for p in points],counts,indices,parent=data)
-    if out.numVertices!=len(points) or list(out.getVertices()[1])!=indices:
+    actual = out.getVertices()[1]
+    if out.numVertices!=len(points) or len(actual)!=len(indices) or any(a != b for a, b in zip(actual, indices)):
         raise ValueError('Maya would change unrelated topology in the circular strip.')
-    smooth={};edge_lookup={}
+    # Only store hard edges. A pair
+    # encoded as an integer avoids one frozenset per edge on dense meshes.
+    stride = out.numVertices
+    def edge_key(a, b):
+        return a * stride + b if a <= b else b * stride + a
+    hard = set()
+    support = {(min(rows[a][0], rows[b][0]), max(rows[a][0], rows[b][0])): True
+               for a, b, _ in bands}
+    column_keys = {edge_key(a, b) for ra, rb, _ in bands
+                   for a, b in zip(samples[ra], samples[rb])}
+    inherited_columns = set()
     for edge in range(fn.numEdges):
-        a,b=fn.getEdgeVertices(edge)
-        edge_lookup[frozenset((a,b))]=edge
-        smooth[frozenset((mapping[a],mapping[b]))]=fn.isEdgeSmooth(edge)
-        if (a,b) in spans:
-            r,i,_=spans[a,b]
-            for k in range(buckets[r][i],buckets[r][i+1]):
-                ids=samples[r]
-                smooth[frozenset((ids[k%len(ids)],ids[(k+1)%len(ids)]))]=fn.isEdgeSmooth(edge)
-    # New column edges inherit the adjacent original column's smoothing style.
-    for ra,rb,fids in bands:
-        pair=frozenset((rows[ra][0],rows[rb][0]))
-        original=edge_lookup.get(pair)
-        value=fn.isEdgeSmooth(original) if original is not None else True
-        for a,b in zip(samples[ra],samples[rb]):smooth.setdefault(frozenset((a,b)),value)
-    out.setEdgeSmoothings(list(range(out.numEdges)),[smooth.get(frozenset(out.getEdgeVertices(e)),True) for e in range(out.numEdges)])
+        a, b = fn.getEdgeVertices(edge)
+        smooth = fn.isEdgeSmooth(edge)
+        key = edge_key(mapping[a], mapping[b])
+        if smooth:
+            hard.discard(key)
+        else:
+            hard.add(key)
+        if key in column_keys:
+            inherited_columns.add(key)
+        if support:
+            pair = (min(a, b), max(a, b))
+            if pair in support:
+                support[pair] = smooth
+        if (a, b) in spans:
+            r, i, _ = spans[a, b]
+            ids = samples[r]
+            for k in range(buckets[r][i], buckets[r][i+1]):
+                key = edge_key(ids[k % len(ids)], ids[(k+1) % len(ids)])
+                (hard.discard if smooth else hard.add)(key)
+                if key in column_keys:
+                    inherited_columns.add(key)
+    for ra, rb, _ in bands:
+        a, b = rows[ra][0], rows[rb][0]
+        if not support[min(a,b), max(a,b)]:
+            hard.update(edge_key(x,y) for x,y in zip(samples[ra],samples[rb])
+                        if edge_key(x,y) not in inherited_columns)
+    # Set both states explicitly since newly created Maya meshes can have hard edges.
+    out.setEdgeSmoothings(range(out.numEdges),
+                          [edge_key(*out.getEdgeVertices(e)) not in hard for e in range(out.numEdges)])
     out.cleanupEdgeSmoothing()
     uvsets=fn.getUVSetNames();uvcoords={name:[list(a) for a in fn.getUVs(name)] for name in uvsets}
     uvcounts={name:[] for name in uvsets};uvids={name:[] for name in uvsets};cache={name:{} for name in uvsets}
@@ -305,6 +348,9 @@ def build_rows(source,rows,fits,bands,count,connect,triangulate,curves=None,fixe
     from recurve_colors import ColorTransfer
     color_transfer=ColorTransfer(fn)
     for target,part in enumerate(faceparts):
+        if part is None:
+            f = owners[target]
+            part = [(mapping[v], f, j, j, 0.0) for j, v in enumerate(fn.getPolygonVertices(f))]
         for vid,f,a,b,w in part:
             normal_transfer.add(target,vid,f,a,b,w)
             color_transfer.add(f,a,b,w)
@@ -432,6 +478,31 @@ def align_open_rows(fn, rows, bands):
     return [list(reversed(row)) if flips[index] else list(row) for index, row in enumerate(rows)]
 
 
+def align_closed_rows(rows, correspondences, fixed):
+    """Propagate the same seam and winding through adjacent rings."""
+    neighbors = [[] for _ in rows]
+    for a, b, first, second in correspondences:
+        if len(first) != len(second):
+            continue
+        neighbors[a].append((b, dict(zip(first, second))))
+        neighbors[b].append((a, dict(zip(second, first))))
+    aligned = {}
+    for root in sorted(range(len(rows)), key=lambda index: (index not in fixed, index)):
+        if root in aligned:
+            continue
+        aligned[root] = rows[root]
+        pending = [root]
+        for a in pending:
+            for b, opposite in neighbors[a]:
+                order = [opposite[vertex] for vertex in aligned[a]]
+                if b not in aligned:
+                    aligned[b] = order
+                    pending.append(b)
+                elif aligned[b] != order:
+                    raise ValueError('Selected rings have incompatible seam correspondence.')
+    return [aligned[index] for index in range(len(rows))]
+
+
 def rebuild_group(source,chains,count,connect,triangulate,interpolate):
     """Align selected rows through original face strips, then rebuild once."""
     fn=om.MFnMesh(source)
@@ -441,13 +512,15 @@ def rebuild_group(source,chains,count,connect,triangulate,interpolate):
     rows=[list(c[:-1] if closed else c) for c in chains]
     if len(set(v for row in rows for v in row))!=sum(map(len,rows)):
         raise ValueError('Selected chains must not share vertices.')
-    bands=[];used=set()
+    bands=[];used=set();correspondences=[]
     for r in range(len(rows)):
-        found,links=discover(fn,source,rows[r],closed)
+        found,links=discover(fn,source,rows[r],closed,neighbors_only=True)
         for a,b,faces in links:
             if a!=0:continue
             other=next((s for s,row in enumerate(rows) if s!=r and set(row)==set(found[b])),None)
             if other is None or any(f in used for f in faces):continue
+            if closed:
+                correspondences.append((r, other, tuple(rows[r]), tuple(found[b])))
             rows[other]=found[b]
             bands.append((r,other,faces));used.update(faces)
     fixed=set()
@@ -528,8 +601,12 @@ def rebuild_group(source,chains,count,connect,triangulate,interpolate):
                 s=len(rows);rows.append(opposite);fixed.add(s)
             else:
                 s=matched;rows[s]=opposite
+            if closed:
+                correspondences.append((r, s, tuple(row), tuple(opposite)))
             bands.append((r,s,faces));used.update(faces)
-    if not closed:
+    if closed:
+        rows = align_closed_rows(rows, correspondences, fixed)
+    else:
         rows = align_open_rows(fn, rows, bands)
     fits=[];curves=[]
     for r,row in enumerate(rows):

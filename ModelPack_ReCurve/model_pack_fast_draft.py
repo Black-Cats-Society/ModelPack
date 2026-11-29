@@ -95,6 +95,7 @@ class Host(QtCore.QObject):
         self.remainder = 0.0
         self.scheduled = False
         self.callbacks = []
+        self.undo_group=None
         self.hover_signature=None;self.hover_refresh=0.
         self.held_snap_keys=[]
         self.hover_timer=QtCore.QTimer(self)
@@ -118,6 +119,8 @@ class Host(QtCore.QObject):
     def start(self,pattern=None):
         window = self.window()
         pattern=pattern or getattr(window,'_draft_pattern_choice',None) or patterns.selected()
+        from model_pack_theme import UndoGroup
+        self.undo_group=UndoGroup('Fast Draft')
         window._draft_pattern_choice=None
         self.panel = QtWidgets.QWidget(window)
         self.panel.setObjectName('modelPackFastDraftSettings')
@@ -133,7 +136,7 @@ class Host(QtCore.QObject):
         self.choice.setToolTip('Форма примитива. Готовое основание сохраняется при смене формы.')
         self.choice.currentIndexChanged.connect(self.change_shape)
         layout.addWidget(self.choice)
-        self.snap_check=QtWidgets.QCheckBox('Привязка к центрам',self.panel)
+        self.snap_check=QtWidgets.QCheckBox('Snap to Centers',self.panel)
         self.snap_check.setChecked(self.snap_enabled)
         self.snap_check.setToolTip('Начальная точка: середина ребра или центр полигона под курсором. '
                                   'Подведите курсор к бирюзовому маркеру и начните рисование.')
@@ -145,7 +148,7 @@ class Host(QtCore.QObject):
         self.line_parallel.setChecked(True)
         self.line_angle=QtWidgets.QSpinBox(self.line_settings);self.line_angle.setRange(0,90)
         self.line_angle.setValue(15);self.line_angle.setSuffix('°')
-        self.line_angle.setToolTip('Angle snap step; 0 disables angle snapping. Capture tolerance: 4°.')
+        self.line_angle.setToolTip('Шаг привязки угла; 0 отключает привязку. Допуск захвата — 4°.')
         line_layout.addWidget(self.line_parallel);line_layout.addWidget(self.line_angle)
         layout.addWidget(self.line_settings)
         self.line_parallel.toggled.connect(self.change_line_settings)
@@ -167,7 +170,7 @@ class Host(QtCore.QObject):
         self.saved.activated.connect(lambda index:choose_pattern(window,self.saved.itemData(index)))
         layout.addWidget(self.saved)
         self.clear_sketches=QtWidgets.QPushButton('Clear Sketches',self.panel)
-        self.clear_sketches.setToolTip('Delete all curves and sketches created by Fast Draft. Undo restores them.')
+        self.clear_sketches.setToolTip('Удалить кривые и эскизы Fast Draft. Ctrl+Z восстанавливает их.')
         layout.addWidget(self.clear_sketches)
         self.clear_sketches.clicked.connect(self.clear_saved_sketches)
         self.panel.setToolTip('ЛКМ: нарисовать основание на меше, затем потянуть от поверхности — добавить, внутрь — вырезать. '
@@ -336,7 +339,9 @@ class Host(QtCore.QObject):
         QtCore.QTimer.singleShot(0,self.check_context)
 
     def check_context(self):
-        if not self.stopped and _HOST is self and not active():shutdown()
+        timer = getattr(self.window(), '_scene_reset_timer', None)
+        if not self.stopped and _HOST is self and not active() and (timer is None or not timer.isActive()):
+            shutdown()
 
     def switch_manipulator(self,key,engine):
         if self.stopped or _HOST is not self or tool._active is not engine:return
@@ -398,6 +403,18 @@ class Host(QtCore.QObject):
             if not editing and self.text_input(app.focusWidget()) and not tool._active.dragging:
                 editing=not self.owns_input(target)
             if self.snap_key_event(target,event,editing):return True
+            redo=event.matches(QtGui.QKeySequence.Redo)
+            undo=event.matches(QtGui.QKeySequence.Undo)
+            if event.key()==QtCore.Qt.Key_Z and not modifiers&(QtCore.Qt.ControlModifier|QtCore.Qt.AltModifier|QtCore.Qt.MetaModifier):
+                redo=bool(modifiers&QtCore.Qt.ShiftModifier);undo=not redo
+            if (undo or redo) and not editing and self.owns_cancel_input(target):
+                if kind==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+                    # Discard the transient preview, then use native scene Undo.
+                    # Never save a new curve while handling an Undo keystroke.
+                    self.cancel_drawing(announce=False)
+                    cmds.redo() if redo else cmds.undo()
+                    self.refresh_patterns()
+                event.accept();return True
             if (event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter) and not editing and
                     self.owns_cancel_input(target) and isinstance(tool._active,tool.LineSketch) and tool._active.phase=='sketch'):
                 if kind==QtCore.QEvent.KeyPress and not event.isAutoRepeat():self.finish_sketch()
@@ -460,13 +477,14 @@ class Host(QtCore.QObject):
             tool._active.cancel()
             cmds.warning('Fast Draft: ' + str(error))
 
-    def cancel_drawing(self,preserve=False):
+    def cancel_drawing(self,preserve=False,announce=True):
         if self.stopped or not active():return
         self.pending = 0;self.remainder = 0.0
         self.clear_snap_keys()
         self.hover_signature=None
         tool._active.cancel(preserve=preserve)
-        tool._active.message('Рисунок отменён. Нарисуйте новое основание. Q / W / E / R — сменить инструмент.')
+        if announce:
+            tool._active.message('Рисунок отменён. Нарисуйте новое основание. Q / W / E / R — сменить инструмент.')
         cmds.refresh(currentView=True, force=True)
 
     def stop(self,preserve=True):
@@ -478,7 +496,9 @@ class Host(QtCore.QObject):
         if app is not None:app.removeEventFilter(self)
         for callback in self.callbacks:om.MMessage.removeCallback(callback)
         self.callbacks = []
-        tool.stop(preserve=preserve)
+        try:tool.stop(preserve=preserve)
+        finally:
+            if self.undo_group:self.undo_group.close();self.undo_group=None
         window = self.window()
         if self.panel is not None and isValid(self.panel):
             self.panel.hide()

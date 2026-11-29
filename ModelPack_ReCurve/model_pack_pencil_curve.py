@@ -60,11 +60,14 @@ class Host(QtCore.QObject):
         if self.plane not in ('view','surface','xy','xz','yz'):self.plane='view'
         self.tolerance=max(.25,min(20.,float(option('ModelPack_PencilTolerance',2.))))
         self.auto_close=bool(option('ModelPack_PencilAutoClose',1))
+        self.undo_group=None
 
     def window(self):
         window=self.window_ref();return window if window is not None and isValid(window) else None
 
     def start(self):
+        from model_pack_theme import UndoGroup
+        self.undo_group=UndoGroup('Pencil Curve')
         window=self.window();self.panel=QtWidgets.QWidget(window)
         self.panel.setObjectName('modelPackPencilCurveSettings')
         layout=QtWidgets.QVBoxLayout(self.panel);layout.setContentsMargins(0,5,0,0);layout.setSpacing(6)
@@ -253,6 +256,12 @@ class Host(QtCore.QObject):
         inputs=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)
         if isinstance(target,inputs):return False
         if not self.drawing and isinstance(QtWidgets.QApplication.instance().focusWidget(),inputs):return False
+        undo=event.matches(QtGui.QKeySequence.Undo) or (event.key()==QtCore.Qt.Key_Z and not event.modifiers())
+        redo=event.matches(QtGui.QKeySequence.Redo) or (event.key()==QtCore.Qt.Key_Z and event.modifiers()==QtCore.Qt.ShiftModifier)
+        if (undo or redo) and self.owns_input(target):
+            if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+                self.cancel();cmds.undo() if undo else cmds.redo()
+            event.accept();return True
         key=event.key()
         if key!=QtCore.Qt.Key_Escape and key not in MANIPULATORS:return False
         if event.modifiers()!=QtCore.Qt.NoModifier or not self.owns_input(target):return False
@@ -276,6 +285,7 @@ class Host(QtCore.QObject):
         self.callbacks=[]
         if cmds.currentCtx()==CONTEXT:cmds.setToolTo('selectSuperContext')
         if cmds.draggerContext(CONTEXT,exists=True):cmds.deleteUI(CONTEXT,toolContext=True)
+        if self.undo_group:self.undo_group.close();self.undo_group=None
         window=self.window()
         if self.panel is not None and isValid(self.panel):
             self.panel.hide()

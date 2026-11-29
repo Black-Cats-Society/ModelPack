@@ -6,6 +6,7 @@ import time
 import maya.cmds as cmds
 from maya.api import OpenMaya as om, OpenMayaUI as omui
 from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import isValid
 
 from slide_for_maya import ui as slide_ui
 from . import band_overlay, history, support_ribbons
@@ -1030,6 +1031,11 @@ def _change_transverse_cut(delta):
 
 
 def _on_finalize():
+    timer = getattr(_TOOLBOX, '_scene_reset_timer', None)
+    if timer is not None and isValid(timer) and timer.isActive():
+        cancel(restore_selection=False)
+        _hide_values()
+        return
     _flush()
     if _SESSION is None:
         _clear()
@@ -1371,14 +1377,14 @@ def show_editor(which,toolbox=None):
 def _build_menu(parent=None):
     menu = QtWidgets.QMenu(parent)
     state = _SESSION or type("Settings",(),_DEFAULTS)()
-    manual = menu.addAction("Редактировать выбранные полигоны (вручную)")
+    manual = menu.addAction('Edit Selected Faces (Manual)')
     manual.setEnabled(_SESSION is None)
     manual.triggered.connect(lambda checked=False: select_manual_faces(parent))
     menu.addSeparator()
     menu.addSection("Затухание локальной ширины")
     falloff_group = QtGui.QActionGroup(menu)
     falloff_group.setExclusive(True)
-    for label,kind in (("Линейное","linear"),("Округлое","round"),("Своё…","custom")):
+    for label,kind in (('Linear',"linear"),('Round',"round"),('Custom…',"custom")):
         action = menu.addAction(label)
         action.setCheckable(True)
         action.setChecked(state.falloff_kind == kind)
@@ -1388,8 +1394,8 @@ def _build_menu(parent=None):
     menu.addSection("Форма сечения")
     profile_group = QtGui.QActionGroup(menu)
     profile_group.setExclusive(True)
-    for label,kind,shape in (("Плоская","round",0),("Округлая","round",1),
-                              ("Вогнутая","round",-1),("Своё…","custom",0)):
+    for label,kind,shape in (('Flat',"round",0),('Round',"round",1),
+                              ('Concave',"round",-1),('Custom…',"custom",0)):
         action = menu.addAction(label)
         action.setEnabled(not getattr(state,'width_only',False) and not getattr(state,'sharp',False))
         action.setCheckable(True)
@@ -1398,16 +1404,16 @@ def _build_menu(parent=None):
         action.triggered.connect(lambda checked=False,k=kind,s=shape:(_settings(profile_kind=k,shape=s),
                                     show_editor("profile",parent) if k == "custom" else None))
     menu.addSeparator()
-    edit = menu.addAction("Редактировать выделенную фаску")
+    edit = menu.addAction('Edit Selected Bevel')
     edit.setEnabled(_SESSION is None)
     edit.triggered.connect(edit_saved)
-    cuts = menu.addAction("Добавить поперечный разрез   Shift + +")
+    cuts = menu.addAction('Add Cross Cut   Shift + +')
     cuts.setEnabled(not getattr(_SESSION,'recovered',False))
     cuts.triggered.connect(add_transverse_cut)
-    remove = menu.addAction("Убрать поперечный разрез   Shift + −")
+    remove = menu.addAction('Remove Cross Cut   Shift + −')
     remove.setEnabled(_SESSION is not None and not getattr(_SESSION,'recovered',False) and _SESSION.transverse_cuts>0)
     remove.triggered.connect(remove_transverse_cut)
-    reset = menu.addAction("Сбросить локальную ширину")
+    reset = menu.addAction('Reset Local Width')
     reset.triggered.connect(lambda:_setting("weights",{}))
     return menu
 

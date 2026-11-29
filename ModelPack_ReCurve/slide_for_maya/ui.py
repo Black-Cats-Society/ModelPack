@@ -29,7 +29,6 @@ _STATE = None
 _SESSION = None
 _SESSION_CALLBACKS = []
 _SESSION_UPDATING = False
-_SELECTION_CHECK_PENDING = False
 _LAST_SHIFT_CLICK = None
 _DRAG_MODE = "uniform"
 _BEVEL_DRAG_MODE = "uniform"
@@ -102,11 +101,6 @@ def _include_isolated_preview(state, temp):
 
 def _start_preview(state, side):
     with _without_undo():
-        if "base_mesh" not in state:
-            state["base_mesh"] = edit_session.snapshot(state["mesh"])
-            state["base_materials"] = edit_session.materials(state["mesh"])
-        if state.get("bevel") and "hard_segments" not in state:
-            state["hard_segments"] = _hard_segments(state["mesh"])
         temp = edit_session.preview(state)
         state["temp"] = temp
         try:
@@ -163,12 +157,12 @@ def show():
     cmds.text(label="Выделите ребро, открытую цепочку или петлю", align="left")
     cmds.radioButtonGrp(_SIDE, label="Сторона", numberOfRadioButtons=2, labelArray2=("0", "1"), select=1)
     cmds.optionMenuGrp(_MODE, label="Смещение")
-    cmds.menuItem(label="Пропорционально")
-    cmds.menuItem(label="Равная ширина")
+    cmds.menuItem(label='Relative')
+    cmds.menuItem(label='Uniform Width')
     cmds.optionMenuGrp(_MODE, edit=True, select=2)
     cmds.setParent(column)
     cmds.floatFieldGrp(_AMOUNT, label="Значение", numberOfFields=1, value1=0.25)
-    cmds.button(label="Применить", command=_run_from_window)
+    cmds.button(label='Apply', command=_run_from_window)
     cmds.button(label="Инструмент перетаскивания", command=lambda *_: activate_drag())
     cmds.text(label="Направление мыши выбирает сторону; Shift позволяет выделять рёбра.", align="left")
     cmds.showWindow(window)
@@ -240,6 +234,7 @@ def _new_bevel_state(plan, mode):
     return {
         "bevel": True, "bevel_plan": plan, "mode": mode,
         "native_bevel": plan.has_ngon_turn,
+        "hard_segments": _hard_segments(plan.mesh),
         "count": _BEVEL_DRAG_COUNT, "bias_percent": _BEVEL_DRAG_BIAS_PERCENT,
         "follow_width": True,
         "multi_amount": None, "live": None, "side": None, "temp": None,
@@ -247,6 +242,8 @@ def _new_bevel_state(plan, mode):
         "selection": cmds.ls(selection=True, flatten=True, long=True),
         "hilite": cmds.ls(hilite=True, long=True) or [],
         "visible": cmds.getAttr(plan.mesh + ".visibility"),
+        "base_mesh": edit_session.snapshot(plan.mesh),
+        "base_materials": edit_session.materials(plan.mesh),
     }
 
 
@@ -328,6 +325,8 @@ def _on_press(bevel=False):
         "hilite": cmds.ls(hilite=True, long=True) or [],
         "visible": cmds.getAttr(next(iter(plans.values())).mesh + ".visibility"),
     }
+    _STATE['base_mesh']=edit_session.snapshot(_STATE['mesh'])
+    _STATE['base_materials']=edit_session.materials(_STATE['mesh'])
 
 
 def _update_multi_preview(state, amount, side):
@@ -774,18 +773,8 @@ def _end_session(*_):
 
 
 def _session_selection_changed(*_):
-    global _SELECTION_CHECK_PENDING
-    if _STATE is not None or _SESSION_UPDATING or _SESSION is None or _SELECTION_CHECK_PENDING:
-        return
     from PySide6 import QtCore
-    _SELECTION_CHECK_PENDING = True
-    QtCore.QTimer.singleShot(0, _deferred_session_check)
-
-
-def _deferred_session_check():
-    global _SELECTION_CHECK_PENDING
-    _SELECTION_CHECK_PENDING = False
-    _check_session_selection()
+    QtCore.QTimer.singleShot(0,_check_session_selection)
 
 
 def _check_session_selection():

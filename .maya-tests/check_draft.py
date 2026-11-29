@@ -41,6 +41,11 @@ class DraftIntegration(unittest.TestCase):
         self.window=tube_resection.ModelPackToolbox(parent=None)
         self.window.show();app.processEvents()
         self.compact_width=self.window.width()
+        # Create the target before the active-tool guard begins watching scene edits.
+        if self._testMethodName in (
+                "test_escape_cancels_before_a_late_mouse_release_in_all_drawing_phases",
+                "test_qwer_cancel_all_drawing_phases_and_activate_the_selected_tool"):
+            self.cancel_fixture=cmds.polyCube(w=10,h=10,d=10)[0]
         self.window.tool_fast_draft();app.processEvents()
         self.host=draft._HOST
         self.assertTrue(draft.active())
@@ -232,7 +237,7 @@ class DraftIntegration(unittest.TestCase):
         self.assertIsNone(self.window._active_tool)
 
     def test_escape_cancels_before_a_late_mouse_release_in_all_drawing_phases(self):
-        target=cmds.polyCube(w=10,h=10,d=10)[0]
+        target=self.cancel_fixture
         points=cmds.xform(target+'.vtx[*]',q=True,ws=True,t=True)
         undo=cmds.undoInfo(q=True,undoName=True)
         for phase in ('base_drag','depth_ready','depth_drag'):
@@ -252,7 +257,7 @@ class DraftIntegration(unittest.TestCase):
         self.assertEqual(cmds.undoInfo(q=True,undoName=True),undo)
 
     def test_qwer_cancel_all_drawing_phases_and_activate_the_selected_tool(self):
-        target=cmds.polyCube(w=10,h=10,d=10)[0]
+        target=self.cancel_fixture
         points=cmds.xform(target+'.vtx[*]',q=True,ws=True,t=True)
         undo=cmds.undoInfo(q=True,undoName=True)
         for key,context in draft.MANIPULATORS.items():

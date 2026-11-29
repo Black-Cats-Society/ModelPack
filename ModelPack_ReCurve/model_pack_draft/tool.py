@@ -156,7 +156,8 @@ class SurfaceTool:
             cmds.refresh(currentView=True, force=True)
 
     def message(self, text):
-        cmds.draggerContext(CONTEXT, edit=True, drawString=text)
+        from model_pack_bevel.session import without_undo
+        with without_undo():cmds.draggerContext(CONTEXT, edit=True, drawString=text)
 
     def target_name(self):
         if self.target is None or not self.target.isValid() or not self.target.isAlive():return None

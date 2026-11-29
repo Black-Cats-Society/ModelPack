@@ -108,6 +108,13 @@ def grow(*,shrink=False,modifiers=None):
     try:
         modifiers=cmds.getModifiers() if modifiers is None else modifiers
         if modifiers&4 and modifiers&1:raise ValueError("Ctrl — широкое направление, Shift — узкое. Зажмите один из них.")
+        kind,components=periodic_targets() if cmds.filterExpand(selectionMask=(31,32)) else (None,{})
+        if kind in ('vertex','edge'):
+            _reset_growth()
+            results={mesh:repeat.grow_components(core.Mesh(mesh),ids,kind,shrink=shrink,
+                     narrow=bool(modifiers&1) if modifiers&5 else None) for mesh,ids in components.items()}
+            _apply(results,'Selection shrink' if shrink else 'Selection grow',kind=kind)
+            return True
         if not modifiers&5:
             _reset_growth()
             # Use the same traversal as Maya's PolySelectTraverse, restoring
@@ -151,7 +158,7 @@ def grow(*,shrink=False,modifiers=None):
 
 def periodic_targets():
     result={};kind=None
-    kinds={om.MFn.kMeshEdgeComponent:'edge',om.MFn.kMeshPolygonComponent:'face'}
+    kinds={om.MFn.kMeshVertComponent:'vertex',om.MFn.kMeshEdgeComponent:'edge',om.MFn.kMeshPolygonComponent:'face'}
     # A single Maya selection entry can contain both face and edge components
     # on one DAG object; getComponent alone exposes only one of those types.
     # Resolve its serialized component ranges separately before choosing a kind.
@@ -159,23 +166,23 @@ def periodic_targets():
     for name in names:
         try:
             item=om.MSelectionList();item.add(name);path,component=item.getComponent(0)
-        except RuntimeError:raise ValueError('Выберите группу полигонов или рёбер.') from None
-        if component.isNull() or component.apiType() not in kinds:raise ValueError('Выберите группу полигонов или рёбер.')
+        except RuntimeError:raise ValueError('Выберите группу полигонов, рёбер или вершин.') from None
+        if component.isNull() or component.apiType() not in kinds:raise ValueError('Выберите группу полигонов, рёбер или вершин.')
         current=kinds[component.apiType()]
-        if kind is not None and current!=kind:raise ValueError('Выберите либо полигоны, либо рёбра, без смешанного выделения.')
+        if kind is not None and current!=kind:raise ValueError('Выберите один тип компонентов: полигоны, рёбра или вершины.')
         kind=current
         if path.node().hasFn(om.MFn.kTransform):path.extendToShape()
         if not path.node().hasFn(om.MFn.kMesh):raise ValueError('Для повторения нужны компоненты полигонального меша.')
         fn=om.MFnMesh(path);indices=om.MFnSingleIndexedComponent(component)
-        ids=range(fn.numEdges if kind=='edge' else fn.numPolygons) if indices.isComplete else indices.getElements()
+        ids=range({'vertex':fn.numVertices,'edge':fn.numEdges,'face':fn.numPolygons}[kind]) if indices.isComplete else indices.getElements()
         result.setdefault(path.fullPathName(),set()).update(ids)
-    if not result or not any(result.values()):raise ValueError('Выберите группу полигонов или рёбер.')
+    if not result or not any(result.values()):raise ValueError('Выберите группу полигонов, рёбер или вершин.')
     return kind,result
 
 
 def periodic(*,across=False,skip=1):
     try:
-        kind,selection=periodic_targets();operation=repeat.edges if kind=='edge' else repeat.faces
+        kind,selection=periodic_targets();operation={'edge':repeat.edges,'face':repeat.faces,'vertex':repeat.vertices}[kind]
         results={mesh:operation(core.Mesh(mesh),ids,across=across,skip=skip) for mesh,ids in selection.items()}
         shutdown()
         _apply(results,"Selection repeat groups",kind=kind)
@@ -273,3 +280,4 @@ def shutdown(*,clear_growth=True):
     if active():cmds.setToolTo("selectSuperContext")
     _finalize()
     if clear_growth:_reset_growth()
+

@@ -594,7 +594,7 @@ class MeshSource:
                 # Untweaked static meshes may have no cachedInMesh value yet.
                 cached = before
             if cached.isNull():cached=before
-            self.cached_before = copy_mesh_data(cached)
+            self.cached_before = before if cached == before else copy_mesh_data(cached)
         parent = dag.transform()
         self.modifier = om.MDagModifier()
         self.node = self.modifier.createNode('mesh',parent)
@@ -665,7 +665,7 @@ class MeshSource:
 
 class Apply(om.MPxCommand):
     def doIt(self,args):
-        self.path,self.before,self.after = PENDING[:3]
+        self.path,before,self.after = PENDING[:3]
         self.selections = PENDING[3:5] if len(PENDING)>3 else None
         self.binding = PENDING[6] if len(PENDING)>6 else None
         if len(PENDING)>5:
@@ -684,7 +684,7 @@ class Apply(om.MPxCommand):
             if self.selections:
                 om.MGlobal.setActiveSelectionList(self.selections[1])
         else:
-            self.source = MeshSource(self.path,self.before)
+            self.source = MeshSource(self.path,before)
             self.redoIt()
 
     def redoIt(self):
@@ -706,6 +706,8 @@ class Apply(om.MPxCommand):
         return True
 
 class Session(QtCore.QObject):
+    preserves_initial_preview = True
+
     def __init__(self,path,chain,view,connect=None,face_region=None):
         super().__init__()
         self.face_region = face_region
@@ -720,6 +722,13 @@ class Session(QtCore.QObject):
         self.wheel = 0
         self.controls = None
         self.align_to_curve = False
+        self.influence_distance = 0.
+        self.influence_edges = 0
+        self.influence_by_edges = False
+        self.influence_smooth = False
+        self.cv_soft_mode = 0
+        self.cv_soft_radius = None
+        self.influence_falloff = ((0., 1.), (1., 0.))
         self.control_base = None
         self.control_ids = None
         self.profile_source = None
@@ -727,12 +736,19 @@ class Session(QtCore.QObject):
         self.control_groups = set()
         self.selection = om.MGlobal.getActiveSelectionList()
         self.preview_shape = path
-        self.source = MeshSource(path,self.before,face_materials=True)
+        self._source = None
         self.label = QtWidgets.QLabel(view)
         self.label.setStyleSheet('background:#252525;color:#f4d36c;padding:10px;font-size:14px;')
         self.label.move(20,20)
         self.message()
         self.label.setVisible(MENU is None or not MENU.isVisible())
+
+    @property
+    def source(self):
+        # Opening the panel alone needs no intermediate shape or undo modifiers.
+        if self._source is None:
+            self._source = MeshSource(self.path, self.before, face_materials=True)
+        return self._source
 
     def message(self,error=''):
         if self.face_region is not None:
@@ -769,10 +785,11 @@ class Session(QtCore.QObject):
 
     def set_mode(self,connect):
         if self.face_region is not None:return
+        if self.connect == connect:
+            return
         self.connect = connect
-        # Equal-count rows from an earlier edit may still lack cross edges.
-        # Reconnect those rows in either mode without moving their vertices.
-        self.rebuild_preview(self.count)
+        if self.changed:
+            self.rebuild_preview(self.count)
 
     def rebuild_preview(self,count):
         if self.face_region is not None:
@@ -780,14 +797,24 @@ class Session(QtCore.QObject):
         previous_count = self.count
         source = self.before if self.profile_source is None else self.profile_source
         chains = self.chains if self.profile_chains is None else self.profile_chains
-        data,ids = rebuild_chains(source,chains,count,self.connect)
-        if self.controls is not None:
-            self.control_base,self.control_ids = data,ids
-            data = self.controls.deform(data,ids)
-        self.source.write(data,preserve_selection=self.controls is not None)
+        restore_original = (self.controls is None and self.profile_source is None
+                            and all(count == len(chain) - 1 for chain in self.chains))
+        if restore_original:
+            if self._source is not None:
+                self._source.undo()
+                self._source = None
+            data, ids = self.before, [list(chain) for chain in self.chains]
+        else:
+            data,ids = rebuild_chains(source,chains,count,self.connect)
+            if self.controls is not None:
+                self.control_base,self.control_ids = data,ids
+                data = self.controls.deform(data,ids)
+            self.source.write(data,preserve_selection=self.controls is not None)
         self.after,self.ids,self.count = data,ids,count
         self.changed = self.result_changed(data,count)
-        if self.controls is None:
+        if restore_original:
+            om.MGlobal.setActiveSelectionList(self.selection)
+        elif self.controls is None:
             om.MGlobal.setActiveSelectionList(chain_selection(self.path,data,ids))
         self.message()
         if MENU is not None and hasattr(MENU,'segment_changed'):
@@ -805,6 +832,8 @@ class Session(QtCore.QObject):
         self.control_groups.add(self.controls.group)
         self.control_base,self.control_ids = self.after,self.ids
         self.controls.timer.start()
+        if self.cv_soft_mode:
+            self.controls.set_soft_selection(self.cv_soft_mode, self.cv_soft_radius)
         if self.align_to_curve:self.update_controls()
         self.message()
 
@@ -814,6 +843,25 @@ class Session(QtCore.QObject):
         if self.align_to_curve == enabled:return
         self.align_to_curve = enabled
         if self.controls is not None:self.controls.flush()
+
+    supports_edge_influence = True
+
+    def set_cv_soft_selection(self, mode, radius):
+        if self.controls is not None:
+            self.controls.set_soft_selection(mode, radius)
+        self.cv_soft_mode = mode
+        self.cv_soft_radius = radius
+
+    def set_control_influence(self, distance, falloff, *, edges=0, by_edges=False, smooth=False):
+        if self.face_region is not None:
+            return
+        self.influence_distance = distance
+        self.influence_edges = edges
+        self.influence_by_edges = by_edges
+        self.influence_smooth = smooth
+        self.influence_falloff = tuple(tuple(point) for point in falloff)
+        if self.controls is not None:
+            self.controls.flush()
 
     def update_controls(self):
         if self.controls is None:return
@@ -852,6 +900,8 @@ class Session(QtCore.QObject):
         self.profile_source,self.profile_chains = unaligned,self.ids
         replacement.select()
         replacement.timer.start()
+        if self.cv_soft_mode:
+            replacement.set_soft_selection(self.cv_soft_mode, self.cv_soft_radius)
         if self.align_to_curve:self.update_controls()
         self.changed = self.result_changed(self.after,self.count)
         self.message()
@@ -915,8 +965,6 @@ class Session(QtCore.QObject):
             controls,self.controls = self.controls,None
             controls.close()
         self.cleanup_control_groups()
-        self.label.deleteLater()
-        SESSION = None
         if commit and self.changed:
             new_selection = self.mesh_selection()
             PENDING = (self.path,self.before,self.after,self.selection,new_selection,self.source)
@@ -929,8 +977,11 @@ class Session(QtCore.QObject):
             finally:
                 PENDING = None
         else:
-            self.source.undo()
+            if self._source is not None:
+                self._source.undo()
             om.MGlobal.setActiveSelectionList(self.selection)
+        self.label.deleteLater()
+        SESSION = None
         if MENU is not None:
             MENU.feedback.show_notice('Applied' if commit else 'Cancelled')
             MENU.sync_controls()
@@ -939,11 +990,21 @@ class Session(QtCore.QObject):
 def chain_selection(path,data,ids):
     result = om.MFnMesh(data)
     chains = ids if ids and isinstance(ids[0],(list,tuple)) else [ids]
-    pairs = {frozenset((a,b)) for chain in chains for a,b in zip(chain,chain[1:])}
+    wanted = {}
+    for chain in chains:
+        for a, b in zip(chain, chain[1:]):
+            wanted.setdefault(a, set()).add(b)
+    vertices = om.MItMeshVertex(data)
+    selected = set()
+    for vertex, neighbors in wanted.items():
+        vertices.setIndex(vertex)
+        for edge in vertices.getConnectedEdges():
+            a, b = result.getEdgeVertices(edge)
+            if (b if a == vertex else a) in neighbors:
+                selected.add(edge)
     component_fn = om.MFnSingleIndexedComponent()
     component = component_fn.create(om.MFn.kMeshEdgeComponent)
-    component_fn.addElements([e for e in range(result.numEdges)
-                             if frozenset(result.getEdgeVertices(e)) in pairs])
+    component_fn.addElements(sorted(selected))
     path_selection = om.MSelectionList(); path_selection.add(path)
     selection = om.MSelectionList()
     selection.add((path_selection.getDagPath(0),component))
@@ -1015,6 +1076,7 @@ def event_viewport(obj,event):
 
 
 class WheelListener(QtCore.QObject):
+    guards_preview_undo = True
     wheel_events = 0
     viewport_events = 0
     alt_tap = False
@@ -1061,6 +1123,26 @@ class WheelListener(QtCore.QObject):
                     delta = event.angleDelta().y()
                     if action=='controls':queue_control_wheel(view,delta)
                     elif action=='segments':queue_wheel(view,delta)
+                    event.accept()
+                    return True
+            # Maya also binds plain Z and Shift+Z to scene Undo/Redo.
+            # Claim the shortcut before Maya can change topology under a preview.
+            if SESSION is not None and SESSION.controls is None and event.type() in (
+                    QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+                modifiers = event.modifiers()
+                undo_key = (event.key() == QtCore.Qt.Key_Z and modifiers in (
+                    QtCore.Qt.NoModifier, QtCore.Qt.ShiftModifier, QtCore.Qt.ControlModifier,
+                    QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier))
+                redo_key = event.key() == QtCore.Qt.Key_Y and modifiers == QtCore.Qt.ControlModifier
+                focus = QtWidgets.QApplication.focusWidget()
+                typing = any(isinstance(target, (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox))
+                             for target in (obj, focus))
+                if (undo_key or redo_key) and not typing:
+                    if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+                        if MENU is not None and hasattr(MENU, 'undo_shortcut'):
+                            MENU.undo_shortcut(obj, event)
+                        elif undo_key and not modifiers & QtCore.Qt.ShiftModifier:
+                            queue_idle(lambda: handle_finish(False))
                     event.accept()
                     return True
             if MENU is not None and MENU.isVisible():
@@ -1294,13 +1376,10 @@ class RecurveMenu(QtWidgets.QDialog):
 
     def begin_preview(self,controls=False):
         global CONNECT_NEW
-        requested = self.count.value()
         CONNECT_NEW = self.connect.isChecked()
         if SESSION is None:
             start(self.view,allow_faces=controls)
         if SESSION:
-            SESSION.set_mode(CONNECT_NEW)
-            SESSION.adjust((requested-SESSION.count)*120)
             self.sync(SESSION.count)
         else:
             self.feedback.setText('Could not start. See Script Editor for details.')
@@ -1454,3 +1533,4 @@ def uninitializePlugin(obj):
     import recurve
     recurve.shutdown()
     om.MFnPlugin(obj).deregisterCommand('recurveApply')
+

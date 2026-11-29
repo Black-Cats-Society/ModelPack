@@ -45,21 +45,6 @@ def assign_materials(mesh,shaders,ids):
         if faces:cmds.sets(faces,e=True,forceElement=shader)
 
 
-def _history_connection(mesh):
-    fn = _mesh_fn(mesh)
-    shape = fn.dagPath().fullPathName()
-    destination = shape + '.inMesh'
-    source = cmds.connectionInfo(destination, sourceFromDestination=True)
-    # A native modifier materializes shape-local tweaks or an original shape
-    # when needed. With an existing input and no tweaks the wire is sufficient.
-    tweaks = fn.findPlug('pnts', False)
-    if source and not tweaks.numElements():
-        return source, destination
-    identity = cmds.polyMoveVertex(mesh, translate=(0, 0, 0), ch=True)[0]
-    source = identity + '.output'
-    return source, cmds.listConnections(source, s=False, d=True, plugs=True)[0]
-
-
 def publish(state,data,shading,edges):
     from model_pack_modifiers import ensure_plugin,PLUGIN
     ensure_plugin(PLUGIN)
@@ -67,16 +52,16 @@ def publish(state,data,shading,edges):
     cmds.undoInfo(openChunk=True,chunkName='Slide Bevel' if state.get('bevel') else 'Clone Slide')
     try:
         if not node:
-            source,destination=_history_connection(mesh)
+            identity=cmds.polyMoveVertex(mesh,translate=(0,0,0),ch=True)[0]
+            destination=cmds.listConnections(identity+'.output',s=False,d=True,plugs=True)[0]
             node=cmds.createNode(NODE)
             cmds.addAttr(node,ln='slideState',dt='string')
-            cmds.connectAttr(source,node+'.inputMesh')
+            cmds.connectAttr(identity+'.output',node+'.inputMesh')
             cmds.connectAttr(node+'.outputMesh',destination,force=True)
         token=str(id(data));PENDING[token]=data
         try:getattr(cmds,COMMAND)(node,token)
         finally:PENDING.pop(token,None)
-        if materials(mesh) != shading:
-            assign_materials(mesh,*shading)
+        assign_materials(mesh,*shading)
         cmds.select([f'{mesh}.e[{edge}]' for edge in edges],r=True)
         info={key:state.get(key) for key in ('actual','mode','count','bias_percent','side','guide_index','direction')}
         info['row_spacing'] = state.get('row_spacing')

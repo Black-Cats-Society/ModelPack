@@ -1,4 +1,4 @@
-Model Pack + ReCurve + Fast Draft 0.1.101
+Model Pack + ReCurve + Fast Draft 0.1.152-beta
 
 1. Распакуйте весь архив в постоянную папку с латинским путём,
    например C:/MayaTools/ModelPack_ReCurve.

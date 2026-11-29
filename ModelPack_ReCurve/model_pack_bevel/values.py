@@ -37,7 +37,7 @@ class ValuesPanel(QtWidgets.QGroupBox):
         self.fields = {}
         for name,label,row,col in (("width","Ширина",0,0),("segments","Сегменты",1,0),
                                   ("shape","Форма",0,2),("transverse_cuts","Резы",1,2),
-                                  ("support_edges","Опорные рёбра",4,0),("support_percent","Шаг",4,2)):
+                                  ("support_edges",'Support Edges',4,0),("support_percent","Шаг",4,2)):
             if name == "support_edges":
                 field = _IntegerField(self)
                 field.setRange(0, MAX_SUPPORT_EDGES)
@@ -66,17 +66,17 @@ class ValuesPanel(QtWidgets.QGroupBox):
             layout.addWidget(QtWidgets.QLabel(label,self),row,col)
             layout.addWidget(field,row,col+1)
             self.fields[name] = field
-        for row,name,label,tip in ((2,"all_sections","Все несвязанные фаски",
+        for row,name,label,tip in ((2,"all_sections",'All Disconnected Bevels',
                 "Shift+Ctrl изменяет продольную ширину во всех выбранных несвязанных фасках."),
-                (3,"keep_equal","Равная ширина",
+                (3,"keep_equal",'Uniform Width',
                 "Общий предел ширины. Выключите, чтобы каждый участок останавливался отдельно.")):
             check = QtWidgets.QCheckBox(label,self)
             check.setToolTip(tip)
             check.toggled.connect(lambda checked,n=name:self.changed.emit(n,float(checked)))
             layout.addWidget(check,row,0,1,4)
             self.fields[name] = check
-        self.manual_button = QtWidgets.QPushButton("Редактировать выбранные полигоны", self)
-        self.manual_select_button = QtWidgets.QPushButton("Выбрать полигоны вручную", self)
+        self.manual_button = QtWidgets.QPushButton('Edit Selected Faces', self)
+        self.manual_select_button = QtWidgets.QPushButton('Pick Faces Manually', self)
         self.manual_select_button.setAutoDefault(False)
         self.manual_select_button.clicked.connect(lambda checked=False: self.manual_select_requested.emit())
         layout.addWidget(self.manual_select_button,5,0,1,4)

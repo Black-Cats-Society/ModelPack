@@ -59,7 +59,7 @@ class ControlCurveNode(om.MPxNode):
                 matrices.jumpToLogicalElement(index);matrix=matrices.inputValue().asMatrix()*inverse
                 curves.append(None if curve.isNull() else curve);relative.append(matrix)
             except RuntimeError:curves.append(None);relative.append(om.MMatrix())
-        result=evaluate(source,self.state,curves,relative,data.inputValue(cls.envelope).asDouble())
+        result=evaluate(source,self.state,curves,relative,data.inputValue(cls.envelope).asDouble(), om.MFnDependencyNode(self.thisMObject()))
         data.outputValue(cls.outputMesh).setMObject(result);data.setClean(plug)
 
 

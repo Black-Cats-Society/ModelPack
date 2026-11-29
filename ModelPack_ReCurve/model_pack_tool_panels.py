@@ -265,12 +265,16 @@ class EdgeFlowLength(QtWidgets.QWidget):
 
 
 class ToolPanels:
-    def _close_edit_panel(self):
+    def _close_edit_panel(self, interrupted=False):
+        controller=getattr(QtWidgets.QApplication.instance(),'_model_pack_parameter_drag',None)
+        if controller is not None:controller.finish()
         gesture=getattr(self,'_tube_gesture',None);self._tube_gesture=None
         if gesture is not None:gesture.close()
         viewport=getattr(self,'_mirror_viewport',None);self._mirror_viewport=None
         if viewport is not None:viewport.close()
         token=getattr(self,'_mirror_session',None)
+        reset_group=getattr(self,'_reset_tube_chunk',False);self._reset_tube_chunk=False
+        panel_group=getattr(self,'_panel_undo',None);self._panel_undo=None
         kind=self._edit_kind or self._active_tool
         panel=self._edit_panel;nodes=list(self._modifier_nodes);size=self._edit_compact_size
         if panel is not None and hasattr(panel, 'width_control'):
@@ -283,16 +287,18 @@ class ToolPanels:
         self._edit_compact_size=None
         if self._active_tool==kind:self._active_tool=None
         try:
-            if token is not None:mirror_session.finish(token)
-            if kind=='mirror_dup' and nodes:
+            if token is not None:mirror_session.finish(token, freeze=not interrupted)
+            if not interrupted and kind=='mirror_dup' and nodes:
                 cmds.undoInfo(openChunk=True,chunkName='Apply Mirror Dup')
                 try:mirror_session.apply(nodes)
                 finally:cmds.undoInfo(closeChunk=True)
-            if kind=='reset_tube' and any(cmds.objExists(n) and modifiers.reset_delete_original(n) for n in nodes):
+            if not interrupted and kind=='reset_tube' and any(cmds.objExists(n) and modifiers.reset_delete_original(n) for n in nodes):
                 cmds.undoInfo(openChunk=True,chunkName='Apply Reset Tube')
                 try:modifiers.finish_reset_tubes(nodes)
                 finally:cmds.undoInfo(closeChunk=True)
         finally:
+            if reset_group:cmds.undoInfo(closeChunk=True)
+            if panel_group is not None:panel_group.close()
             if kind=='edge_flow' and hasattr(self,'edge_flow_button'):self.edge_flow_button.setChecked(False)
             if panel is not None:
                 panel.hide();self.layout().removeWidget(panel);panel.deleteLater();self.layout().activate()
@@ -302,6 +308,10 @@ class ToolPanels:
         if self._edit_panel is not None and self._edit_kind==kind:return
         from tube_resection import MirrorMenuWidget,ResectMenuWidget
         self._close_edit_panel();self._active_tool=kind;self._edit_kind=kind;self._edit_compact_size=QtCore.QSize(self.size())
+        if kind in ('clone','slide_bevel','linear_shift','edge_flow'):
+            from model_pack_theme import UndoGroup
+            self._panel_undo=UndoGroup({'clone':'Clone Slide','slide_bevel':'Slide Bevel',
+                'linear_shift':'Plane Deform','edge_flow':'Edge Flow'}[kind],self._close_edit_panel)
         panel=QtWidgets.QWidget(self);panel.setObjectName('modelPackSettings'+kind)
         self._edit_panel=panel;layout=QtWidgets.QVBoxLayout(panel);layout.setContentsMargins(0,5,0,0)
         if kind in ('mirror_cut','mirror_dup'):
@@ -314,7 +324,7 @@ class ToolPanels:
             bevel=kind=='slide_bevel';row=QtWidgets.QHBoxLayout();group=QtWidgets.QButtonGroup(panel)
             mode=self._bevel_mode() if bevel else self._clone_mode()
             panel.mode_buttons={}
-            for label,value in (('Равная ширина','uniform'),('Пропорционально','relative')):
+            for label,value in (('Uniform Width','uniform'),('Relative','relative')):
                 button=QtWidgets.QPushButton(label,panel);button.setCheckable(True);button.setChecked(mode==value)
                 button.clicked.connect(lambda checked=False,v=value:self._set_bevel_mode(v) if bevel else self._set_clone_mode(v))
                 group.addButton(button);row.addWidget(button);panel.mode_buttons[value]=button
@@ -370,7 +380,7 @@ class ToolPanels:
             from model_pack_linear_shift import ui
             panel.frame_buttons={};panel.axis_buttons={}
             for values,store,selected,callback in (
-                ((('Локально','local'),('Глобально','global'),('Мировые','world')),panel.frame_buttons,ui.frame_mode(),ui.set_frame_mode),
+                ((('Local','local'),('Global','global'),('World','world')),panel.frame_buttons,ui.frame_mode(),ui.set_frame_mode),
                 ((('X','x'),('Y','y'),('Z','z')),panel.axis_buttons,ui.plane_axis(),ui.set_plane_axis)):
                 row=QtWidgets.QHBoxLayout();group=QtWidgets.QButtonGroup(panel)
                 for label,value in values:
@@ -379,7 +389,7 @@ class ToolPanels:
                     button.clicked.connect(lambda checked=False,v=value,cb=callback:cb(v))
                 layout.addLayout(row)
         if kind in ('clone','slide_bevel','linear_shift'):
-            button=QtWidgets.QPushButton('Вернуться к инструменту',panel)
+            button=QtWidgets.QPushButton('Resume Tool',panel)
             button.setToolTip('Возвращает управление мышью после Move, Rotate или Scale.')
             button.clicked.connect(lambda checked=False:self._resume_edit_gesture(kind));layout.addWidget(button)
             panel.resume=button
@@ -390,8 +400,8 @@ class ToolPanels:
         panel.reference = None
         panel.mode = QtWidgets.QComboBox(panel)
         panel.mode.setObjectName('makePlanarMode')
-        for label, value in (('Авто','auto'),('Сохранить контур','contour'),
-                             ('Закрепить','pin'),('Перпендикулярно','perpendicular')):
+        for label, value in (('Auto','auto'),('Keep Contour','contour'),
+                             ('Pin','pin'),('Perpendicular','perpendicular')):
             panel.mode.addItem(label,value)
         panel.mode.setToolTip('Авто — по общему наклону. Закрепить — через опорные точки. '
                               'Перпендикулярно — под 90° к опоре с сохранением общей границы. '
@@ -400,7 +410,7 @@ class ToolPanels:
         layout.addWidget(panel.mode)
         row = QtWidgets.QHBoxLayout()
         layout.addLayout(row)
-        capture = QtWidgets.QPushButton('Запомнить опору',panel)
+        capture = QtWidgets.QPushButton('Set Reference',panel)
         capture.setObjectName('makePlanarReference')
         capture.setToolTip('Сначала выберите опорные грани или вершины. Затем выделите полигоны для выравнивания.')
         clear = QtWidgets.QPushButton('×',panel)
@@ -413,7 +423,7 @@ class ToolPanels:
             row.addWidget(button)
         panel.reference_label = QtWidgets.QLabel('Опора не задана',panel)
         layout.addWidget(panel.reference_label)
-        apply = QtWidgets.QPushButton('Применить',panel)
+        apply = QtWidgets.QPushButton('Apply',panel)
         apply.setObjectName('makePlanarApply')
         apply.setMinimumHeight(32)
         apply.setAutoDefault(False)
@@ -497,6 +507,11 @@ class ToolPanels:
             pivot=manipulator_pivot()
         self._prepare_tool(kind)
         original=om.MGlobal.getActiveSelectionList()
+        duplicate_group=None
+        if kind=='mirror_dup':
+            from model_pack_theme import UndoGroup
+            duplicate_group=UndoGroup('Mirror Dup',self._close_edit_panel)
+        if kind=='reset_tube':cmds.undoInfo(openChunk=True,chunkName='Reset Tube')
         if kind!='mirror_cut':cmds.undoInfo(openChunk=True,chunkName=kind)
         nodes=[];failure=None
         shared_frames=None
@@ -531,6 +546,13 @@ class ToolPanels:
                 for mesh,seam,node in jobs:
                     nodes.append(node or modifiers.reset_tube(mesh,seam,int(cmds.optionVar(q='ModelPack_ResectSides'))))
                 for node in nodes:modifiers.hide_reset_source(node)
+                for node in nodes:
+                    if not cmds.objExists(node+'.lengthSegments'):
+                        cmds.addAttr(node,ln='lengthSegments',at='long',min=0,max=1024,dv=0,keyable=True)
+                    for name,attr_kind,default,maximum in (('reductionAngle','double',0.,180.),('extraLoops','long',0,1024),('reduceByAngle','bool',True,1)):
+                        if not cmds.objExists(node+'.'+name):
+                            cmds.addAttr(node,ln=name,at=attr_kind,min=0,max=maximum,dv=default,keyable=True)
+                    cmds.dgdirty(node)
             else:
                 axis=int(cmds.optionVar(q='ModelPack_MirrorAxis'));space=int(cmds.optionVar(q='ModelPack_MirrorSpace'))
                 def create_mirrors():
@@ -551,30 +573,36 @@ class ToolPanels:
                                          float(cmds.optionVar(q='ModelPack_MirrorThreshold')),pivot))
                     for node in result:prepare(node)
                     if shared_frames is not None:write_many(result,shared_frames[space])
+                    if kind=='mirror_cut':
+                        from model_pack_mirror_plane import automatic_direction
+                        automatic_direction(result)
+                    for mesh in targets:modifiers._mesh_fn(mesh).getPoints()
+                    if kind=='mirror_cut':
+                        # Validate the live result before the undoable activation owns a session.
+                        selection=om.MSelectionList()
+                        for target in targets:selection.add(target)
+                        om.MGlobal.setActiveSelectionList(selection)
                     return result
                 if kind=='mirror_cut':self._mirror_session,nodes=mirror_session.start(create_mirrors)
                 else:nodes=create_mirrors()
-                for mesh in targets:modifiers._mesh_fn(mesh).getPoints()
             if kind!='mirror_cut':cmds.select([modifiers.related(n) for n in nodes],r=True)
-            else:
-                selection=om.MSelectionList()
-                for target in targets:selection.add(target)
-                om.MGlobal.setActiveSelectionList(selection)
         except (ValueError,RuntimeError) as error:
-            token=getattr(self,'_mirror_session',None)
-            if token is not None:mirror_session.finish(token);self._mirror_session=None
             cmds.warning(str(error));self._active_tool=None
             om.MGlobal.setActiveSelectionList(original)
             failure=str(error)
         finally:
             if kind!='mirror_cut':cmds.undoInfo(closeChunk=True)
         if failure is not None:
+            if duplicate_group is not None:duplicate_group.close()
+            if kind=='reset_tube':cmds.undoInfo(closeChunk=True)
             if kind=='reset_tube':QtWidgets.QMessageBox.warning(self,'Reset Tube',failure)
             return False
         self._read_modifier_options(kind,nodes[0])
         token=getattr(self,'_mirror_session',None)
         self._mirror_session=None
         self._show_edit_panel(kind);self._mirror_session=token
+        self._reset_tube_chunk=kind=='reset_tube'
+        if duplicate_group is not None:self._panel_undo=duplicate_group
         self._modifier_nodes=nodes;self._sync_slide_button()
         self._mirror_frames=shared_frames
         if kind in ('mirror_cut','mirror_dup'):
@@ -631,6 +659,10 @@ class ToolPanels:
         self._read_modifier_options(self._edit_kind,node);widget=self._edit_panel.options
         if self._edit_kind=='reset_tube':
             block=QtCore.QSignalBlocker(widget.spin);widget.spin.setValue(cmds.getAttr(node+'.sides'))
+            for field,attr in ((widget.angle_spin,'reductionAngle'),(widget.extra_spin,'extraLoops'),(widget.reduce_loops,'reduceByAngle')):
+                value=cmds.getAttr(node+'.'+attr);blocker=QtCore.QSignalBlocker(field)
+                field.setChecked(value) if isinstance(field,QtWidgets.QCheckBox) else field.setValue(value)
+            widget.angle_spin.setEnabled(widget.reduce_loops.isChecked())
             block_flag=QtCore.QSignalBlocker(widget.delete_original)
             widget.delete_original.setChecked(modifiers.reset_delete_original(node))
         else:
@@ -656,6 +688,7 @@ class ToolPanels:
             if kind in ('mirror_cut','mirror_dup') and frames is not None:
                 from model_pack_mirror_plane import fields,frame,write_many
                 pose=frame(nodes[0]) if cmds.getAttr(nodes[0]+'.'+fields(nodes[0])[1])==space else frames[space]
+            reorient = kind=='mirror_cut' and any(cmds.getAttr(n+'.axis')!=axis or cmds.getAttr(n+'.space')!=space for n in nodes)
             def update():
                 for node in nodes:
                     source=modifiers.related(node,'modelPackSource')
@@ -668,8 +701,17 @@ class ToolPanels:
                     else:
                         sides=int(cmds.optionVar(q='ModelPack_ResectSides'))
                         if cmds.getAttr(node+'.sides')!=sides:cmds.setAttr(node+'.sides',sides)
+                        options=self._edit_panel.options
+                        for attr,value in (('reductionAngle',options.angle_spin.value()),('extraLoops',options.extra_spin.value()),('reduceByAngle',options.reduce_loops.isChecked())):
+                            if cmds.getAttr(node+'.'+attr)!=value:cmds.setAttr(node+'.'+attr,value)
                         modifiers.reset_delete_original(node,self._edit_panel.options.delete_original.isChecked())
                 if kind in ('mirror_cut','mirror_dup') and frames is not None:write_many(nodes,pose)
+                if reorient:
+                    from model_pack_mirror_plane import automatic_direction
+                    value=automatic_direction(nodes)
+                    if value is not None:
+                        cmds.optionVar(intValue=('ModelPack_MirrorDirection',value))
+                        widget=self._edit_panel.options;widget._direction=value;widget._sync_axis_labels()
             if kind=='mirror_cut' and getattr(self,'_mirror_session',None) is not None:
                 if not mirror_session.update(self._mirror_session,update):
                     raise RuntimeError('Mirror Cut: сеанс завершён. Включите инструмент заново.')

@@ -51,8 +51,9 @@ def source_path():
 
 def windows():
     from PySide6 import QtWidgets
-    return [w for w in QtWidgets.QApplication.topLevelWidgets()
-            if w.objectName() == 'ModelPackToolboxUI']
+    return [w for w in QtWidgets.QApplication.allWidgets()
+            if w.objectName() == 'ModelPackToolboxUI'
+            and not getattr(w, '_model_pack_closed', False)]
 
 
 def busy_reason():
@@ -180,7 +181,7 @@ class UpdateService:
                 module = importlib.import_module('launch_model_pack')
                 importlib.reload(module).launch()
                 current = [w for w in windows() if w.isVisible()]
-                if current and position is not None:current[-1].move(position)
+                if current and position is not None and current[-1].isWindow():current[-1].move(position)
                 if current and resume_draft:current[-1].tool_fast_draft()
             self.last = revision
             self.report('applied' if visible else 'available', revision, info['version'])

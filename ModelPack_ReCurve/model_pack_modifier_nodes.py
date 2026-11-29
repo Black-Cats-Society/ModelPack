@@ -66,9 +66,20 @@ class ResetTubeNode(om.MPxNode):
         source=data.inputValue(cls.inputMesh).asMesh()
         if source.isNull():return
         from tube_resection import _resection_data
+        fn=om.MFnDependencyNode(self.thisMObject())
+        segments=data.inputValue(fn.attribute('lengthSegments')).asInt() if fn.hasAttribute('lengthSegments') else 0
+        angle=None;extra=0
+        if fn.hasAttribute('reduceByAngle'):
+            segments=0
+            if data.inputValue(fn.attribute('reduceByAngle')).asBool():angle=data.inputValue(fn.attribute('reductionAngle')).asDouble()
+            extra=data.inputValue(fn.attribute('extraLoops')).asInt()
         output,_,_,_,caps,_=_resection_data(source,json.loads(data.inputValue(cls.seam).asString()),
-                                           data.inputValue(cls.sides).asInt(),matrix=data.inputValue(cls.matrix).asMatrix())
+                                           data.inputValue(cls.sides).asInt(),matrix=data.inputValue(cls.matrix).asMatrix(),length_segments=segments,reduction_angle=angle,extra_loops=extra)
         _finish(data,plug,cls.outputMesh,_finish_tube_mesh(output,caps))
+
+    def setDependentsDirty(self,plug,affected):
+        if om.MFnAttribute(plug.attribute()).name in ('lengthSegments','reduceByAngle','reductionAngle','extraLoops'):
+            affected.append(om.MPlug(self.thisMObject(),type(self).outputMesh))
 
 
 class SlideResultNode(om.MPxNode):

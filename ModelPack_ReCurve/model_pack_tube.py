@@ -3,6 +3,123 @@ from maya.api import OpenMaya as om
 from slide_for_maya.core import _mesh_fn
 
 
+def longitudinal_samples(rings, segments, closed=False):
+    """Keep source stations; split bands or remove least important profiles."""
+    import heapq,math
+    count=len(rings);bands=count if closed else count-1
+    segments=max(3 if closed else 1,min(1024,int(segments)))
+    centers=[tuple(sum(p[k] for p in ring)/len(ring) for k in range(3)) for ring in rings]
+    distances=[math.dist(centers[j],centers[(j+1)%count]) for j in range(bands)]
+    # Degenerate centreline bands can still change radius or orientation.
+    distances=[max(d,max(math.dist(a,b) for a,b in zip(rings[j],rings[(j+1)%count]))*1e-6,1e-12)
+               for j,d in enumerate(distances)]
+    if segments>=bands:
+        divisions=[1]*bands;queue=[(-d,j) for j,d in enumerate(distances)];heapq.heapify(queue)
+        for _ in range(segments-bands):
+            _,j=heapq.heappop(queue);divisions[j]+=1
+            heapq.heappush(queue,(-distances[j]/divisions[j],j))
+        result=[j+i/divisions[j] for j in range(bands) for i in range(divisions[j])]
+        return result if closed else result+[float(bands)]
+    knots=[0.]
+    for d in distances:knots.append(knots[-1]+d)
+    previous=[(j-1)%count for j in range(count)];following=[(j+1)%count for j in range(count)]
+    alive=set(range(count));versions=[0]*count;queue=[]
+    def score(j):
+        a,b=previous[j],following[j]
+        end=b if b>a else b+count
+        total=(knots[b]-knots[a]) if b>a else (knots[-1]-knots[a]+knots[b])
+        error=0.
+        for index in range(a+1,end):
+            v=index%count;distance=knots[v]-knots[a]+(knots[-1] if index>=count else 0.)
+            t=distance/max(total,1e-12)
+            for p,left,right in zip(rings[v],rings[a],rings[b]):
+                error=max(error,sum((p[k]-((1-t)*left[k]+t*right[k]))**2 for k in range(3)))
+        return error
+    def schedule(j):
+        if j not in alive or j==0 or (not closed and j==count-1):return
+        versions[j]+=1;heapq.heappush(queue,(score(j),j,versions[j]))
+    for j in range(count):schedule(j)
+    wanted=segments if closed else segments+1
+    while len(alive)>wanted:
+        _,j,version=heapq.heappop(queue)
+        if j not in alive or version!=versions[j]:continue
+        a,b=previous[j],following[j];alive.remove(j);following[a]=b;previous[b]=a
+        schedule(a);schedule(b)
+    return [float(j) for j in sorted(alive)]
+
+
+def source_sections(node):
+    """Return the original longitudinal band count and closure from live input."""
+    import json
+    from tube_resection import _MeshData,_order_seam,_extract_rings
+    selection=om.MSelectionList();selection.add(node)
+    fn=om.MFnDependencyNode(selection.getDependNode(0))
+    md=_MeshData(fn.findPlug('inputMesh',False).asMObject())
+    rail,closed=_order_seam(md,json.loads(fn.findPlug('seamEdges',False).asString()))
+    return len(_extract_rings(md,rail,closed)[1]),closed
+
+
+def angle_samples(rings, threshold, closed=False, angle_tolerance=.1):
+    """Remove low mean-dihedral loops, preferring the shortest affected span."""
+    import heapq,math
+    count=len(rings);sides=len(rings[0]);threshold=max(0.,min(180.,float(threshold)))
+    previous=[(i-1)%count for i in range(count)];following=[(i+1)%count for i in range(count)]
+    alive=set(range(count));versions=[0]*count;queue=[]
+    def normal(a,b,c,d):
+        origin=om.MVector(a);points=tuple(om.MVector(p)-origin for p in (a,b,c,d))
+        result=om.MVector()
+        for p,q in zip(points,points[1:]+points[:1]):result+=p^q
+        return result.normal() if result.length()>1e-15 else None
+    def measure(j):
+        a,b=previous[j],following[j];angles=[];length=0.
+        for i in range(sides):
+            k=(i+1)%sides
+            left=normal(rings[a][i],rings[a][k],rings[j][k],rings[j][i])
+            right=normal(rings[j][i],rings[j][k],rings[b][k],rings[b][i])
+            if left is None or right is None:return 180.,float('inf')
+            angles.append(math.degrees(math.acos(max(-1.,min(1.,left*right)))))
+            length+=math.dist(rings[a][i],rings[j][i])+math.dist(rings[j][i],rings[b][i])
+        return sum(angles)/sides,length/sides
+    def schedule(j):
+        # End profiles and the closed tube's seam anchor are stable.
+        if j not in alive or j==0 or (not closed and j==count-1):return
+        versions[j]+=1;angle,length=measure(j)
+        if not math.isfinite(length):return
+        heapq.heappush(queue,(angle,length,j,versions[j]))
+    def valid(item):return item[2] in alive and item[3]==versions[item[2]]
+    for j in range(count):schedule(j)
+    minimum=3 if closed else 2
+    while len(alive)>minimum:
+        while queue and not valid(queue[0]):heapq.heappop(queue)
+        if not queue or queue[0][0]>threshold+1e-5:break
+        first=heapq.heappop(queue);candidates=[first]
+        limit=min(threshold+1e-5,1e-5 if first[0]<=1e-5 else first[0]+angle_tolerance)
+        while queue and queue[0][0]<=limit:
+            item=heapq.heappop(queue)
+            if valid(item):candidates.append(item)
+        chosen=min(candidates,key=lambda item:(item[1],item[0],item[2]))
+        for item in candidates:
+            if item is not chosen:heapq.heappush(queue,item)
+        _,_,j,_=chosen;a,b=previous[j],following[j]
+        alive.remove(j);following[a]=b;previous[b]=a
+        schedule(a);schedule(b)
+    return [float(j) for j in sorted(alive)]
+
+
+def add_samples(rings, stations, extra, closed=False):
+    """Subdivide retained bands while keeping the existing source stations."""
+    import heapq,math
+    extra=max(0,min(1024,int(extra)));ends=stations[1:]+([float(len(rings))] if closed else [])
+    bands=list(zip(stations,ends));divisions=[1]*len(bands)
+    lengths=[sum(math.dist(p,q) for p,q in zip(rings[int(a)],rings[int(b)%len(rings)]))/len(rings[0]) for a,b in bands]
+    queue=[(-length,i) for i,length in enumerate(lengths)];heapq.heapify(queue)
+    for _ in range(extra):
+        _,i=heapq.heappop(queue);divisions[i]+=1
+        heapq.heappush(queue,(-lengths[i]/divisions[i],i))
+    result=[a+(b-a)*j/divisions[i] for i,(a,b) in enumerate(bands) for j in range(divisions[i])]
+    return result if closed else result+[stations[-1]]
+
+
 def _checked_rings(md, edges):
     from tube_resection import _order_seam, _extract_rings
     rail, closed = _order_seam(md, edges)

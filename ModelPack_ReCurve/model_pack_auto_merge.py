@@ -49,29 +49,21 @@ def fingerprint(fn,points=None):
 def nearby_vertices(points,distance):
     """All vertices with a neighbor in range, using a local spatial hash."""
     if not math.isfinite(distance) or distance<=0:raise ValueError('Auto Merge: distance must be positive.')
-    columns={};keys=[]
+    cells=defaultdict(list);keys=[]
     for vertex,p in enumerate(points):
-        x,y,z=(math.floor(p.x/distance),math.floor(p.y/distance),math.floor(p.z/distance))
-        columns.setdefault(x,{}).setdefault(y,{}).setdefault(z,[]).append(vertex)
-        keys.append((x,y,z))
+        key=tuple(math.floor(p[i]/distance) for i in range(3))
+        cells[key].append(vertex);keys.append(key)
     close=set();squared=distance*distance
-    for vertex,(x,y,z) in enumerate(keys):
+    offsets=tuple((x,y,z) for x in (-1,0,1) for y in (-1,0,1) for z in (-1,0,1))
+    for vertex,key in enumerate(keys):
         if vertex in close:continue
         p=points[vertex];found=False
-        for near_x in range(x-1,x+2):
-            rows=columns.get(near_x)
-            if rows is None:continue
-            for near_y in range(y-1,y+2):
-                depths=rows.get(near_y)
-                if depths is None:continue
-                for near_z in range(z-1,z+2):
-                    for other in depths.get(near_z,()):
-                        if other==vertex:continue
-                        vector=p-points[other]
-                        if vector*vector<=squared:
-                            close.update((vertex,other));found=True;break
-                    if found:break
-                if found:break
+        for dx,dy,dz in offsets:
+            for other in cells.get((key[0]+dx,key[1]+dy,key[2]+dz),()):
+                if other==vertex:continue
+                vector=p-points[other]
+                if vector*vector<=squared:
+                    close.update((vertex,other));found=True;break
             if found:break
     return sorted(close)
 

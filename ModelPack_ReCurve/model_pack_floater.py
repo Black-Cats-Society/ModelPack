@@ -445,9 +445,12 @@ class Host(QtCore.QObject):
     def __init__(self,window):
         super().__init__(window);self.window_ref=weakref.ref(window);self.session=None;self.panel=None;self.stopped=False;self.callbacks=[]
         self.compact_size=QtCore.QSize(window.size());self.drag=None
+        self.history=None;self.undo_group=None
     def window(self):
         value=self.window_ref();return value if value is not None and isValid(value) else None
     def start(self):
+        from model_pack_theme import UndoGroup
+        self.undo_group=UndoGroup('Floater')
         self.session=Session();window=self.window();self.panel=QtWidgets.QWidget(window);self.panel.setObjectName('modelPackFloaterSettings')
         layout=QtWidgets.QVBoxLayout(self.panel);layout.setContentsMargins(0,5,0,0);layout.setSpacing(5);self.fields={}
         for label,name,value in zip(('Opening Width','Height','Skirt'),FIELDS,self.session.parameters):
@@ -474,6 +477,10 @@ class Host(QtCore.QObject):
         self.callbacks=[om.MSceneMessage.addCallback(kind,lambda *_:shutdown()) for kind in (om.MSceneMessage.kBeforeNew,om.MSceneMessage.kBeforeOpen)]
         QtWidgets.QApplication.instance().installEventFilter(self);self.poll();window.layout().activate();window.resize(window.width(),window.sizeHint().height())
         if any(abs(self.fields[name].value()-value*display_scale())>1e-9 for name,value in zip(FIELDS,self.session.parameters)):self.change()
+        from model_pack_theme import PreviewHistory
+        def restore():
+            self.session.set_direction(self.flip.isChecked());self.change()
+        self.history=PreviewHistory(self,tuple(self.fields[name] for name in FIELDS)+(self.flip,),restore)
     def change(self,*_):
         if self.stopped:return
         try:self.session.update(*(self.fields[name].value()/display_scale() for name in FIELDS));self.poll();cmds.refresh(currentView=True)
@@ -486,6 +493,7 @@ class Host(QtCore.QObject):
         if self.stopped:return
         valid,error=self.session.valid();self.apply_button.setEnabled(valid);self.status.setText(error);self.status.setVisible(bool(error))
     def begin_drag(self,point,name):
+        if self.history:self.history.begin()
         scale=max(field.value() for field in self.fields.values())
         self.drag=dict(anchor=point,name=name,start=self.fields[name].value(),scale=max(scale,.001),axis=None)
     def move_drag(self,point):
@@ -498,6 +506,7 @@ class Host(QtCore.QObject):
         drag,self.drag=self.drag,None
         if drag is None:return
         if cancel:self.fields[drag['name']].setValue(drag['start'])
+        if self.history:self.history.end()
     def eventFilter(self,target,event):
         if self.stopped:return False
         kind=event.type()
@@ -537,6 +546,7 @@ class Host(QtCore.QObject):
     def stop(self,apply=False):
         if self.stopped:return
         self.finish_drag()
+        if self.history:self.history.close()
         self.stopped=True
         if hasattr(self,'timer'):self.timer.stop()
         app=QtWidgets.QApplication.instance()
@@ -550,6 +560,7 @@ class Host(QtCore.QObject):
                     except Exception as error:self.session.cancel();cmds.warning(str(error))
                 else:self.session.cancel()
         finally:
+            if self.undo_group:self.undo_group.close();self.undo_group=None
             window=self.window()
             if self.panel is not None and isValid(self.panel):
                 self.panel.hide()

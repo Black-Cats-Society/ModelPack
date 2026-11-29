@@ -183,9 +183,9 @@ def menu(toolbox):
     layout.addRow('Crease', crease); layout.addRow('Smooth levels', divisions)
     widget_action = QtWidgets.QWidgetAction(result)
     widget_action.setDefaultWidget(controls); result.addAction(widget_action)
-    for label, command in (('Crease + Smooth', apply), ('Назначить Crease', assign),
-                           ('Только Smooth', smooth), ('Выделить хард-рёбра', select_hard),
-                           ('Убрать Crease', remove)):
+    for label, command in (('Crease + Smooth', apply), ('Assign Crease', assign),
+                           ('Smooth Only', smooth), ('Select Hard Edges', select_hard),
+                           ('Remove Crease', remove)):
         action = result.addAction(label)
         action.triggered.connect(lambda checked=False, fn=command: run(toolbox, fn))
     return result

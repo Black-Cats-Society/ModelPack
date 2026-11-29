@@ -1,5 +1,75 @@
 # Model Pack + ReCurve + Fast Draft
 
+**0.1.154-recurve-fastdraft** · локальная сборка на базе GitHub v0.1.152-beta
+
+В этом рабочем пространстве Maya загружает сборку из `ModelPack_ReCurve/`
+через существующий мост обновлений; ручная переустановка не требуется. Меню
+настроек в заголовке переключает **Docked** и **Floating**. Кнопка
+**Check for Update** предлагает последний релиз GitHub и показывает **What’s New**.
+Открытие релиза не устанавливает его поверх локальной сборки.
+
+Ниже — справка и ссылка на оригинальный релиз GitHub.
+
+[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.152-beta)
+
+Распакуйте весь ZIP в постоянную папку с латинским путём. Выберите полку в Maya,
+перетащите `install_model_pack.py` в окно 3D-вида и сохраните полку через
+**Shelf → Save All Shelves**. [Инструкция по установке](INSTALL_RU.txt).
+
+### Nonplanar HP
+
+Откройте **Model Pack → Mesh → Nonplanar HP**. Кнопка **Set LP** назначает редактируемый меш.
+**Set HP** принимает один или несколько опорных мешей. **Threshold** выделяет
+грани с отклонением выше порога. **Triangulate by HP** разбивает найденные грани
+диагоналями по опорным поверхностям. Триангуляция отменяется одним **Ctrl+Z**.
+
+### ExtrudeX
+
+Для кнопки **ExtrudeX** скачайте оригинальный комплект Joe Wu 1.01 у автора.
+Скопируйте `extrudeX.py` и папку `plug-ins` из этого комплекта в
+`vendor/extrudeX/` внутри распакованного Model Pack. Структура папки:
+`vendor/extrudeX/extrudeX.py` и `vendor/extrudeX/plug-ins/2027/extrudeX.mll`.
+Модуль должен соответствовать версии Maya.
+
+
+## Floater Fit (Surface Fit 0.1.10)
+
+Integrated into the supplied Model Pack 0.1.82. All other tools, including
+Fast Draft, Edge Flow, Auto Merge, Offset, Quad Dome and Floater, use that build.
+
+Select one polygon mesh and click **Floater Fit** (next to **Floater**). Drag its plane onto another
+mesh; curved handles rotate, cyan arrows adjust **Gap**, and the centre square
+changes uniform **Scale**. X/Y/Z chooses the mounting axis; click again to flip
+its sign. The lowest signed side docks to the surface and the pivot retains
+the placement orientation (Maya Object mode).
+
+**Ctrl+D** creates an independent editable floater and activates it. Select a
+previous floater in the Outliner to return to it during the session. After
+finishing or reopening the scene, select any result and click Floater Fit again.
+Each result keeps its own editable history. Undo works per step while active;
+after finishing, one Undo reverts the whole session.
+
+**От открытого края** is enabled initially for open meshes. Its initial curve is
+(0,1), (0.25,1), (0.75,0), (1,0). Every curve point can move horizontally and
+vertically. Existing edited curves and Ctrl+D copies keep their settings.
+
+Scale and Gap preview before the first snap. The original mesh is temporarily
+hidden and restored on Finish, Cancel or window close. Selection wire is hidden
+during work; Maya Wireframe on Shaded is preserved. New cuts are incorporated
+on the next adjustment or with **Обновить геометрию**. Large N-gon caps receive
+interior samples on the result. Mesh Smooth of the target preserves attachment.
+
+Install the entire folder with the supplied installer. To reload the installed
+copy without restarting Maya, run this in Maya's Python tab:
+
+```python
+import runpy
+runpy.run_path(r"C:\MayaTools\ModelPack\reload_model_pack.py", run_name="__main__")
+```
+
+
+**Integration build 0.1.80-recurve-fastdraft**, based on the supplied Model Pack
+
 **Integration build 0.1.101-recurve-fastdraft**, based on the supplied Model Pack
 + ReCurve 0.1.3 and Fast Draft 0.1.3. ReSegments and Control Curve remain in the
 existing Model Pack grid. Their settings expand directly underneath in the same
@@ -198,23 +268,11 @@ Existing UV sets and colors remain; new cap UVs use planar mapping and new cap
 colors inherit the boundary's average paint. Apply supports native Undo/Redo,
 Delete History and MA/MB saving.
 
-**Offset** creates an inset in a selected polygon or connected face region. On a
-planar or slightly warped contour it keeps the original
-rounded-corner radii and samples. Tangent-supported rounded corners translate
-rigidly while the straight sides move inward; the radii do not shrink with the
-offset amount. The tool has one standard-width button and a bottom panel with
-an **Offset** field (three decimals), **Apply** and **Cancel**. Drag LMB horizontally
-in a viewport or enter a value. Enter applies; Esc cancels. Q/W/E/R or switching
-to another Model Pack function applies the preview and exits. Closing the window
-cancels the pending preview. Switching applications leaves the current settings
-and preview intact. Oversized offsets stop before a contour collapses or crosses
-itself. Applied geometry uses native Maya extrusion/tweak history and one
-Undo/Redo step. Slightly warped polygons retain each original vertex's height
-above the support plane, so the rounded corners still translate rigidly in 3D.
-On a curved region with a non-overlapping projection, Offset keeps the inner
-face layout and places the inset vertices on the original surface. The width
-stops before the internal faces collapse. Fully circular contours, regions
-with holes and regions that overlap in projection require a different selection.
+**Offset** insets or expands selected faces on one mesh. Its native Inset mode
+supports connected and disconnected selections, optional face grouping and
+subdivision. For a single suitable contour, turn on **Keep Corner Radius** to
+use the original rounded-corner algorithm. See [Offset Inset](#grouped-toolbox-and-offset-inset)
+for controls, preview Undo/Redo, and the limits of each mode.
 
 **Pencil Curve** draws editable freehand curves with a small number of CVs.
 Hold LMB in a viewport, sketch, then release to fit the curve. Straight strokes
@@ -356,12 +414,6 @@ whole patch. Other supporting planes guide the movement where possible; a
 fully constrained corner follows its source edge. The common drag stops before
 the fixed outer row or collapse of a selected edge. Helper tilts, Cancel and
 Undo/Redo use the same geometry in cm, mm and m scenes.
-
-This workspace is configured for local agent-managed updates. The stable source
-folder stays `ModelPack_ReCurve`; the installed update-loader plugin starts a
-fixed manifest watcher in Maya. Only explicitly published, hash-validated builds
-are applied. Active geometry tools defer reloading. See `../LOCAL_UPDATES_RU.md`
-and `../tools/publish_model_pack.py` for the workflow.
 
 New Bevels keep their end caps as N-gons without inserting an extra fan of
 vertices and edges. Multi-segment strips retain soft internal edges. Every
@@ -775,7 +827,37 @@ for those tools; its original release/download links refer to the upstream build
 
 Line Sketch in Fast Draft: click successive points on a surface plane. Click the first point to close, Enter or Finish Sketch for an open curve. Angle step defaults to 15 degrees (0 disables); Parallel / Perpendicular follows drawn segments and explicitly selected reference edges within 4 degrees. Q/W/E/R preserves the clicked sketch as a native editable curve; Esc discards unfinished drawing. Finish then drag depth to extrude or cut. V/C/X remain momentary native snaps.
 
+## Modelling tool updates
+
+- Model Pack opens as a compact tab alongside Modeling Toolkit. Drag numeric labels horizontally with LMB; Shift adjusts more precisely and Ctrl adjusts faster.
+- Mirror Cut and Mirror Dup use the world origin in World mode for both single and multiple selections. Local mode uses the pivot orientation (the active object's orientation for a shared plane). Mirror Cut automatically keeps the occupied side when all inputs lie strictly on one side on activation or when changing axis/space. Explicit direction changes remain available.
+- Reset Tube: **Reduce loops by angle** uses the mean dihedral angle between face pairs on either side of each source loop. **Removal angle** is the maximum eligible angle; 0° removes straight redundant loops first. Similar nonzero angles (about 0.1° apart) prefer the shorter average sum of the two adjacent longitudinal spans. Neighbor angles and lengths are recalculated after each removal. End profiles, source stations and polygon winding are preserved. **Additional loops** subdivides retained bands. Disable reduction to retain all source loops. Shift + RMB changes sides; Ctrl + Shift + RMB adjusts the removal angle by 0.5° per step. All edits remain inside the Reset Tube Undo session.
+- Path: select an initial component, hover another to preview the shortest path, then **LMB** selects the shown route. Shift + click adds/removes a path; Ctrl + Shift only adds. Hover picking uses mesh ray intersections and projected components without temporary Maya selections. Picking a Move/Rotate/Scale handle continues to transform the existing selection.
+- Grow/Shrink support faces, edges and vertices. Ctrl/Shift choose broad/narrow directions on quad strips. Repeat Along/Across also supports vertex groups on quad grids, including closed routes.
+- Fast Draft: Z / Ctrl+Z undo each committed draft; Shift+Z / Ctrl+Y redo it while the tool stays active. Numeric text fields retain their normal text editing shortcuts.
+
+Undo sessions: Reset Tube, Mirror Dup, Fast Draft, Pencil Curve, Clone Slide, Slide Bevel, Plane Deform, Edge Flow and Hard Edges now collect their native commands into one session. While active, native Undo/Redo still steps through individual edits; finishing or closing the panel collapses the session into one undoable action. Reset Tube includes optional original deletion in this action. Offset, Quad Dome and Floater provide local Undo/Redo for preview settings and one native Undo after Apply; preview Undo never removes an earlier scene operation. Bevel and Floater Fit retain their existing stepwise preview/session histories.
+
+
+### Grouped toolbox and Offset Inset
+
+The dock keeps all 24 tools in four collapsible groups: Mesh, Edges, Curves, Surface.
+Floater and Floater Fit stay next to each other. Tool commands and contextual menus are retained.
+
+Offset supports connected or disconnected face selections on one mesh, including curved patches:
+- **Offset**: inset width; negative values expand outward.
+- **Offset Variation**: interpolates the width from full Offset at 0% to the original mesh at 100%, with or without Preserve Groups.
+- **Subdivision**: intermediate inset contours (0 means one border strip).
+- **Preserve Groups / Maximum Angle**: keep adjacent selected faces together below the face-normal angle threshold.
+- **Keep Corner Radius**: optional original rounded-contour mode for a near-planar single region, without subdivisions.
+  Disable it for general native Inset. Non-planar and split groups use general Inset automatically.
+
+Numeric fields support label dragging and sliders. Preview settings undo step by step;
+Apply commits the inset as one Maya Undo action. Cancel restores the source.
+Inset can self-intersect at excessive widths; choose a width appropriate to the contour.
+
+
 
 ## ExtrudeX internal contour Inset
 
-Select a closed internal edge contour around a filled, nearly planar region and click ExtrudeX. Offset now creates a new contour inside the original on the same mesh. Drag to change its inset; the original contour stays fixed and the new inner contour becomes selected. The inset stops before an original cap polygon reverses orientation. Shift-drag switches to normal extrusion; Q or another tool finishes the operation as one native Undo step. Open border edges continue to use the supplied ExtrudeX implementation. Internal contours must be closed, unbranched and identify a unique filled side. The supplied Joe Wu script and binaries are unchanged.
+Select a closed internal edge contour around a filled, nearly planar region and click ExtrudeX. Offset now creates a new contour inside the original on the same mesh. Drag to change its inset; the original contour stays fixed and the new inner contour becomes selected. The inset stops before an original cap polygon reverses orientation. Shift-drag switches to normal extrusion; Q or another tool finishes the operation as one native Undo step. Open border edges continue to use the supplied ExtrudeX implementation. Internal contours must be closed, unbranched and identify a unique filled side. ExtrudeX uses the original Joe Wu runtime installed separately (see above).

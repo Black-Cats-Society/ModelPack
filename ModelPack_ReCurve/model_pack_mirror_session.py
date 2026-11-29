@@ -64,10 +64,19 @@ class MirrorEditCommand(om.MPxCommand):
         self.setResult(self.nodes)
     def record(self,action):
         modifier=om.MDGModifier()
-        modifier.pythonCommandToExecute(action)
+        errors=[]
+        def capture_failure():
+            try:action()
+            except Exception as error:errors.append(error)
+        # Let Maya finish recording the native commands before raising a
+        # Python error, so a partially executed activation can be undone.
+        modifier.pythonCommandToExecute(capture_failure)
         try:modifier.doIt()
         except Exception:
             modifier.undoIt();raise
+        if errors:
+            modifier.undoIt()
+            raise errors[0]
         self.operations.append(modifier)
     def undoIt(self):
         if self.key not in CHUNKS:

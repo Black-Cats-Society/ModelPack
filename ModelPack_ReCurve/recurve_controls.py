@@ -1,9 +1,63 @@
 """Temporary NURBS controls with continuous mesh preview during CV dragging."""
 import bisect
+import heapq
 import math
 import numpy as np
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
+
+
+DEFAULT_FALLOFF = ((0., 1.), (1., 0.))
+
+
+def lateral_binding(data, rows, radius, matrix, by_edges=False):
+    """Bind nearby vertices to the nearest chain vertex along mesh edges."""
+    if radius <= 0:
+        return []
+    seeds = sorted({vertex for row in rows for vertex in row})
+    points = None if by_edges else [point * matrix for point in om.MFnMesh(data).getPoints()]
+    limit = radius + 1 if by_edges else radius
+    iterator = om.MItMeshVertex(data)
+    distances = {vertex: (0., vertex) for vertex in seeds}
+    queue = [(0., vertex, vertex) for vertex in seeds]
+    heapq.heapify(queue)
+    while queue:
+        distance, seed, vertex = heapq.heappop(queue)
+        if distances[vertex] != (distance, seed):
+            continue
+        iterator.setIndex(vertex)
+        for neighbor in iterator.getConnectedVertices():
+            step = 1. if by_edges else (points[neighbor] - points[vertex]).length()
+            candidate = distance + step
+            if candidate < limit and (candidate, seed) < distances.get(neighbor, (math.inf, seed)):
+                distances[neighbor] = candidate, seed
+                heapq.heappush(queue, (candidate, seed, neighbor))
+    selected = set(seeds)
+    return [(vertex, seed, distance / limit)
+            for vertex, (distance, seed) in distances.items() if vertex not in selected]
+
+
+def falloff_weight(distance, falloff, smooth=False):
+    index = bisect.bisect_right([point[0] for point in falloff], distance)
+    if index == 0:
+        return falloff[0][1]
+    if index == len(falloff):
+        return falloff[-1][1]
+    x0, y0 = falloff[index - 1]
+    x1, y1 = falloff[index]
+    t = (distance - x0) / (x1 - x0)
+    if smooth == 1:
+        t = t * t * (3. - 2. * t)
+    elif smooth == 2:
+        t = t ** 3
+    elif smooth == 3:
+        t = 1. - (1. - t) ** 3
+    return y0 + (y1 - y0) * t
+
+
+def lateral_weights(binding, falloff, smooth=False):
+    for vertex, seed, distance in binding:
+        yield vertex, seed, falloff_weight(distance, falloff, smooth)
 
 
 def parameters(points):
@@ -97,6 +151,7 @@ class ControlCurves:
         self.deformed = False
         self.updating = False
         self.last_signature = None
+        self.previous_soft_selection = None
         self.group = None
         self.guides = []
         self.selection_mode = om.MGlobal.selectionMode()
@@ -202,6 +257,18 @@ class ControlCurves:
                 from recurve import omui
                 omui.M3dView.active3dView().refresh(False, True)
 
+    def influence_binding(self, data, rows):
+        by_edges = self.session.influence_by_edges
+        radius = self.session.influence_edges if by_edges else self.session.influence_distance
+        if radius <= 0:
+            return []
+        matrix = dag_path(self.session.path).inclusiveMatrix()
+        key = (data, tuple(tuple(row) for row in rows), radius, by_edges, tuple(matrix))
+        if getattr(self, '_influence_key', None) != key:
+            self._influence_binding = lateral_binding(data, rows, radius, matrix, by_edges)
+            self._influence_key = key
+        return self._influence_binding
+
     def deform(self, data, rows, align=None):
         self.deformed = False
         if align is None:align = self.session.align_to_curve
@@ -211,7 +278,7 @@ class ControlCurves:
         fn = om.MFnMesh(data)
         points = fn.getPoints()
         mesh = dag_path(self.session.path)
-        moved = []
+        deltas = {}
         for row, guide, path in zip(rows, self.guides, paths):
             original = [tuple(points[v])[:3] for v in row]
             ts = parameters(original)
@@ -224,9 +291,12 @@ class ControlCurves:
                 current = curve.getPointAtParam(lo+t*(hi-lo))*matrix
                 initial = points[vertex] if align else baseline.getPointAtParam(start+t*(end-start))
                 delta = current-initial
-                if delta.length() > 1e-8:
-                    points[vertex] += delta
-                    moved.append(vertex)
+                deltas[vertex] = delta
+        for vertex, seed, weight in lateral_weights(self.influence_binding(data, rows), self.session.influence_falloff, self.session.influence_smooth):
+            deltas[vertex] = deltas[seed] * weight
+        moved = [vertex for vertex, delta in deltas.items() if delta.length() > 1e-8]
+        for vertex in moved:
+            points[vertex] += deltas[vertex]
         if not moved:
             return data
         from recurve import copy_mesh_data
@@ -284,8 +354,37 @@ class ControlCurves:
         self.last_signature = self.signature()
         self.select()
 
+    @staticmethod
+    def edit_soft_selection(**settings):
+        undo_enabled = cmds.undoInfo(query=True, state=True)
+        if undo_enabled:
+            cmds.undoInfo(stateWithoutFlush=False)
+        try:
+            cmds.softSelect(edit=True, **settings)
+        finally:
+            if undo_enabled:
+                cmds.undoInfo(stateWithoutFlush=True)
+
+    def set_soft_selection(self, mode, radius):
+        if mode == 0:
+            self.restore_soft_selection()
+            return
+        if self.previous_soft_selection is None:
+            self.previous_soft_selection = {
+                flag: cmds.softSelect(query=True, **{flag: True})
+                for flag in ('softSelectEnabled', 'softSelectFalloff', 'softSelectDistance')
+            }
+        self.edit_soft_selection(softSelectEnabled=True, softSelectFalloff=mode - 1,
+                                 softSelectDistance=radius)
+
+    def restore_soft_selection(self):
+        if self.previous_soft_selection is not None:
+            self.edit_soft_selection(**self.previous_soft_selection)
+            self.previous_soft_selection = None
+
     def close(self,*,keep=False):
         self.closed = True
+        self.restore_soft_selection()
         self.timer.stop()
         self.timer.deleteLater()
         if keep:return
@@ -350,3 +449,5 @@ class FaceControlCurves(ControlCurves):
         if unlock:out.unlockVertexNormals(unlock)
         self.deformed = True
         return result
+
+

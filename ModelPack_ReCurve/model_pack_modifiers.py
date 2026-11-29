@@ -48,7 +48,9 @@ def refresh_plugin():
             for node in cmds.ls(type=kind) or []:
                 sel=om.MSelectionList();sel.add(node)
                 cls=type(om.MFnDependencyNode(sel.getDependNode(0)).userNode())
-                cls.compute=implementation.compute;cmds.dgdirty(node)
+                cls.compute=implementation.compute
+                if kind=='modelPackResetTube':cls.setDependentsDirty=implementation.setDependentsDirty
+                cmds.dgdirty(node)
     if cmds.pluginInfo(MIRROR_PLUGIN_NAME,q=True,loaded=True):
         from maya import OpenMayaMPx as legacy_mpx
         mirror=importlib.import_module('model_pack_fast_mirror_node');importlib.reload(mirror)

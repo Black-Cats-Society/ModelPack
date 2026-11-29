@@ -16,12 +16,13 @@ def runtime():
     module = sys.modules.get(RUNTIME)
     if module is None:
         version = str(cmds.about(apiVersion=True))[:4]
+        script = ROOT / 'extrudeX.py'
         plugin = ROOT / 'plug-ins' / version / 'extrudeX.mll'
-        if not plugin.is_file():
-            raise RuntimeError('ExtrudeX: доступны Maya 2025 и 2027 для Windows.')
+        if not script.is_file() or not plugin.is_file():
+            raise RuntimeError('Поместите оригинальный ExtrudeX 1.01 и модуль для вашей версии Maya в vendor/extrudeX. См. README.')
         if not cmds.pluginInfo('extrudeX', query=True, loaded=True):
             cmds.loadPlugin(str(plugin), quiet=True)
-        spec = importlib.util.spec_from_file_location(RUNTIME, ROOT / 'extrudeX.py')
+        spec = importlib.util.spec_from_file_location(RUNTIME, script)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         sys.modules[RUNTIME] = module
@@ -333,8 +334,8 @@ def sync(toolbox):
 def menu(toolbox):
     from PySide6 import QtWidgets
     result = QtWidgets.QMenu(toolbox)
-    for label, mode in (('Offset — вдоль поверхности', 'offset'),
-                        ('Extrude — по нормали', 'extrude')):
+    for label, mode in (('Offset — Surface', 'offset'),
+                        ('Extrude — Normal', 'extrude')):
         action = result.addAction(label)
         action.triggered.connect(lambda checked=False, value=mode: start(toolbox, value))
     return result

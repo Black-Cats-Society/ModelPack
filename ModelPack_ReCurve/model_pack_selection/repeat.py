@@ -70,6 +70,41 @@ class Route:
     def __init__(self,states,closed):self.states=states;self.closed=closed
 
 
+class Vertices:
+    """Transport two vertex directions through quads without crossing poles."""
+    def __init__(self,data):
+        self.data=data;self.edges=Edges(data)
+        self.lookup={frozenset(pair):e for e,pair in enumerate(self.edges.pairs)}
+    def opposite(self,vertex,neighbor):
+        if neighbor is None:return None
+        edge=self.lookup[frozenset((vertex,neighbor))]
+        other=self.edges.continuation(edge,vertex)
+        return next(v for v in self.edges.pairs[other] if v!=vertex) if other is not None else None
+    def initial(self,vertex):
+        quads=[face for face in self.data.faces if len(face)==4 and vertex in face]
+        if not quads:raise ValueError('Для направления вершин нужна полоса четырёхугольников.')
+        face=quads[0];i=face.index(vertex);a,b=face[(i+1)%4],face[(i-1)%4]
+        return vertex,(a,b,self.opposite(vertex,a),self.opposite(vertex,b))
+    def step(self,state,axis,sign):
+        vertex,directions=state;index=axis+(0 if sign>0 else 2);other=directions[index]
+        if other is None:return None
+        edge=self.lookup[frozenset((vertex,other))]
+        if len(self.data.edge_faces[edge])>2:return None
+        result=[None]*4;result[(index+2)%4]=vertex;result[index]=self.opposite(other,vertex)
+        for face_id in self.data.edge_faces[edge]:
+            face=self.data.faces[face_id]
+            if len(face)!=4:continue
+            a=face.index(vertex);b=face.index(other)
+            near=face[(a-1)%4] if face[(a+1)%4]==other else face[(a+1)%4]
+            far=face[(b-1)%4] if face[(b+1)%4]==vertex else face[(b+1)%4]
+            slots=[i for i in ((index+1)%4,(index+3)%4) if directions[i]==near]
+            if len(slots)!=1:return None
+            result[slots[0]]=far
+        return other,tuple(result)
+    def preferred(self,state,routes):
+        return int(len(routes[1].states)>len(routes[0].states))
+
+
 class Repeater:
     def __init__(self,grid):self.grid=grid;self.routes={}
     def route(self,state,axis):
@@ -164,3 +199,31 @@ def edges(data,selected,*,across=False,skip=1):
     selected=set(selected)
     if not selected or any(e<0 or e>=data.fn.numEdges for e in selected):raise ValueError('Выберите существующие рёбра.')
     return Repeater(Edges(data)).select(selected,across,skip)
+
+
+def vertices(data,selected,*,across=False,skip=1):
+    selected=set(selected)
+    if not selected or any(v<0 or v>=data.fn.numVertices for v in selected):raise ValueError('Выберите существующие вершины.')
+    return Repeater(Vertices(data)).select(selected,across,skip)
+
+
+def grow_components(data,selected,kind,*,shrink=False,narrow=None):
+    selected=set(selected)
+    grid=Vertices(data) if kind=='vertex' else Edges(data)
+    if narrow is None:
+        if kind=='vertex':
+            neighbors={v:{u for e in grid.edges.incident[v] for u in grid.edges.pairs[e] if u!=v} for v in selected}
+        else:
+            neighbors={e:set().union(*(grid.incident[v] for v in grid.pairs[e]))-{e} for e in selected}
+    else:
+        repeater=Repeater(grid);remaining=set(selected);neighbors={}
+        while remaining:
+            root=min(remaining);states,coords,routes=repeater.patch(remaining,root)
+            spans=[max(p[i] for p in coords.values())-min(p[i] for p in coords.values()) for i in (0,1)]
+            wide=int(spans[1]>spans[0]) if spans[0]!=spans[1] else grid.preferred(states[root],routes)
+            axis=wide^bool(narrow)
+            for vertex,state in states.items():
+                neighbors[vertex]={other[0] for sign in (-1,1) if (other:=grid.step(state,axis,sign)) is not None}
+            remaining.difference_update(states)
+    if shrink:return {v for v in selected if neighbors[v] and neighbors[v]<=selected}
+    return selected|set().union(*neighbors.values()) if neighbors else selected

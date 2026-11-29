@@ -1,4 +1,4 @@
-Model Pack + ReCurve + Fast Draft 0.1.101-recurve-fastdraft
+Model Pack + ReCurve + Fast Draft 0.1.152-beta
 ================================
 
 1. Extract the entire ZIP to a permanent ASCII folder, for example:
