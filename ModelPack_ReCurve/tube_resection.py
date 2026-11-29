@@ -1982,7 +1982,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _attach_selection_palette(self):
         if getattr(self, '_selection_palette', None) is not None:
             return
-        host = QtWidgets.QFrame(self._dock_scroll.window())
+        # A native Maya viewport can cover Qt children of the main window.
+        # An owned tool window stays above its Maya parent without taking focus on show.
+        flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
+        host = QtWidgets.QFrame(self._dock_scroll.window(), flags)
+        host.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
         host.setObjectName('modelPackSelectionPalette')
         host.setStyleSheet(self.styleSheet() + """
             QFrame#modelPackSelectionPalette {
@@ -2008,11 +2012,13 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         visible = anchor.isVisible() and self.isVisible() and not self.selection_panel.isHidden()
         if visible:
             host.adjustSize()
-            corner = host.parentWidget().mapFromGlobal(
-                anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
-            )
-            host.move(max(0, corner.x() - host.width() - 6),
-                      max(0, corner.y() - host.height() - 6))
+            corner = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
+            screen = QtGui.QGuiApplication.screenAt(corner) or anchor.screen()
+            bounds = screen.availableGeometry()
+            x = corner.x() - host.width() - 6
+            y = corner.y() - host.height() - 6
+            host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
+                      min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
             if host.isHidden():
                 host.show()
                 host.raise_()
