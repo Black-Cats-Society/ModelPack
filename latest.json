@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.155-recurve-fastdraft",
+  "tag_name": "v0.1.156-recurve-fastdraft",
   "draft": false,
   "prerelease": true,
-  "published_at": "2026-11-29T16:32:56Z",
-  "body": "- **Control Curve**: выбор плавной кривой с тремя и более CV или линейной кривой с двумя и более CV.\n- **Apply** сохраняет деформацию и удаляет новые кривые. **Apply and Save Curves** сохраняет их для дальнейшего редактирования.\n- Исправлено падение Maya 2025 при использовании Blend на меше с зафиксированными нормалями.\n- Проверка обновлений использует публичный манифест. Плавающая панель открывается по центру экрана Maya.\n- Проверено в Autodesk Maya 2025 и 2027 для Windows.\r\n",
+  "published_at": "2026-11-29T16:46:20Z",
+  "body": "- **Control Curve** сохраняет форму меша при изменении числа CV, пока **Align to Curve** выключен. Уже сделанные деформации сохраняются, и CV можно редактировать дальше.\n- При включённом **Align to Curve** поверхность следует за перестроенной кривой.\n- Проверено в Autodesk Maya 2025 и 2027 для Windows.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.155-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.155-recurve-fastdraft/ModelPack_0.1.155-recurve-fastdraft.zip",
-      "size": 1184282,
-      "digest": "sha256:bda9b18373d3a0986af8596ad13431366d778cc3775c6ad6981cff5c15185ccd"
+      "name": "ModelPack_0.1.156-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.156-recurve-fastdraft/ModelPack_0.1.156-recurve-fastdraft.zip",
+      "size": 1184696,
+      "digest": "sha256:1e303f41aa6c29a0b78fbccaab72a9a242fc726426f7cfb185ca1feaccb47396"
     }
   ]
 }
