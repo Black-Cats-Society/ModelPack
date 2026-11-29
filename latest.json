@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.157-recurve-fastdraft",
+  "tag_name": "v0.1.158-recurve-fastdraft",
   "draft": false,
   "prerelease": true,
-  "published_at": "2026-11-29T19:00:55Z",
-  "body": "- Hard Edges и Select теперь в одной строке раздела Edges.\n- Новые иконки Region Select, Path, Grow, Shrink, Along Loop и Across Ring.\n- Select открывает узкую панель слева от пристыкованного Model Pack. В плавающем окне команды доступны внутри панели.\n- Также включены предыдущие перестановки Curve Mesh, ReSegments и Reset Tube и обновлённая иконка Crease.\n\nПроверено в Maya 2027 в изолированном тесте интерфейса. Для ExtrudeX установите оригинальный комплект по инструкции в README.\r\n",
+  "published_at": "2026-11-29T19:05:09Z",
+  "body": "Команды Select теперь открываются в компактной панели поверх вида слева от Model Pack. Панель не сужает вид Maya. Шесть кнопок имеют размер 38×38. Проверено в изолированном тесте интерфейса Maya 2027.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.157-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.157-recurve-fastdraft/ModelPack_0.1.157-recurve-fastdraft.zip",
-      "size": 951555,
-      "digest": "sha256:821dc4fdaff76cdf40be83cf9f31d60d4384e03c5a61ced15919b98b31bf4f5b"
+      "name": "ModelPack_0.1.158-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.158-recurve-fastdraft/ModelPack_0.1.158-recurve-fastdraft.zip",
+      "size": 951822,
+      "digest": "sha256:ff7b3ef7908e439ee8e5a3ce9758c5b44e936c5f4dccacd7cdd4e44b2efc70f2"
     }
   ]
 }
