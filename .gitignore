@@ -1,0 +1,19 @@
+# Maya/Python generated files
+__pycache__/
+*.py[cod]
+/ModelPack_ReCurve/Recurve_debug_scene.json
+/ModelPack_ReCurve/Recurve_install_state.json
+/ModelPack_ReCurve/Recurve_last_error.json
+
+# Runtime data, scene fixtures and old release packages
+/.materials-update/
+/.maya-preview/
+/.maya-tests/*
+!/.maya-tests/check_draft.py
+/.modelpack_updates/
+/repaired_scenes/
+/dist/
+/FastDraft_source/
+/ModelPack_0.1.0-beta/
+/ModelPack_ReCurve_0.1.*/
+/*.zip
