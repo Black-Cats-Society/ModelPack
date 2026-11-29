@@ -82,6 +82,27 @@ def upstream_aligned(node, expected_topology):
     return protected
 
 
+def unlock_moved_normals(data, mesh, moved):
+    """Initialize copied mesh normals before unlocking affected vertices."""
+    if not len(moved):
+        return
+    # setPoints can leave the face-vertex normal table lazy on mesh data.
+    # Maya 2025 crashes in unlockVertexNormals if that table is absent.
+    mesh.getNormals()
+    iterator = om.MItMeshVertex(data)
+    unlock = []
+    for vertex in moved:
+        vertex = int(vertex)
+        iterator.setIndex(vertex)
+        for face in iterator.getConnectedFaces():
+            corner = list(mesh.getPolygonVertices(face)).index(vertex)
+            if mesh.isNormalLocked(mesh.getFaceNormalIds(face)[corner]):
+                unlock.append(vertex)
+                break
+    if unlock:
+        mesh.unlockVertexNormals(unlock)
+
+
 def blend_overlap(source, state, curves, matrices, envelope, node):
     """Evaluate consecutive edge bindings against their shared input."""
     layers = [(state, curves, matrices, envelope)]
@@ -188,8 +209,7 @@ def blend_overlap(source, state, curves, matrices, envelope, node):
     output.setPoints(points)
     moved = [vertex for vertex, (before, after) in enumerate(zip(original, points))
              if (after - before).length() > 1e-8]
-    if moved:
-        output.unlockVertexNormals(moved)
+    unlock_moved_normals(result, output, moved)
     return result
 
 
@@ -276,15 +296,7 @@ def evaluate(source,state,curves,matrices,envelope=1.,node=None):
     from recurve import copy_mesh_data
     output=copy_mesh_data(source)
     out=om.MFnMesh(output);out.setPoints(points)
-    # Preserve authored locks elsewhere, matching the temporary preview.
-    iterator=om.MItMeshVertex(output);unlock=[]
-    for vertex in moved:
-        iterator.setIndex(int(vertex))
-        for face in iterator.getConnectedFaces():
-            corner=list(out.getPolygonVertices(face)).index(vertex)
-            if out.isNormalLocked(out.getFaceNormalIds(face)[corner]):
-                unlock.append(int(vertex));break
-    if unlock:out.unlockVertexNormals(unlock)
+    unlock_moved_normals(output, out, moved)
     return output
 
 

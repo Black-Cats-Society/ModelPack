@@ -8,8 +8,11 @@ from maya.api import OpenMaya as om
 from PySide6 import QtCore, QtWidgets
 
 from model_pack_surface_fit_ui import Ramp
-from recurve_controls import ControlCurves, DEFAULT_FALLOFF, falloff_weight, lateral_binding, parameters, relative_matrix
+from recurve_controls import ControlCurves, DEFAULT_FALLOFF, falloff_weight, fit_curve, lateral_binding, parameters, relative_matrix
 from recurve_saved_curves import NODE_TYPE, ensure_plugin, topology
+
+
+CURVE_TYPE_OPTION = 'ModelPack_ControlCurveLinear'
 
 
 def selected_mesh():
@@ -112,6 +115,7 @@ class Editor(QtWidgets.QWidget):
         self.closed = False
         self.updating = False
         self.graph_chunk = False
+        self.created_bindings = {}
         self.previous_soft_selection = None
         self.original_selection = om.MGlobal.getActiveSelectionList().getSelectionStrings()
         layout = QtWidgets.QVBoxLayout(self)
@@ -135,6 +139,17 @@ class Editor(QtWidgets.QWidget):
         self.drag_x = None
         QtWidgets.QApplication.instance().installEventFilter(self)
         layout.addWidget(self.curves)
+        curve_type_row = QtWidgets.QHBoxLayout()
+        curve_type_label = QtWidgets.QLabel('Curve Type')
+        self.curve_type = QtWidgets.QComboBox()
+        self.curve_type.addItems(['Smooth (3+ CVs)', 'Linear (2+ CVs)'])
+        if cmds.optionVar(exists=CURVE_TYPE_OPTION):
+            self.curve_type.setCurrentIndex(int(bool(cmds.optionVar(query=CURVE_TYPE_OPTION))))
+        self.curve_type.currentIndexChanged.connect(self.save_curve_type)
+        curve_type_label.setBuddy(self.curve_type)
+        curve_type_row.addWidget(curve_type_label)
+        curve_type_row.addWidget(self.curve_type, 1)
+        layout.addLayout(curve_type_row)
         add = QtWidgets.QPushButton('Add Curve from Edges')
         add.clicked.connect(self.add_curves)
         layout.addWidget(add)
@@ -241,8 +256,12 @@ class Editor(QtWidgets.QWidget):
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        save = QtWidgets.QPushButton('Apply and Save Curves')
+        save.setToolTip('Применить изменения и сохранить редактируемые кривые в сцене.')
+        save.clicked.connect(lambda: self.finish(True))
+        layout.addWidget(save)
         row = QtWidgets.QHBoxLayout()
-        for name, action in (('Apply', lambda: self.finish(True)),
+        for name, action in (('Apply', self.apply_without_new_curves),
                              ('Cancel', lambda: self.finish(False))):
             button = QtWidgets.QPushButton(name)
             button.clicked.connect(action)
@@ -250,6 +269,7 @@ class Editor(QtWidgets.QWidget):
         layout.addLayout(row)
         tips = {
             self.curves: 'Клик — выбрать CV кривой. Ctrl — добавить к выделению, Shift — диапазон. Двойной клик — переименовать. Del — удалить. Список читается слева направо и сверху вниз.',
+            self.curve_type: 'Тип новых кривых. Smooth — плавная кривая, Linear — ломаная. Для замкнутой кривой нужно минимум три CV.',
             add: 'Создать кривые из выделенных цепочек рёбер текущего меша.',
             self.rebind: 'Перепривязать выбранную кривую к одной выделенной цепочке рёбер.',
             self.soft_label: 'Радиус мягкого выделения CV. Тяните подпись с зажатой ЛКМ. Shift — точнее, Ctrl — быстрее.',
@@ -269,7 +289,7 @@ class Editor(QtWidgets.QWidget):
             widget.setToolTip(text)
         for button in self.findChildren(QtWidgets.QPushButton):
             if button.text() == 'Apply':
-                button.setToolTip('Сохранить редактируемые связи. Весь сеанс можно отменить одним Undo.')
+                button.setToolTip('Применить деформацию, удалить новые кривые и сохранить ранее созданные связи.')
             elif button.text() == 'Cancel':
                 button.setToolTip('Отменить изменения текущего сеанса, включая движения CV и настройки кривых.')
         ensure_plugin()
@@ -285,6 +305,9 @@ class Editor(QtWidgets.QWidget):
         width = self.curves.viewport().width()
         columns = max(4, width // 85)
         self.curves.setGridSize(QtCore.QSize(max(1, (width - 24) // columns), 26))
+
+    def save_curve_type(self, index):
+        cmds.optionVar(intValue=(CURVE_TYPE_OPTION, index))
 
     def eventFilter(self, obj, event):
         if self.closed:
@@ -496,6 +519,7 @@ class Editor(QtWidgets.QWidget):
             self.align.setChecked(settings.get('align', state['align']))
             self.ramp.knots = [list(point) for point in settings.get('falloff', state.get('falloff', DEFAULT_FALLOFF))]
             curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+            self.cv_count.setMinimum(2 if curve.degree == 1 and curve.form == curve.kOpen else 3)
             self.cv_count.setValue(curve.numCVs - (curve.degree if curve.form == curve.kPeriodic else 0))
             self.cv_count.setEnabled(True)
             self.update_display()
@@ -602,12 +626,21 @@ class Editor(QtWidgets.QWidget):
         if self.updating or not self.active:
             return
         shape = self.active[2]
-        degree = min(3, count - 1)
         curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+        degree = 1 if curve.degree == 1 else min(3, count - 1)
         periodic = curve.form == curve.kPeriodic
-        cmds.rebuildCurve(shape, constructionHistory=False, replaceOriginal=True,
-                          rebuildType=0, keepRange=0, keepEndPoints=not periodic,
-                          degree=degree, spans=count if periodic else count - degree)
+        if count < 4 and count == degree + 1 and not periodic:
+            # Maya's rebuild can add a CV on short one-span curves.
+            start, end = curve.knotDomain
+            points = [tuple(curve.getPointAtParam(start + (end - start) * i / 64))[:3]
+                      for i in range(65)]
+            cvs, knots, degree = fit_curve(points, count, False, linear=degree == 1)
+            cmds.curve(shape.rsplit('|', 1)[0], replace=True, point=cvs, knot=knots,
+                       degree=degree)
+        else:
+            cmds.rebuildCurve(shape, constructionHistory=False, replaceOriginal=True,
+                              rebuildType=0, keepRange=0, keepEndPoints=not periodic,
+                              degree=degree, spans=count if periodic else count - degree)
         self.schedule_refresh()
 
     def start_graph(self):
@@ -670,17 +703,20 @@ class Editor(QtWidgets.QWidget):
             mode = om.MGlobal.selectionMode()
             mask = om.MGlobal.componentSelectionMask()
             chains = self.engine.selected_chains(om.MFnMesh(path), om.MFnSingleIndexedComponent(component).getElements())
+            linear = self.curve_type.currentIndex() == 1
             try:
                 for chain in chains:
                     session = self.engine.Session(path.fullPathName(), chain, self.view)
                     try:
-                        session.create_controls(4)
+                        session.create_controls(2 if linear else 4, linear=linear)
                         transform = session.controls.paths()[0].fullPathName().rsplit('|', 1)[0]
                         number = self.curves.count() + 1
                         while cmds.objExists(f'Curve{number:02d}'):
                             number += 1
-                        cmds.rename(transform, f'Curve{number:02d}')
-                        session.save_curves()
+                        transform = cmds.rename(transform, f'Curve{number:02d}')
+                        curve_id = cmds.ls(transform, uuid=True)[0]
+                        node = session.save_curves()
+                        self.created_bindings[cmds.ls(node, uuid=True)[0]] = curve_id
                         if blend_enabled:
                             self.change_blend(True)
                         self.update_percent_bindings()
@@ -698,6 +734,64 @@ class Editor(QtWidgets.QWidget):
                 om.MGlobal.setActiveSelectionList(selection)
         except (RuntimeError, ValueError) as error:
             self.status.setText(str(error))
+
+    def apply_without_new_curves(self):
+        if self.closed:
+            return
+        nodes = {node: curve_id for node_id, curve_id in self.created_bindings.items()
+                 for node in cmds.ls(node_id) or []}
+        if not nodes:
+            self.finish(True)
+            return
+        self.end_graph()
+        try:
+            mesh = self.mesh_path()
+            destination = mesh.fullPathName() + '.inMesh'
+            original = cmds.connectionInfo(destination, sourceFromDestination=True)
+            source = original
+            consumed = set()
+            target = destination
+            while source and source.split('.', 1)[0] in nodes:
+                node = source.split('.', 1)[0]
+                output = om.MSelectionList().add(source).getPlug(0)
+                expected = om.MSelectionList().add(target).getPlug(0)
+                if node in consumed or tuple(output.destinations()) != (expected,):
+                    raise ValueError('Новые кривые используются в другой цепочке истории.')
+                consumed.add(node)
+                target = node + '.inputMesh'
+                source = cmds.connectionInfo(target, sourceFromDestination=True)
+            if consumed != nodes.keys() or not source:
+                raise ValueError('История меша изменилась. Сохраните кривые через Apply and Save Curves.')
+            before = om.MFnMesh(mesh).getPoints()
+            tweak = None
+            try:
+                cmds.connectAttr(source, destination, force=True)
+                after = om.MFnMesh(mesh).getPoints()
+                if len(before) != len(after):
+                    raise ValueError('Не удалось применить деформацию: изменилась топология меша.')
+                offsets = [(i, a - b) for i, (a, b) in enumerate(zip(before, after))
+                           if (a - b).length() > 1e-8]
+                if offsets:
+                    tweak = cmds.createNode('polyTweak', name='modelPackCurveTweak#', skipSelect=True)
+                    for index, delta in offsets:
+                        cmds.setAttr(f'{tweak}.tweak[{index}]', *delta, type='double3')
+                    cmds.connectAttr(source, tweak + '.inputPolymesh')
+                    cmds.connectAttr(tweak + '.output', destination, force=True)
+                result = om.MFnMesh(mesh).getPoints()
+                if max(((a - b).length() for a, b in zip(before, result)), default=0.) > 2e-5:
+                    raise ValueError('Применённая деформация отличается от предпросмотра.')
+                curves = [curve for curve_id in nodes.values()
+                          for curve in cmds.ls(curve_id, long=True) or []]
+                cmds.delete([*nodes, *curves])
+            except (RuntimeError, ValueError):
+                cmds.connectAttr(original, destination, force=True)
+                if tweak and cmds.objExists(tweak):
+                    cmds.delete(tweak)
+                raise
+        except (RuntimeError, ValueError) as error:
+            self.status.setText(str(error))
+            return
+        self.finish(True)
 
     def finish(self, apply):
         if self.closed:

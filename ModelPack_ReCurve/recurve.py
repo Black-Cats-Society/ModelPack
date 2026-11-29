@@ -820,15 +820,16 @@ class Session(QtCore.QObject):
         if MENU is not None and hasattr(MENU,'segment_changed'):
             MENU.segment_changed(self,previous_count,count)
 
-    def create_controls(self,number=4):
+    def create_controls(self,number=4, *, linear=False):
         if self.controls is not None:
             self.controls.select()
             return
-        if not isinstance(number,int) or not 3<=number<=32:
-            raise ValueError('Control point count must be between 3 and 32.')
+        minimum = 2 if linear and self.face_region is None else 3
+        if not isinstance(number, int) or not minimum <= number <= 32:
+            raise ValueError(f'Control point count must be between {minimum} and 32.')
         from recurve_controls import ControlCurves, FaceControlCurves
         control_type = FaceControlCurves if self.face_region is not None else ControlCurves
-        self.controls = control_type(self,number)
+        self.controls = control_type(self, number, linear=linear and self.face_region is None)
         self.control_groups.add(self.controls.group)
         self.control_base,self.control_ids = self.after,self.ids
         self.controls.timer.start()

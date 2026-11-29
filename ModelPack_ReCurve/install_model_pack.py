@@ -4,7 +4,7 @@ import hashlib
 import json
 import sys
 
-VERSION='0.1.154-recurve-fastdraft'
+VERSION='0.1.155-recurve-fastdraft'
 ANNOTATION='Model Pack by Black Cats Society'
 REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.py',
           'model_pack_fast_mirror_node.py','model_pack_paths.py','slide_for_maya/core.py',

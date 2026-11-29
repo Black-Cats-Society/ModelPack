@@ -78,9 +78,9 @@ def curve_data(cvs, knots, degree, closed):
     return data, fn
 
 
-def fit_curve(points, number, closed):
+def fit_curve(points, number, closed, *, linear=False):
     """Fit a small editable control cage; preserve the mesh using delta binding."""
-    degree = min(3, number-1)
+    degree = 1 if linear else min(3, number-1)
     if closed:
         knots = list(range(1-degree, number+degree))
         seed = [(math.cos(2*math.pi*(i % number)/number),
@@ -144,7 +144,7 @@ def relative_matrix(curve, mesh):
 
 
 class ControlCurves:
-    def __init__(self, session, number):
+    def __init__(self, session, number, *, linear=False):
         from recurve import QtCore
         self.session, self.number = session, number
         self.closed = False
@@ -164,7 +164,8 @@ class ControlCurves:
         for row in session.ids:
             points = [tuple(fn.getPoint(v))[:3] for v in row]
             closed = row[0] == row[-1]
-            cvs, knots, degree = fit_curve(points, number, closed)
+            cvs, knots, degree = fit_curve(points, max(3, number) if closed else number,
+                                           closed, linear=linear)
             definitions.append((cvs, knots, degree, closed))
         cmds.undoInfo(openChunk=True, chunkName='Recurve Create Control Curves')
         try:
@@ -183,6 +184,7 @@ class ControlCurves:
                 cmds.setAttr(shape+'.dispCV', True)
                 baseline, baseline_fn = curve_data(cvs, knots, degree, closed)
                 self.guides.append({'uuid': uuid, 'cvs': cvs, 'periodic': closed,
+                                    'count': len(cvs) - (degree if closed else 0),
                                     'baseline': baseline, 'fn': baseline_fn})
             self.select()
         except Exception:
@@ -324,8 +326,8 @@ class ControlCurves:
             raise ValueError('Control curves are missing. Undo their deletion or remove and recreate controls.')
         selection = om.MSelectionList()
         hilite = om.MSelectionList()
-        for path in paths:
-            selection.add(path.fullPathName()+'.cv[0:%d]' % (self.number-1))
+        for path, guide in zip(paths, self.guides):
+            selection.add(path.fullPathName()+'.cv[0:%d]' % (guide['count']-1))
             transform = om.MDagPath(path)
             transform.pop()
             hilite.add(transform)
@@ -346,7 +348,7 @@ class ControlCurves:
             for path, guide in zip(paths, self.guides):
                 transform = om.MFnDagNode(path.transform()).fullPathName()
                 cmds.xform(transform, objectSpace=True, matrix=identity)
-                for i, point in enumerate(guide['cvs'][:self.number]):
+                for i, point in enumerate(guide['cvs'][:guide['count']]):
                     cmds.xform(path.fullPathName()+'.cv[%d]' % i, objectSpace=True, translation=point)
         finally:
             cmds.undoInfo(closeChunk=True)
