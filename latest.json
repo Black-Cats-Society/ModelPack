@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.156-recurve-fastdraft",
+  "tag_name": "v0.1.157-recurve-fastdraft",
   "draft": false,
   "prerelease": true,
-  "published_at": "2026-11-29T16:46:20Z",
-  "body": "- **Control Curve** сохраняет форму меша при изменении числа CV, пока **Align to Curve** выключен. Уже сделанные деформации сохраняются, и CV можно редактировать дальше.\n- При включённом **Align to Curve** поверхность следует за перестроенной кривой.\n- Проверено в Autodesk Maya 2025 и 2027 для Windows.\r\n",
+  "published_at": "2026-11-29T19:00:55Z",
+  "body": "- Hard Edges и Select теперь в одной строке раздела Edges.\n- Новые иконки Region Select, Path, Grow, Shrink, Along Loop и Across Ring.\n- Select открывает узкую панель слева от пристыкованного Model Pack. В плавающем окне команды доступны внутри панели.\n- Также включены предыдущие перестановки Curve Mesh, ReSegments и Reset Tube и обновлённая иконка Crease.\n\nПроверено в Maya 2027 в изолированном тесте интерфейса. Для ExtrudeX установите оригинальный комплект по инструкции в README.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.156-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.156-recurve-fastdraft/ModelPack_0.1.156-recurve-fastdraft.zip",
-      "size": 1184696,
-      "digest": "sha256:1e303f41aa6c29a0b78fbccaab72a9a242fc726426f7cfb185ca1feaccb47396"
+      "name": "ModelPack_0.1.157-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.157-recurve-fastdraft/ModelPack_0.1.157-recurve-fastdraft.zip",
+      "size": 951555,
+      "digest": "sha256:821dc4fdaff76cdf40be83cf9f31d60d4384e03c5a61ced15919b98b31bf4f5b"
     }
   ]
 }
