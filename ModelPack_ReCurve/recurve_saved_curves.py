@@ -162,12 +162,16 @@ def blend_overlap(source, state, curves, matrices, envelope, node):
             align = settings.get('align', binding['align'])
             influence = settings.get('influence', binding.get('influence', {}))
             full_span = influence.get('mode') == 2 and influence.get('percent') == 100
+            offsets = binding.get('resample_offsets', {}).get(str(index)) if not align else None
             vectors = {}
             ids = row[:-1] if row[0] == row[-1] else row
-            for vertex, t in zip(ids, samples):
+            for sample, (vertex, t) in enumerate(zip(ids, samples)):
                 target = curve.getPointAtParam(lo + t * (hi - lo)) * relative[index]
                 origin = points[vertex] if align else baseline.getPointAtParam(start + t * (end - start))
-                vectors[vertex] = np.asarray(tuple(target - origin))
+                value = target - origin
+                if offsets is not None:
+                    value += om.MVector(*offsets[sample])
+                vectors[vertex] = np.asarray(tuple(value))
                 if align and strength >= 1.:
                     pinned.setdefault(vertex, target)
             if influence.get('mode') == 2 and influence.get('percent') == 0:
@@ -233,14 +237,17 @@ def evaluate(source,state,curves,matrices,envelope=1.,node=None):
         curve=om.MFnNurbsCurve(current);lo,hi=curve.knotDomain;start,end=baseline.knotDomain
         ids=row[:-1] if row[0]==row[-1] else row
         settings = state.get('guides', {}).get(str(index))
+        align = not face_mode and (settings or {}).get('align', state['align'])
+        resample = state.get('resample_offsets', {}).get(str(index)) if not align else None
         local = {}
-        for vertex,t in zip(ids,ts):
+        for sample, (vertex, t) in enumerate(zip(ids, ts)):
             point=curve.getPointAtParam(lo+t*(hi-lo))*matrices[index]
-            align = not face_mode and (settings or {}).get('align', state['align'])
             original = points[vertex] if align else baseline.getPointAtParam(start+t*(end-start))
             if align:
                 aligned.setdefault(vertex, point)
             value=point-original
+            if resample is not None:
+                value += om.MVector(*resample[sample])
             if face_mode:
                 delta[vertex]+=tuple(value);counts[vertex]+=1
             else:

@@ -82,6 +82,21 @@ def run(normal_locks, linear=False):
                 field.setValue(value)
                 points = host.ENGINE.mesh(mesh).getPoints()
                 assert max((a - b).length() for a, b in zip(original, points)) > .01
+            before_rebuild = host.ENGINE.mesh(mesh).getPoints()
+            for count in (7, minimum, 5):
+                editor.cv_count.setValue(count)
+                app.processEvents()
+                after_rebuild = host.ENGINE.mesh(mesh).getPoints()
+                assert max((a - b).length() for a, b in zip(before_rebuild, after_rebuild)) < 2e-5
+            cmds.move(0, .15, 0, editor.active[2] + '.cv[1]', relative=True, objectSpace=True)
+            edited = host.ENGINE.mesh(mesh).getPoints()
+            assert max((a - b).length() for a, b in zip(before_rebuild, edited)) > .01
+        editor.align.setChecked(True)
+        aligned = host.ENGINE.mesh(mesh).getPoints()
+        editor.cv_count.setValue(minimum)
+        app.processEvents()
+        rebuilt = host.ENGINE.mesh(mesh).getPoints()
+        assert max((a - b).length() for a, b in zip(aligned, rebuilt)) > 1e-4
         editor.finish(False)
         restored = host.ENGINE.mesh(mesh).getPoints()
         assert max((a - b).length() for a, b in zip(original, restored)) < 2e-5

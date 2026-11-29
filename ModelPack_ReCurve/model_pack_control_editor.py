@@ -625,10 +625,24 @@ class Editor(QtWidgets.QWidget):
     def change_count(self, count):
         if self.updating or not self.active:
             return
-        shape = self.active[2]
-        curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+        node, index, shape = self.active
+        curve_path = om.MSelectionList().add(shape).getDagPath(0)
+        curve = om.MFnNurbsCurve(curve_path)
         degree = 1 if curve.degree == 1 else min(3, count - 1)
         periodic = curve.form == curve.kPeriodic
+        binding = node + '.binding'
+        state = json.loads(cmds.getAttr(binding))
+        key = str(index)
+        settings = state.get('guides', {}).get(key, state)
+        align = state['region'] is None and settings.get('align', state['align'])
+        samples = state['parameters'][index]
+        matrix = curve_path.inclusiveMatrix() * self.mesh_path().inclusiveMatrixInverse()
+
+        def sample_points(fn):
+            start, end = fn.knotDomain
+            return [fn.getPointAtParam(start + t * (end - start)) * matrix for t in samples]
+
+        before = sample_points(curve) if not align else None
         if count < 4 and count == degree + 1 and not periodic:
             # Maya's rebuild can add a CV on short one-span curves.
             start, end = curve.knotDomain
@@ -641,6 +655,15 @@ class Editor(QtWidgets.QWidget):
             cmds.rebuildCurve(shape, constructionHistory=False, replaceOriginal=True,
                               rebuildType=0, keepRange=0, keepEndPoints=not periodic,
                               degree=degree, spans=count if periodic else count - degree)
+        if before is not None:
+            # Keep the guide's previous displacement at each bound vertex.
+            # Future CV movement still adds its delta from the rebuilt curve.
+            fitted = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+            offsets = state.setdefault('resample_offsets', {})
+            previous = offsets.get(key, [(0., 0., 0.)] * len(samples))
+            offsets[key] = [tuple(a - b + om.MVector(*offset))
+                            for a, b, offset in zip(before, sample_points(fitted), previous)]
+            cmds.setAttr(binding, json.dumps(state, separators=(',', ':')), type='string')
         self.schedule_refresh()
 
     def start_graph(self):
@@ -676,6 +699,7 @@ class Editor(QtWidgets.QWidget):
             curve = om.MFnNurbsCurve(curve_path)
             matrix = relative_matrix(curve_path, path)
             row = chains[0]
+            state.pop('resample_offsets', None)
             state.update(topology=topology(source), rows=[row], offsets=None, align=False,
                          parameters=[parameters([tuple(source.getPoint(v))[:3] for v in row])],
                          baselines=[dict(cvs=[tuple(p * matrix)[:3] for p in curve.cvPositions()],
