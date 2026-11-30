@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.163-recurve-fastdraft",
+  "tag_name": "v0.1.164-recurve-fastdraft",
   "draft": false,
   "prerelease": true,
-  "published_at": "2026-11-30T05:05:15Z",
-  "body": "Круговое меню использует кнопки и иконки Model Pack. В редакторе каждого направления можно оставить иконку с названием или отключить подпись. Проверено в Maya 2027.\r\n",
+  "published_at": "2026-11-30T11:02:48Z",
+  "body": "Первый этап Retop в группе Mesh. Назначьте HP и при необходимости LP, затем запустите Maya Quad Draw. Панель содержит подсказки для создания точек и граней, продления квадов, перемещения и сглаживания вершин и закрытия отверстий из 3–4 рёбер. Проверены запуск и восстановление Make Live в Maya 2027.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.163-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.163-recurve-fastdraft/ModelPack_0.1.163-recurve-fastdraft.zip",
-      "size": 959619,
-      "digest": "sha256:91ac93ac80b21cb07ab32a0ddb65224791e5c9be056fd637b52aa0698da4caa5"
+      "name": "ModelPack_0.1.164-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.164-recurve-fastdraft/ModelPack_0.1.164-recurve-fastdraft.zip",
+      "size": 962539,
+      "digest": "sha256:37408860b92b199a0670f203d50a8bd092a0c30b381c369c2d10c41aea366cf3"
     }
   ]
 }
