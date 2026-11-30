@@ -89,7 +89,7 @@ class TitleBar(QtWidgets.QFrame):
         layout.addStretch()
         from model_pack_tool_icons import icon
         for name, tooltip, callback in (('_update', 'Check for Update', check_updates),
-                                        ('_settings', 'Настроить круговое меню · Ctrl + Alt + ПКМ в 3D-виде',
+                                        ('_settings', 'Настроить сочетание и команды кругового меню',
                                          lambda: window._customize.edit_menu()),
                                         ('_window_mode', 'Docked / Floating', toggle_window_mode)):
             if callback is None:
