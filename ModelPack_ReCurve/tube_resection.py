@@ -46,6 +46,7 @@ from model_pack_selection import ui as selection_ui
 from model_pack_linear_shift import ui as linear_shift_ui
 import model_pack_hard_edges as hard_edges
 import model_pack_nonplanar_hp
+import model_pack_retop
 import model_pack_surface_fit_ui
 import model_pack_recurve
 import model_pack_curve_mesh
@@ -1230,6 +1231,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Clean History", None, self.tool_clean_history, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
             ("Nonplanar HP", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
+            ("Retop", None, lambda: model_pack_retop.toggle(self), None),
         ]
         positions = [(i // 2, i % 2) for i in range(len(buttons_data))]
 
@@ -1326,6 +1328,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 btn.setCheckable(True)
                 btn.setObjectName("modelPackMakePlanar")
                 btn.setToolTip("Выровнять выбранные полигоны. Можно закрепить вершины или задать опорную плоскость.")
+            if label == "Retop":
+                self.retop_button = btn
+                btn.setCheckable(True)
+                btn.setToolTip("Ретопология с привязкой к опорному мешу.")
             if label == "Nonplanar HP":
                 self.nonplanar_hp_button = btn
                 btn.setCheckable(True)
@@ -1481,7 +1487,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         group_tools(self, buttons_data)
 
     def _run_tool(self, name, command):
-        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'Select'):return command()
+        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -1520,6 +1526,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 ('recurve', lambda: model_pack_recurve.close_panel(self)),
                 ('curve_mesh', lambda: model_pack_curve_mesh.close(self)),
                 (model_pack_nonplanar_hp.TOOL_KIND, lambda: model_pack_nonplanar_hp.close(self)),
+                (model_pack_retop.KIND, lambda: model_pack_retop.close(self)),
                 (self._edit_kind or 'edit_panel', lambda: self._close_edit_panel(interrupted=interrupted)),
                 ('hard_edges', self._clear_hard_edges),
                 ('bevel', lambda: self._stop_gesture_bevel(interrupted)),
@@ -1811,6 +1818,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _sync_slide_button(self):
         self._sync_panel_separator()
         self._position_selection_palette()
+        retop = getattr(self, "_retop_panel", None)
+        if retop is not None and retop.session.context and cmds.currentCtx() != retop.session.context:
+            retop.session.stop()
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
             return
@@ -2315,6 +2325,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         model_pack_surface_fit_ui.close(self)
         model_pack_curve_mesh.close(self)
         model_pack_nonplanar_hp.close(self)
+        model_pack_retop.close(self)
         for callback in self._nonplanar_hp_callbacks:
             om.MMessage.removeCallback(callback)
         if self._exit_callback is not None:
@@ -2663,7 +2674,7 @@ def launch_toolbox():
     linear_shift_ui.shutdown()
     for name in ("model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session","model_pack_bevel.unbevel_regions","model_pack_bevel.unbevel_triangles","model_pack_bevel.unbevel_faces","model_pack_bevel.search_cache","model_pack_bevel.unbevel","model_pack_bevel.bevel_detection","model_pack_bevel.seeded_detection",
                  "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
-                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
+                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
                  "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):

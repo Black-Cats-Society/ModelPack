@@ -2,7 +2,7 @@
 from PySide6 import QtCore,QtGui,QtWidgets,QtSvg
 
 GROUPS={
- 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP'),
+ 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
@@ -12,6 +12,7 @@ def settings_icon():
 
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
+    'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
     'Region': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/>',
     'Path': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 3v14h14" stroke-width="2.7"/>',
     'Grow': '<path d="M8 3h8v18H8z" fill="currentColor" stroke="none"/><path d="M8 7h8M8 17h8" stroke="#353b41" stroke-width="1"/><path d="m5 8-3 4 3 4m14-8 3 4-3 4" stroke-width="2"/>',
