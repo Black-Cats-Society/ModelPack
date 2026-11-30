@@ -1,6 +1,6 @@
 # Model Pack + ReCurve + Fast Draft
 
-**0.1.160-recurve-fastdraft** · сборка на базе GitHub v0.1.152-beta
+**0.1.161-recurve-fastdraft** · сборка на базе GitHub v0.1.152-beta
 
 В этом рабочем пространстве Maya загружает сборку из `ModelPack_ReCurve/`
 через существующий мост обновлений; ручная переустановка не требуется. Меню
@@ -10,11 +10,17 @@
 
 Ниже — справка и ссылка на оригинальный релиз GitHub.
 
-[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.160-recurve-fastdraft)
+[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.161-recurve-fastdraft)
 
 Распакуйте весь ZIP в постоянную папку с латинским путём. Выберите полку в Maya,
 перетащите `install_model_pack.py` в окно 3D-вида и сохраните полку через
 **Shelf → Save All Shelves**. [Инструкция по установке](INSTALL_RU.txt).
+
+### Настройка панели и кругового меню
+
+Перетащите кнопку на другую кнопку с зажатыми **Shift + Ctrl + ЛКМ**, чтобы поменять их местами. Порядок сохраняется в Maya.
+
+Зажмите **Ctrl + Alt + ПКМ** в 3D-виде и выберите команду движением мыши. Шестерёнка рядом с кнопкой обновления открывает редактор восьми направлений кругового меню.
 
 ### Nonplanar HP
 

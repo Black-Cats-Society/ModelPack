@@ -1392,6 +1392,12 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             layout.addWidget(hint, panel_row, column)
             self.recurve_shortcut_labels.append(hint)
         panel_row += 1
+        self._panel_separator = QtWidgets.QFrame(self)
+        self._panel_separator.setFixedHeight(1)
+        self._panel_separator.setStyleSheet("background: #4b5055; border: none;")
+        layout.addWidget(self._panel_separator, panel_row, 0, 1, 2)
+        self._panel_separator.hide()
+        panel_row += 1
         self._panel_row=panel_row
         layout.addWidget(self.unbevel_panel, panel_row, 0, 1, 2)
         self.unbevel_panel.hide()
@@ -1792,7 +1798,18 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._show_edit_panel('clone')
         self._sync_slide_button()
 
+    def _sync_panel_separator(self):
+        layout = self.layout()
+        for index in range(layout.count()):
+            widget = layout.itemAt(index).widget()
+            if widget is not None and layout.getItemPosition(index)[0] >= self._panel_row:
+                if not widget.isHidden():
+                    self._panel_separator.show()
+                    return
+        self._panel_separator.hide()
+
     def _sync_slide_button(self):
+        self._sync_panel_separator()
         self._position_selection_palette()
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
@@ -2287,6 +2304,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             event.accept()
             return
         self._model_pack_closed = True
+        self._customize.close()
         self._set_selection_panel_visible(False)
         self._window_mode_timer.stop()
         self._release_check_timer.stop()
@@ -2645,7 +2663,7 @@ def launch_toolbox():
     linear_shift_ui.shutdown()
     for name in ("model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session","model_pack_bevel.unbevel_regions","model_pack_bevel.unbevel_triangles","model_pack_bevel.unbevel_faces","model_pack_bevel.search_cache","model_pack_bevel.unbevel","model_pack_bevel.bevel_detection","model_pack_bevel.seeded_detection",
                  "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
-                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_tool_icons","model_pack_release_check",
+                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
                  "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):

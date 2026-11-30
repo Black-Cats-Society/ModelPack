@@ -18,7 +18,7 @@ PATHS = {
     'Shrink': '<path d="M8 3h8v18H8z" opacity=".55"/><path d="M8 7h8v10H8z" fill="currentColor" stroke="none"/><path d="m2 8 3 4-3 4m20-8-3 4 3 4" stroke-width="2"/>',
     'Along Loop': '<path d="M12 2l7 3 3 7-3 7-7 3-7-3-3-7 3-7zM12 7l3.5 1.5L17 12l-1.5 3.5L12 17l-3.5-1.5L7 12l1.5-3.5z" opacity=".68"/><path d="M5 5l7-3v5L8.5 8.5zM19 5l3 7h-5l-1.5-3.5zM19 19l-7 3v-5l3.5-1.5zM5 19l-3-7h5l1.5 3.5z" fill="currentColor" stroke="none"/>',
     'Across Ring': '<path d="M12 2l6 2 4 5v6l-4 5-6 2-6-2-4-5V9l4-5zM12 2v20M6 4 4 12l2 8m12-16 2 8-2 8" opacity=".68"/><path d="M6 4h12l1 3H5zm-2 6h16v4H4zm1 7h14l-1 3H6z" fill="currentColor" stroke="none"/>',
-    '_settings': '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6" stroke-width="2.5"/>',
+    '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
 'Clean History': '<path d="M5 5h14v16H5zM3 3h18M9 8v9m6-9v9"/>',
@@ -89,3 +89,5 @@ def group_tools(window,data):
   head.toggled.connect(toggle);window.tool_groups[name]=(head,body)
  layout.addWidget(container,1,0,(len(data)+1)//2,2);window.tool_container=container
 
+ from model_pack_customize import Customization
+ window._customize = Customization(window, buttons, GROUPS)

@@ -66,7 +66,8 @@ QFrame#modelPackHeader { background: transparent; border: none; }
 QLabel#modelPackTitle { font-size: 15px; }
 QPushButton#modelPackClose { background: transparent; color: #a8a8a8; border: none; font-size: 20px; padding: 0; min-height: 24px; }
 QPushButton#modelPackClose:hover { color: white; background: #484848; }
-QToolButton#modelPackUpdate, QToolButton#modelPackWindowMode { background: transparent; border: none; padding: 0; min-height: 24px; }
+QToolButton#modelPackMenuSettings, QToolButton#modelPackUpdate, QToolButton#modelPackWindowMode { background: transparent; border: none; padding: 0; min-height: 24px; }
+QToolButton#modelPackMenuSettings:hover, QToolButton#modelPackMenuSettings:pressed,
 QToolButton#modelPackUpdate:hover, QToolButton#modelPackUpdate:pressed,
 QToolButton#modelPackWindowMode:hover, QToolButton#modelPackWindowMode:pressed { background: #484848; }
 """
@@ -88,11 +89,14 @@ class TitleBar(QtWidgets.QFrame):
         layout.addStretch()
         from model_pack_tool_icons import icon
         for name, tooltip, callback in (('_update', 'Check for Update', check_updates),
+                                        ('_settings', 'Настроить круговое меню · Ctrl + Alt + ПКМ в 3D-виде',
+                                         lambda: window._customize.edit_menu()),
                                         ('_window_mode', 'Docked / Floating', toggle_window_mode)):
             if callback is None:
                 continue
             button = QtWidgets.QToolButton(self)
-            button.setObjectName('modelPackUpdate' if name == '_update' else 'modelPackWindowMode')
+            button.setObjectName({'_update': 'modelPackUpdate', '_settings': 'modelPackMenuSettings',
+                                  '_window_mode': 'modelPackWindowMode'}[name])
             button.setAccessibleName(tooltip)
             button.setToolTip(tooltip)
             button.setFixedSize(24, 24)
