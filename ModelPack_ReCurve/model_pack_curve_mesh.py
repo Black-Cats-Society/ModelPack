@@ -10,6 +10,8 @@ from maya.api import OpenMaya as om
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from model_pack_offset import transient
+from model_pack_repeat import remember
+from model_pack_theme import owns_widget, show_cursor_panel
 from recurve_controls import ControlCurves
 
 
@@ -176,6 +178,50 @@ def make_mesh(sections, options, preview=False):
     except Exception:
         cmds.delete([item for item in (node, transform) if item and cmds.objExists(item)])
         raise
+
+
+def apply_sections(sections, options, bake, node=None, result=None):
+    cmds.undoInfo(openChunk=True, chunkName='Curve Mesh')
+    try:
+        if node:
+            connect_sections(node, sections, options)
+        else:
+            node, result = make_mesh(sections, options)
+        if bake:
+            cmds.delete(result, constructionHistory=True)
+            if cmds.objExists(node):
+                cmds.delete(node)
+        cmds.select(result, replace=True)
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    remember('Bake Curve Mesh' if bake else 'Curve Mesh', repeat_mesh, options, bake)
+    return result
+
+
+def repeat_mesh(options, bake):
+    sections = selected_curves()
+    node, result = existing_mesh()
+    if node:
+        for index in cmds.getAttr(node + '.sections', multiIndices=True) or []:
+            source = cmds.connectionInfo(f'{node}.sections[{index}]', sourceFromDestination=True)
+            if source:
+                sections.append(cmds.ls(source.split('.', 1)[0], uuid=True)[0])
+    boundary = options['mode'] == 'boundary'
+    if (boundary and len(sections) != 4) or len(sections) < 2:
+        raise ValueError('Curve Mesh: select four boundary curves or at least two loft sections.')
+    if (len(sections) - 1) * options['across'] * options['between'] > 250000:
+        raise ValueError('Reduce subdivisions to stay within 250,000 quads.')
+    if boundary:
+        sections, orientations = boundary_match(sections)
+    else:
+        orientations = auto_sections(sections, options['across'])
+    count = len(sections)
+    saved = options['sections'][:count]
+    settings = dict(options, sections=saved + orientations[len(saved):])
+    if options.get('influences'):
+        saved = options['influences'][:count]
+        settings['influences'] = saved + [saved[-1]] * (count - len(saved))
+    return apply_sections(sections, settings, bake, node, result)
 
 
 class Panel(QtWidgets.QWidget):
@@ -454,7 +500,7 @@ class Panel(QtWidgets.QWidget):
             return False
         if event.modifiers() != (QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier):
             return False
-        if isinstance(obj, QtWidgets.QWidget) and (obj is self.owner or self.owner.isAncestorOf(obj)):
+        if isinstance(obj, QtWidgets.QWidget) and (obj is self.owner or self.owner.isAncestorOf(obj) or owns_widget(obj, self.owner)):
             return False
         from recurve import event_viewport
         if event_viewport(obj, event) is None or not self.selected_sections():
@@ -609,23 +655,11 @@ class Panel(QtWidgets.QWidget):
 
     def commit(self, bake):
         self.remove_preview()
-        cmds.undoInfo(openChunk=True, chunkName='Curve Mesh')
         try:
-            if self.node:
-                node, result = self.node, self.result
-                connect_sections(node, self.sections, self.options())
-            else:
-                node, result = make_mesh(self.sections, self.options())
-            if bake:
-                cmds.delete(result, constructionHistory=True)
-                if cmds.objExists(node):
-                    cmds.delete(node)
-            cmds.select(result, replace=True)
+            apply_sections(self.sections, self.options(), bake, self.node, self.result)
         except (ValueError, RuntimeError) as error:
             self.status.setText(str(error))
             return
-        finally:
-            cmds.undoInfo(closeChunk=True)
         self.finish()
 
     def finish(self):
@@ -671,5 +705,4 @@ def toggle(owner):
     owner._prepare_tool('curve_mesh')
     panel = Panel(owner)
     owner._curve_mesh_panel = panel
-    owner.layout().addWidget(panel, owner._panel_row, 0, 1, 2)
-    panel.show()
+    show_cursor_panel(owner, panel, 'Curve Mesh')

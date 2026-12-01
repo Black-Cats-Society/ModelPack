@@ -241,4 +241,6 @@ def create_intersection_curves():
         raise
     else:
         cmds.undoInfo(closeChunk=True)
+    from model_pack_repeat import remember
+    remember('Intersect Curve', create_intersection_curves)
     return curves

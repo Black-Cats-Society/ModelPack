@@ -204,7 +204,7 @@ def _interior_edges(mesh, edges):
     return tuple(accepted)
 
 
-def _prepare_edges(mesh, edges, transverse_cuts=0):
+def _prepare_edges(mesh, edges, transverse_cuts=0, *, sharp=False):
     """Subdivide only when requested; preserve the input edge layout by default."""
     fn = _mesh_fn(mesh)
     original = fn.getPoints(om.MSpace.kWorld)
@@ -217,6 +217,16 @@ def _prepare_edges(mesh, edges, transverse_cuts=0):
     for vertex in graph.neighbors:
         vertices.setIndex(vertex)
         safe[vertex] = {"blend":[[vertex,1]],"rails":{str(vertex):list(vertices.getConnectedVertices())}}
+    reference = max(scale * .005, 1e-6)
+    if not sharp:
+        # The native template stores float positions. On offset FBX parts a
+        # tiny sample loses the direction of the rail before extrapolation.
+        precision = _mesh_position_tolerance(fn, original)
+        shortest_rail = min((original[v] - original[n]).length()
+                            for v in safe for n in safe[v]["rails"][str(v)])
+        reference = max(reference, min(precision * 256., shortest_rail * .04))
+    if not transverse_cuts:
+        return sorted(edges), safe, reference, []
     division_counts = {edge: transverse_cuts for edge in edges}
     nodes = []
     for divisions in sorted(set(division_counts.values()) - {0}):
@@ -261,7 +271,7 @@ def _prepare_edges(mesh, edges, transverse_cuts=0):
     prepared = [edge for edge in range(fn.numEdges)
                 for a, b in (fn.getEdgeVertices(edge),)
                 if membership[a] & membership[b]]
-    return prepared, limits, max(scale * .005, 1e-6), nodes
+    return prepared, limits, reference, nodes
 
 
 def _native_corner_fill(mesh,edges):
@@ -329,7 +339,7 @@ def _junction_sample(mesh, edges, reference, source, flat, rounded, *, sharp=Fal
 
 def _build(mesh, edges, segments, transverse_cuts=0, junction_fill=False, *,
            sharp=False, support_edges=0):
-    prepared, limits, reference, subdivisions = _prepare_edges(mesh, edges, transverse_cuts)
+    prepared, limits, reference, subdivisions = _prepare_edges(mesh, edges, transverse_cuts, sharp=sharp)
     merge_tolerance = 0.
     radial = False
     if sharp:
@@ -486,7 +496,7 @@ class BevelSession:
     def __init__(self, mesh=None, edges=None, *, segments=1, transverse_cuts=0, history_node=None,
                  keep_equal=True,all_sections=False,junction_fill=False,sharp=False,
                  support_edges=0,support_percent=DEFAULT_SUPPORT_PERCENT,support_spacing=None,
-                 history_plan=None):
+                 history_plan=None, hard_corner_quads=False):
         if mesh is None:
             mesh, edges = _selected_edges()
         self.mesh = mesh
@@ -495,12 +505,14 @@ class BevelSession:
         self.hilite = om.MGlobal.getHiliteList()
         self.visible = cmds.getAttr(mesh + ".visibility")
         self.width = 0.0
+        self._min_width = None
         self.shape = 0.0
         self.segments = max(1, min(64, int(segments)))
         self.transverse_cuts = max(0, min(64, int(transverse_cuts)))
         self.weights = {}
         self.keep_equal = bool(keep_equal)
         self.all_sections = bool(all_sections)
+        self.hard_corner_quads = bool(hard_corner_quads)
         self.junction_fill = bool(junction_fill)
         self.sharp = bool(sharp)
         self.preserve_open_rim = True
@@ -531,6 +543,7 @@ class BevelSession:
             meta = (json.loads(cmds.getAttr(history_node+".sessionMeta"))
                     if cmds.attributeQuery("sessionMeta",node=history_node,exists=True) else
                     dict(edges=json.loads(cmds.getAttr(history_node+".selectedEdges")),cuts=0))
+            self.hard_corner_quads = meta.get("hard_corner_quads", False)
             self.edges = tuple(meta["edges"])
             self.transverse_cuts = meta["cuts"]
             self.keep_equal = meta.get("keep_equal",True)
@@ -558,6 +571,19 @@ class BevelSession:
                 if history_plan.joined:
                     self.width = history_plan.width
         self.edges = self._filter_edges(self.edges)
+        if self.hard_corner_quads:
+            if history_node:
+                self.junction_fill = meta.get("junction_fill", False)
+            else:
+                fn = _mesh_fn(mesh)
+                degree = {}
+                for edge in self.edges:
+                    if fn.isEdgeSmooth(edge):
+                        break
+                    for v in fn.getEdgeVertices(edge):
+                        degree[v] = degree.get(v, 0) + 1
+                else:
+                    self.junction_fill = any(count >= 3 for count in degree.values())
         ensure_plugin()
         points = _mesh_fn(mesh).getPoints(om.MSpace.kWorld)
         spans = [max(p[a] for p in points)-min(p[a] for p in points) for a in range(3)]
@@ -612,7 +638,7 @@ class BevelSession:
             self.node = None
             self.history_nodes = []
             self.graph = EdgeGraph(_mesh_fn(self.preview).getPoints(om.MSpace.kWorld),())
-            self.max_width = math.inf
+            self._max_width = math.inf
             return
         self.node, self.graph, self.history_nodes = _build(
             self.preview, self.edges, self.segments, self.transverse_cuts, self.junction_fill,
@@ -620,10 +646,46 @@ class BevelSession:
         # _build already set this connected attribute. Rewriting it after the
         # initial evaluation would rebuild both native topology templates.
         self._written[self.node] = {"segments":self.segments}
-        _mesh_fn(self.preview).getPoints()
-        selection = om.MSelectionList()
-        selection.add(self.node)
-        self.max_width = om.MFnDependencyNode(selection.getDependNode(0)).userNode()._template.uniform_limit
+        # A zero-width preview is hidden. Defer its first evaluation until
+        # a width edit, avoiding two mesh evaluations on the first drag.
+        self._max_width = None
+
+    @property
+    def max_width(self):
+        if self._max_width is None:
+            _mesh_fn(self.preview).getPoints()
+            selection = om.MSelectionList().add(self.node)
+            template = om.MFnDependencyNode(selection.getDependNode(0)).userNode()._template
+            self._max_width = template.uniform_limit
+        return self._max_width
+
+    @property
+    def minimum_width(self):
+        """Smallest bevel whose cells stay representable in the float mesh."""
+        if getattr(self, '_min_width', None) is None:
+            # Native mesh positions are float. Below a few float steps the
+            # thinnest template cells collapse into zero-area faces: on
+            # Detail.fbx (vertex tolerance 2.7e-5 cm) widths in 0.0001-0.00021
+            # cm produce exactly collinear corner triangles, widths from
+            # 0.0003 cm up are clean. Thirty-two steps sit safely above that
+            # band at 0.00085 cm and stay clean over a 0.9-6x jitter sweep.
+            mesh = getattr(self, 'mesh', None)
+            if mesh and cmds.objExists(mesh):
+                fn = _mesh_fn(mesh)
+                self._min_width = 32. * _mesh_position_tolerance(fn, fn.getPoints(om.MSpace.kWorld))
+            else:
+                self._min_width = 0.
+        return self._min_width
+
+    def _apply_width_bounds(self, width):
+        """Raise a positive width to the smallest representable bevel."""
+        limit = getattr(self, '_max_width', None)
+        limit = math.inf if limit is None else limit
+        return max(width, min(self.minimum_width, limit))
+
+    @max_width.setter
+    def max_width(self, value):
+        self._max_width = value
 
     def _rebuild_preview(self):
         self._remove_preview(restore_selection=False)
@@ -738,7 +800,7 @@ class BevelSession:
                        falloffCurve=json.dumps(self.falloff_curve.data()),
                        sessionMeta=json.dumps(dict(edges=list(self.edges),cuts=self.transverse_cuts,
                                                    keep_equal=self.keep_equal,all_sections=self.all_sections,
-                                                   junction_fill=self.junction_fill,sharp=self.sharp,
+                                                   junction_fill=self.junction_fill,hard_corner_quads=self.hard_corner_quads,sharp=self.sharp,
                                                    support_edges=self.support_edges,support_percent=self.support_percent,
                                                    support_spacing=self.support_spacing,weld_contacts=self.sharp,
                                                    preserve_rails=self.sharp,clean_template=self.sharp,
@@ -817,6 +879,8 @@ class BevelSession:
             self.width = max(0, min(width,self.max_width) if self.keep_equal and not self.sharp and not self.width_only else width)
         elif self.keep_equal and not self.sharp and not self.width_only:
             self.width = min(self.width,self.max_width)
+        if self.width > 1e-9:
+            self.width = self._apply_width_bounds(self.width)
         if self.support_percent is None and self.width > 1e-9:
             self.support_percent = 100. * self.support_spacing / self.width
         if shape is not None:
@@ -829,6 +893,7 @@ class BevelSession:
                 _mesh_fn(self.preview).getPoints()
                 selection = om.MSelectionList(); selection.add(self.node)
                 template = om.MFnDependencyNode(selection.getDependNode(0)).userNode()._template
+                self._max_width = template.uniform_limit
                 effective = template.reported_width
                 self.contact_faces = template.contact_faces if template.at_contact else ()
                 if not self.width_only and effective < self.width:
@@ -1020,6 +1085,8 @@ class BevelSession:
                     if attr=='junctionSource':cmds.addAttr(node,longName=attr,attributeType='message',hidden=True)
                     else:cmds.addAttr(node,longName=attr,dataType='string' if attr=='junctionBlends' else 'mesh',hidden=True,storable=False)
                 plug=sources[0]
+                if attr == 'junctionSource':
+                    cmds.connectAttr(self.mesh + ".worldMatrix[0]", plug.split(".")[0] + ".meshMatrix", force=True)
                 cmds.connectAttr(plug,node+'.'+attr,force=True)
             for attr in ("selectedEdges","widthLimits"):
                 _set_string(node,attr,cmds.getAttr(temporary+"."+attr))
@@ -1056,6 +1123,11 @@ class BevelSession:
             retained = {n for n in owned if set(cmds.listConnections(n,s=False,d=True) or []) - owned}
         if owned:
             cmds.delete(sorted(owned))
+
+
+def repeat(width, **settings):
+    """Repeat Last callback: apply frozen bevel settings to the current selection."""
+    return apply(width, **settings)
 
 
 def apply(width, *, segments=1, shape=0, local=None, transverse_cuts=0, sharp=False,

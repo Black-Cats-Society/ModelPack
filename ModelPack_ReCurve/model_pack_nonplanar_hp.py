@@ -5,6 +5,7 @@ from maya.api import OpenMaya as om
 from PySide6 import QtCore, QtWidgets
 
 from model_pack_bevel.session import without_undo
+from model_pack_theme import show_cursor_panel
 
 
 TOOL_KIND = "nonplanar_hp"
@@ -212,7 +213,8 @@ class Panel(QtWidgets.QGroupBox):
         self.apply_button.setProperty("primary", True)
         self.apply_button.setToolTip("Разбить найденные грани LP диагоналями, ближайшими к поверхности HP. Ctrl+Z — отменить.")
         self.apply_button.setEnabled(False)
-        self.apply_button.clicked.connect(lambda: self.run(self.triangulate))
+        self.apply_button.clicked.connect(lambda: self.run(self.apply_and_close))
+        self._model_pack_apply = self.apply_button
         layout.addWidget(self.apply_button, 4, 0, 1, 3)
         layout.setColumnStretch(1, 1)
 
@@ -298,6 +300,10 @@ class Panel(QtWidgets.QGroupBox):
         self.refresh()
         self.status.setText(f"Добавлено диагоналей: {edges} · Пропущено граней: {skipped}")
 
+    def apply_and_close(self):
+        self.triangulate()
+        self._model_pack_cancel()
+
 
 def toggle(toolbox):
     if getattr(toolbox, "_nonplanar_hp_panel", None) is not None:
@@ -305,8 +311,9 @@ def toggle(toolbox):
         return
     toolbox._prepare_tool(TOOL_KIND)
     panel = Panel(toolbox)
+    panel._model_pack_cancel = lambda: close(toolbox)
     toolbox._nonplanar_hp_panel = panel
-    toolbox.layout().addWidget(panel, toolbox._panel_row, 0, 1, 2)
+    show_cursor_panel(toolbox, panel, 'Nonplanar HP')
     toolbox.nonplanar_hp_button.setChecked(True)
     toolbox.layout().activate()
     toolbox.resize(toolbox.width(), toolbox.sizeHint().height())

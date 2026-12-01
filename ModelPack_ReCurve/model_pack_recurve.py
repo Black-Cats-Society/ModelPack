@@ -11,6 +11,7 @@ from shiboken6 import isValid
 from maya import cmds
 from maya.api import OpenMaya as om
 import recurve_colors
+from model_pack_theme import adopt_cursor_panel, show_cursor_panel
 
 ROOT = Path(__file__).resolve().parent
 OWNER = None
@@ -150,7 +151,7 @@ def panel_type():
             self.settings = QtWidgets.QHBoxLayout();self.settings.setSpacing(6);layout.addLayout(self.settings)
             self.segment_field = CountField('resegments', 1, 1000, 4,
                                            'Segments per selected chain · Shift+Wheel · Ctrl+Z: undo · Ctrl+Y: redo', self)
-            self.curve_field = CountField('control_curve', 3, 32, 4,
+            self.curve_field = CountField('control_curve', 3, 32, 3,
                                          'Control points per curve · Ctrl+Shift+Wheel', self)
             self.count = self.segment_field.spin;self.control_points = self.curve_field.spin
             self.settings.addWidget(self.segment_field, 1);self.settings.addWidget(self.curve_field, 1)
@@ -250,11 +251,11 @@ def panel_type():
             for button in (self.apply, self.cancel):
                 button.setMinimumHeight(32);button.setAutoDefault(False);button.setFocusPolicy(QtCore.Qt.NoFocus)
                 actions.addWidget(button)
-            self.apply.setToolTip('Применить предпросмотр: Space или Enter.')
+            self.apply.setToolTip('Применить предпросмотр: Enter. Пробел закрепляет плавающее меню.')
             self.cancel.setToolTip('Восстановить исходный меш: Esc.')
             self.feedback = Feedback(self);layout.addWidget(self.feedback)
-            self.apply.clicked.connect(lambda: self.defer(lambda: recurve.handle_finish(True)))
-            self.cancel.clicked.connect(lambda: self.defer(lambda: recurve.handle_finish(False)))
+            self.apply.clicked.connect(lambda: self.defer(self.apply_and_close))
+            self.cancel.clicked.connect(lambda: self.defer(self.cancel_and_close))
             self.count.valueChanged.connect(lambda value: self.defer(lambda: self.change_count(value)))
             self.control_points.valueChanged.connect(self.queue_control_points)
             self.align_curve.toggled.connect(lambda enabled: self.defer(lambda: self.change_curve_alignment(enabled)))
@@ -269,6 +270,15 @@ def panel_type():
                 if isValid(self) and recurve.MENU is self and self.isVisible() and generation == self.control_request_generation:
                     callback()
             recurve.queue_idle(run)
+
+        def apply_and_close(self):
+            recurve.handle_finish(True)
+            self.cancel_and_close()
+
+        def cancel_and_close(self):
+            window = self.window_ref()
+            if window is not None and isValid(window):
+                close_panel(window)
 
         def mode_toggled(self, connected):
             with QtCore.QSignalBlocker(self.mode):self.mode.setCurrentIndex(1 if connected else 0)
@@ -329,6 +339,9 @@ def panel_type():
                 section = 'controls'
             if self.section!=section:self.control_request_generation+=1
             self.section = section
+            popup = getattr(self, '_model_pack_cursor_popup', None)
+            if popup is not None:
+                popup.set_title('Control Curve' if section == 'controls' else 'ReSegments')
             self.segment_field.setVisible(section == 'segments')
             self.mode.setVisible(section == 'segments');self.curve_field.setVisible(section == 'controls')
             self.align_curve.setVisible(section == 'controls' and (recurve.SESSION is None or recurve.SESSION.face_region is None))
@@ -434,6 +447,8 @@ def panel_type():
             except Exception as exc:
                 recurve.record_error('save_curves',exc)
                 self.feedback.setText(str(exc));self.sync_controls()
+            else:
+                self.cancel_and_close()
 
         def adjust_control_points(self, delta, build=False):
             self.set_section('controls')
@@ -572,8 +587,7 @@ def open_panel(window, section='segments', view=None):
             cmds.warning('Control Curve: ' + str(error))
             return None
         window._control_curve_editor = editor
-        window.layout().addWidget(editor, window._panel_row, 0, 1, 2)
-        editor.show()
+        show_cursor_panel(window, editor, 'Control Curve')
         _, component = selected_mesh()
         if component.hasFn(om.MFn.kMeshEdgeComponent):
             editor.add_curves()
@@ -589,7 +603,7 @@ def open_panel(window, section='segments', view=None):
     if panel is None or not isValid(panel):
         panel = panel_type()(window, view or resolve_view())
         window._recurve_panel = panel
-        window.layout().addWidget(panel, window._panel_row, 0, 1, 2)
+        adopt_cursor_panel(window, panel)
     elif view is not None:panel.view = view
     if recurve.MENU is not panel:
         if recurve.SESSION is not None:recurve.SESSION.finish(False)
@@ -597,7 +611,9 @@ def open_panel(window, section='segments', view=None):
             recurve.MENU.hide();recurve.MENU.deleteLater()
         recurve.MENU = panel
     if panel.isHidden():window._recurve_compact_size = QtCore.QSize(window.size())
-    window.show();panel.show();window.raise_()
+    panel._model_pack_cancel = lambda: close_panel(window)
+    title = 'Control Curve' if section == 'controls' else 'ReSegments'
+    window.show();window.raise_();show_cursor_panel(window,panel,title)
     panel.set_section(section)
     if recurve.SESSION is None:
         panel.refresh_selection();panel.begin_preview(controls=section == 'controls')
@@ -639,13 +655,15 @@ def close_panel(window):
         ENGINE.PENDING_WHEEL_VIEW, ENGINE.PENDING_WHEEL_DELTA = None, 0
         ENGINE.PENDING_CONTROL_VIEW, ENGINE.PENDING_CONTROL_DELTA = None, 0
         if ENGINE.LISTENER is not None:
-            ENGINE.LISTENER.space_apply = False;ENGINE.LISTENER.alt_tap = False
+            ENGINE.LISTENER.alt_tap = False
         if ENGINE.SESSION is not None:ENGINE.SESSION.finish(False)
         ENGINE.MENU = None
     was_visible = not panel.isHidden()
     panel.hide();window.layout().activate()
     size = getattr(window, '_recurve_compact_size', None)
     if was_visible and size is not None:window.resize(size)
+    if window._active_tool == 'recurve':
+        window._active_tool = None
     sync_buttons(window)
 
 

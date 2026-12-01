@@ -664,6 +664,37 @@ def _edges_for_pairs(fn, pairs):
     return edges
 
 
+def _set_edge_smoothness(mesh, edges, smooth, undoable=False):
+    fn = _mesh_fn(mesh)
+    changed = [edge for edge in dict.fromkeys(edges)
+               if 0 <= edge < fn.numEdges and fn.isEdgeSmooth(edge) != smooth]
+    if not changed:
+        return
+    if undoable:
+        cmds.polySoftEdge([f'{mesh}.e[{edge}]' for edge in changed],
+                          angle=180 if smooth else 0, constructionHistory=True)
+    else:
+        fn.setEdgeSmoothings(changed, [smooth] * len(changed))
+
+
+def _soften_new_edges(mesh, edges, undoable=False):
+    """Make newly created clone edges smooth without touching older hardness."""
+    _set_edge_smoothness(mesh, edges, True, undoable)
+
+
+def _soften_vertex_edges(mesh, first_vertex, undoable=False):
+    """Soften every edge touching vertices created by the operation."""
+    fn = _mesh_fn(mesh)
+    if first_vertex <= 0 or first_vertex >= fn.numVertices:
+        return
+    vertex = om.MItMeshVertex(fn.dagPath())
+    edges = set()
+    for index in range(first_vertex, fn.numVertices):
+        vertex.setIndex(index)
+        edges.update(vertex.getConnectedEdges())
+    _soften_new_edges(mesh, edges, undoable)
+
+
 def _select_connected_chain(plan: Plan, fn: om.MFnMesh, new_vertices: tuple[int, ...]):
     pairs = ((new_vertices[i], new_vertices[(i + 1) % len(new_vertices)])
              for i in range(len(plan.edge_ids)))
@@ -766,10 +797,10 @@ def _select_new_edges(plan: Plan, fractions: tuple[float, ...]) -> tuple[tuple[i
     return _select_connected_chain(plan, fn, new_vertices)
 
 
-def _connect_face_corners(plan: Plan, new_vertices: tuple[int, ...]) -> None:
+def _connect_face_corners(plan: Plan, new_vertices: tuple[int, ...]) -> tuple[int, ...] | None:
     """Close the wedge left where a selected chain turns within one face."""
     if not any(face >= 0 for face in plan.guide_faces):
-        return
+        return None
     for source, inserted, face in zip(plan.vertices, new_vertices, plan.guide_faces):
         if face < 0:
             continue
@@ -778,7 +809,7 @@ def _connect_face_corners(plan: Plan, new_vertices: tuple[int, ...]) -> None:
             constructionHistory=True,
         )
     # polyConnectComponents can renumber edges, so resolve the clone chain again.
-    _select_connected_chain(plan, _mesh_fn(plan.mesh), new_vertices)
+    return _select_connected_chain(plan, _mesh_fn(plan.mesh), new_vertices)[0]
 
 
 def _plan_vertex_pairs(plan):
@@ -855,6 +886,10 @@ def apply(
     if _undo:
         cmds.undoInfo(openChunk=True, chunkName="Clone Slide" if clone else "Slide Edges")
     modified = False
+    hard_segments = None
+    if clone:
+        from .multiple import _hard_segments, _harden_segments
+        hard_segments = _hard_segments(plan.mesh)
     try:
         if clone:
             if inset:
@@ -864,7 +899,8 @@ def apply(
                     offset=0,
                 )[0]
                 modified = True
-                _, new_vertices = _select_extruded_edges(plan)
+                new_edges, new_vertices = _select_extruded_edges(plan)
+                _soften_new_edges(plan.mesh, new_edges, undoable=True)
                 if mode == "uniform":
                     cmds.setAttr(node + ".offset", actual)
                 else:
@@ -873,11 +909,16 @@ def apply(
             else:
                 cmds.polySplit(plan.mesh, insertpoint=insert_points, constructionHistory=True)
                 modified = True
-                _, new_vertices = _select_new_edges(plan, seed)
-                _connect_face_corners(plan, new_vertices)
+                new_edges, new_vertices = _select_new_edges(plan, seed)
+                connected = _connect_face_corners(plan, new_vertices)
+                if connected is not None:
+                    new_edges = connected
+                _soften_new_edges(plan.mesh, new_edges, undoable=True)
                 if mode == "uniform":
                     for vertex, point in zip(new_vertices, preview_points(plan, amount, mode)[0]):
                         cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)
+            _soften_vertex_edges(plan.mesh, plan.original_vertex_count, undoable=True)
+            _harden_segments(plan.mesh, hard_segments, undoable=True)
         else:
             for vertex, point in zip(plan.vertices, points):
                 cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)
@@ -955,13 +996,17 @@ class LiveEdit:
                 # Insert at a safe position before moving the new vertices to
                 # the cursor value. A tiny first drag can otherwise snap the
                 # polySplit points back onto the original vertices.
+                from .multiple import _hard_segments, _harden_segments
+                hard_segments = _hard_segments(self.plan.mesh)
+                undoable = not self.preview
                 if _face_inset(self.plan):
                     self._extrude_node = cmds.polyExtrudeFacet(
                         [f"{self.plan.mesh}.f[{face}]" for face in self.plan.patch_faces],
                         keepFacesTogether=True, constructionHistory=True, offset=0,
                     )[0]
                     self._modified = True
-                    _, self._new_vertices = _select_extruded_edges(self.plan)
+                    new_edges, self._new_vertices = _select_extruded_edges(self.plan)
+                    _soften_new_edges(self.plan.mesh, new_edges, undoable)
                 else:
                     seed = (0.25,) * len(self.plan.vertices)
                     cmds.polySplit(
@@ -970,8 +1015,13 @@ class LiveEdit:
                         constructionHistory=True,
                     )
                     self._modified = True
-                    _, self._new_vertices = _select_new_edges(self.plan, seed)
-                    _connect_face_corners(self.plan, self._new_vertices)
+                    new_edges, self._new_vertices = _select_new_edges(self.plan, seed)
+                    connected = _connect_face_corners(self.plan, self._new_vertices)
+                    if connected is not None:
+                        new_edges = connected
+                    _soften_new_edges(self.plan.mesh, new_edges, undoable)
+                _soften_vertex_edges(self.plan.mesh, self.plan.original_vertex_count, undoable)
+                _harden_segments(self.plan.mesh, hard_segments, undoable)
             if self._extrude_node and self.mode == "uniform":
                 cmds.setAttr(self._extrude_node + ".offset", actual)
                 self._modified = True

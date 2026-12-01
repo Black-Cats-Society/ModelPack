@@ -4,6 +4,7 @@ import math
 
 from maya import cmds
 from maya.api import OpenMaya as om
+from model_pack_repeat import remember
 
 WEIGHT_OPTION = 'ModelPack_CreaseWeight'
 LEVELS_OPTION = 'ModelPack_CreaseLevels'
@@ -112,6 +113,7 @@ def select_hard():
     if not components:
         raise ValueError('На выделенных мешах нет хард-рёбер.')
     cmds.select(components, replace=True)
+    remember('Select Hard Edges', select_hard)
     return components
 
 
@@ -122,7 +124,10 @@ def assign(weight=None):
     if not components:
         raise ValueError('Нет выбранных рёбер или хард-рёбер для Crease.')
     with _operation('Model Pack Crease'):
-        return _assign(targets, weight)
+        count = _assign(targets, weight)
+    if count:
+        remember('Assign Crease', assign, weight)
+    return count
 
 
 def remove():
@@ -131,7 +136,10 @@ def remove():
     targets = {shape: range(om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0)).numEdges)
                if ids is None else ids for shape, ids in targets.items()}
     with _operation('Model Pack Remove Crease'):
-        return _assign(targets, 0.)
+        count = _assign(targets, 0.)
+    if count:
+        remember('Remove Crease', remove)
+    return count
 
 
 def smooth(levels=None):
@@ -140,6 +148,7 @@ def smooth(levels=None):
     with _operation('Model Pack Smooth'):
         nodes = _smooth(targets, levels)
         cmds.select(list(targets), replace=True)
+    remember('Smooth Only', smooth, levels)
     return nodes
 
 
@@ -152,6 +161,7 @@ def apply(weight=None, levels=None):
             _assign(targets, weight)
         nodes = _smooth(targets, levels)
         cmds.select(list(targets), replace=True)
+    remember('Crease + Smooth', apply, weight, levels)
     return nodes
 
 

@@ -10,6 +10,7 @@ from maya.api import OpenMaya as om,OpenMayaUI as omui
 import model_pack_surface_fit as geo
 from model_pack_linear_shift import overlay
 from model_pack_mirror_viewport import Canvas as OccludedCanvas,distance
+from model_pack_theme import show_cursor_panel, _confirm_modifiers, foreign_popup_open
 
 OWNER=None
 EDGE_RAMP=[[0.,1.],[.25,1.],[.75,0.],[1.,0.]]
@@ -545,7 +546,7 @@ class Tool(QtCore.QObject):
         row=QtWidgets.QHBoxLayout()
         for label,cancel in (('Apply',False),('Cancel',True)):
             b=QtWidgets.QPushButton(label);b.clicked.connect(lambda checked=False,c=cancel:close(self.window,c));row.addWidget(b)
-        layout.addLayout(row);self.window.layout().addWidget(panel,self.window._panel_row,0,1,2);panel.show();self.sync();self.window.adjustSize()
+        layout.addLayout(row);show_cursor_panel(self.window,panel,'Floater Fit');self.sync();self.window.adjustSize()
     def sync(self):
         reset_timer = getattr(self.window, '_scene_reset_timer', None)
         if self.closed or (reset_timer is not None and reset_timer.isActive()) or not self.recover_active():return
@@ -726,11 +727,12 @@ class Tool(QtCore.QObject):
                     event.accept();return True
             if kind==QtCore.QEvent.ApplicationDeactivate:self.finish_drag()
             if kind==QtCore.QEvent.KeyPress:
-                if event.key()==QtCore.Qt.Key_Escape:
-                    if self.drag:self.finish_drag(True)
-                    else:close(self.window,True)
+                if foreign_popup_open():return False
+                if event.key()==QtCore.Qt.Key_Escape and not event.modifiers():
+                    close(self.window,True)
                     return True
-                if event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter) and self.drag is None:
+                if (event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter)
+                        and _confirm_modifiers(event)):
                     if isinstance(QtWidgets.QApplication.focusWidget(),(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox)):return False
                     close(self.window);return True
             if kind not in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):return False

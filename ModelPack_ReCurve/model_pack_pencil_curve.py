@@ -9,6 +9,7 @@ from shiboken6 import isValid,wrapInstance
 from model_pack_draft import core
 from model_pack_draft.preview import WireOverlay,TURQUOISE
 from model_pack_pencil_fit import create,curve_fn
+from model_pack_theme import foreign_popup_open, owns_widget, show_cursor_panel
 
 CONTEXT='modelPackPencilCurveContext'
 _HOST=None
@@ -91,7 +92,9 @@ class Host(QtCore.QObject):
         self.hint=QtWidgets.QLabel('Draw with LMB · Esc cancels · Q / W / E / R exit',self.panel)
         self.hint.setWordWrap(True);self.hint.setAlignment(QtCore.Qt.AlignCenter)
         self.hint.setStyleSheet('color:#a4adb7;font-size:10px;');layout.addWidget(self.hint)
-        window.layout().addWidget(self.panel,window._panel_row,0,1,2);self.panel.show()
+        self.panel._model_pack_apply = self.apply_and_close
+        self.panel._model_pack_cancel = shutdown
+        show_cursor_panel(window,self.panel,'Pencil Curve')
         cmds.draggerContext(CONTEXT,pressCommand=self.press,dragCommand=self.drag,releaseCommand=self.release,
             finalize=self.finalize,cursor='crossHair',space='screen',undoMode='all')
         cmds.setToolTo(CONTEXT)
@@ -240,7 +243,7 @@ class Host(QtCore.QObject):
     def owns_input(self,target):
         if not isinstance(target,QtWidgets.QWidget):return False
         window=self.window()
-        if window is not None and (target is window or window.isAncestorOf(target)):return True
+        if window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window)):return True
         for panel in cmds.getPanel(type='modelPanel') or []:
             try:
                 widget=wrapInstance(int(omui.M3dView.getM3dViewFromModelPanel(panel).widget()),QtWidgets.QWidget)
@@ -249,10 +252,15 @@ class Host(QtCore.QObject):
             except (RuntimeError,TypeError):continue
         return False
 
+    def apply_and_close(self):
+        self.release()
+        shutdown()
+
     def eventFilter(self,target,event):
         if self.stopped or not active():return False
         if event.type()==QtCore.QEvent.ApplicationDeactivate:self.cancel();return False
         if event.type() not in (QtCore.QEvent.KeyPress,QtCore.QEvent.KeyRelease,QtCore.QEvent.ShortcutOverride):return False
+        if foreign_popup_open():return False
         inputs=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)
         if isinstance(target,inputs):return False
         if not self.drawing and isinstance(QtWidgets.QApplication.instance().focusWidget(),inputs):return False
@@ -266,14 +274,14 @@ class Host(QtCore.QObject):
         if key!=QtCore.Qt.Key_Escape and key not in MANIPULATORS:return False
         if event.modifiers()!=QtCore.Qt.NoModifier or not self.owns_input(target):return False
         if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat() and not self.switching:
-            self.cancel()
             if key in MANIPULATORS:
+                self.cancel()
                 self.switching=True
                 def switch():
                     if self.stopped or _HOST is not self:return
                     context=MANIPULATORS[key];shutdown();cmds.setToolTo(context)
                 QtCore.QTimer.singleShot(0,switch)
-            else:self.hint.setText('Stroke cancelled · draw a new line')
+            else:shutdown()
         event.accept();return True
 
     def stop(self):

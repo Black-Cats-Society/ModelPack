@@ -13,9 +13,14 @@ from . import band_overlay, history, support_ribbons
 from .interaction import Gesture, gesture_mode, right_gesture_mode
 from .profiles import Curve
 from .session import BevelSession, DEFAULT_SUPPORT_PERCENT, MAX_SUPPORT_EDGES, without_undo
+from model_pack_theme import owns_widget, show_cursor_panel, _panel_key_modifiers, foreign_popup_open
 
 CONTEXT = "modelPackGestureBevelContext"
 EDIT_WIDTH_MULTIPLIER = 3.0
+# A wide three-segment section costs seconds to solve, so a moving pointer is
+# coalesced to its latest position and the bevel follows once the drag settles
+# instead of queueing one full solve per mouse step. The release always solves.
+DRAG_SETTLE_MS = 90
 _SESSION = None
 _MANUAL_SELECT = False
 _AUTOSAVE_PAUSED = False
@@ -185,7 +190,7 @@ def _start_session(existing_only=False, *, sharp=None, recognize_hard_guides=Tru
             edges = om.MFnSingleIndexedComponent(component).getElements()
         else:
             mesh = edges = None
-        _set_session(BevelSession(mesh, edges, **{key: settings[key] for key in
+        _set_session(BevelSession(mesh, edges, hard_corner_quads=True, **{key: settings[key] for key in
             ("segments", "sharp", "support_edges", "support_percent", "keep_equal")}))
         for key,value in settings.items():
             setattr(_SESSION,key,value)
@@ -523,8 +528,11 @@ def _on_drag(end=None):
             _PENDING = None
             return
         _SHIFT_CLICK = None
-    if not _timer().isActive():
-        _timer().start(16)
+    timer = _timer()
+    if _DRAG.get("slow_preview", False):
+        timer.start(DRAG_SETTLE_MS)
+    elif not timer.isActive():
+        timer.start(16)
 
 
 def _flush():
@@ -543,6 +551,7 @@ def _flush():
             value = min(value, MAX_SUPPORT_EDGES)
         if value == _DRAG.get("last_value"):
             return
+        started = time.perf_counter()
         if gesture.mode == "local":
             _SESSION.local_width(value,_DRAG["influence"],_DRAG["weights"])
         elif gesture.mode in ("support_edges", "support_percent"):
@@ -550,6 +559,7 @@ def _flush():
             _remember_settings()
         else:
             _SESSION.update(**{gesture.mode:value})
+        _DRAG["slow_preview"] = (time.perf_counter() - started) * 1000 >= DRAG_SETTLE_MS
         _DRAG["last_value"] = value
         _status()
         cmds.refresh(currentView=True)
@@ -810,13 +820,16 @@ def show_values(toolbox=None):
         _VALUES.changed.connect(_numeric_value)
         _VALUES.manual_requested.connect(lambda: edit_selected_faces(toolbox))
         _VALUES.manual_select_requested.connect(lambda: select_manual_faces(toolbox))
+        _VALUES._model_pack_apply = _apply_values
+        _VALUES._model_pack_cancel = _close_values
+        _VALUES._model_pack_close = _close_values
         if not _BAND_CALLBACKS:
             for event in ('SelectionChanged', 'Undo', 'Redo'):
                 _BAND_CALLBACKS.append(om.MEventMessage.addEventCallback(event, _on_selection_changed))
         if toolbox is not None:
             toolbox._bevel_values_size = QtCore.QSize(toolbox.size())
             row = toolbox.layout().rowCount()
-            toolbox.layout().addWidget(_VALUES,row,0,1,2)
+            show_cursor_panel(toolbox,_VALUES,'Bevel')
         else:
             _VALUES.setWindowTitle("Bevel — значения")
             _VALUES.setWindowFlag(QtCore.Qt.Window,True)
@@ -837,6 +850,26 @@ def _remove_band_callbacks():
     for callback in _BAND_CALLBACKS:
         om.MMessage.removeCallback(callback)
     _BAND_CALLBACKS.clear()
+
+
+def _apply_values():
+    finish_tool(apply=True)
+
+
+def _close_values():
+    finish_tool(apply=False)
+
+
+def finish_tool(*, apply):
+    toolbox = _TOOLBOX
+    if apply:
+        commit()
+    else:
+        cancel()
+    shutdown()
+    if toolbox is not None and isValid(toolbox) and toolbox._active_tool == 'bevel':
+        toolbox._active_tool = None
+        toolbox._sync_slide_button()
 
 
 def _hide_values():
@@ -907,9 +940,15 @@ def commit():
     if _SESSION is None:
         return None
     session,_SESSION = _SESSION,None
+    node = None
+    settings = None
     try:
         _clear()
         node = session.commit()
+        settings = dict(width=session.width,segments=session.segments,shape=session.shape,
+                        transverse_cuts=session.transverse_cuts,sharp=session.sharp,
+                        support_edges=session.support_edges,support_percent=session.support_percent,
+                        support_spacing=session.support_spacing,keep_equal=session.keep_equal)
         _DEFAULTS.update(shape=session.shape,segments=session.segments,profile_kind=session.profile_kind,
                          profile_curve=session.profile_curve,falloff_kind=session.falloff_kind,
                          falloff_curve=session.falloff_curve,keep_equal=session.keep_equal,
@@ -918,14 +957,18 @@ def commit():
                             if hasattr(session, key)})
         _status()
         _sync_bevels()
-        return node
     except Exception as exc:
         if not session.closed:
             session.cancel()
         _warn(exc)
-        return None
+        node = None
     finally:
         _resume_autosave()
+    if node is not None and settings is not None:
+        from model_pack_repeat import remember
+        from .session import repeat as repeat_bevel
+        remember("Bevel", repeat_bevel, **settings)
+    return node
 
 
 def cancel(restore_selection=True):
@@ -1143,14 +1186,16 @@ class ViewportKeys(QtCore.QObject):
             return False
         if not active():
             return False
+        if foreign_popup_open():
+            return False
         key, modifiers = event.key(), event.modifiers()
         shift = bool(modifiers & QtCore.Qt.ShiftModifier)
         ctrl = bool(modifiers & QtCore.Qt.ControlModifier)
         command = None
         if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
-            command = commit
+            command = _apply_values
         elif key == QtCore.Qt.Key_Escape:
-            command = cancel
+            command = _close_values
         elif key in (QtCore.Qt.Key_Plus,QtCore.Qt.Key_Equal) and shift and not ctrl:
             if not getattr(_SESSION,'recovered',False):command = add_transverse_cut
         elif key in (QtCore.Qt.Key_Minus,QtCore.Qt.Key_Underscore) and shift and not ctrl:
@@ -1161,6 +1206,8 @@ class ViewportKeys(QtCore.QObject):
             command = redo_action
         if command is None or modifiers & (QtCore.Qt.AltModifier | QtCore.Qt.MetaModifier):
             return False
+        if command in (_apply_values, _close_values) and not _panel_key_modifiers(event, key):
+            return False
         focus = QtWidgets.QApplication.focusWidget()
         if focus is not None:
             if isinstance(focus,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,
@@ -1170,7 +1217,7 @@ class ViewportKeys(QtCore.QObject):
                 return False
             editor_undo = (_PANEL is not None and (_PANEL is focus or _PANEL.isAncestorOf(focus))
                            and command in (undo_action,redo_action))
-            if _TOOLBOX is not None and (_TOOLBOX is focus or _TOOLBOX.isAncestorOf(focus)) and not editor_undo:
+            if _TOOLBOX is not None and (_TOOLBOX is focus or _TOOLBOX.isAncestorOf(focus) or owns_widget(focus, _TOOLBOX)) and not editor_undo:
                 return False
             if _PANEL is not None and (_PANEL is focus or _PANEL.isAncestorOf(focus)) and command not in (undo_action,redo_action):
                 return False
@@ -1367,7 +1414,10 @@ def show_editor(which,toolbox=None):
         toolbox._bevel_editor_size = QtCore.QSize(toolbox.size())
         if not hasattr(toolbox,"_bevel_profile_row"):
             toolbox._bevel_profile_row = toolbox.layout().rowCount()
-        toolbox.layout().addWidget(_PANEL,toolbox._bevel_profile_row,0,1,2)
+        _PANEL._model_pack_apply = _apply_values
+        _PANEL._model_pack_cancel = _close_values
+        _PANEL._model_pack_close = _PANEL.hide
+        show_cursor_panel(toolbox,_PANEL,'Bevel Profiles')
     else:
         _PANEL.setWindowTitle("Bevel — профили")
         _PANEL.resize(320,220)

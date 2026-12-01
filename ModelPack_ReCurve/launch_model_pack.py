@@ -66,7 +66,13 @@ def launch():
     if old_selection is not None:old_selection.shutdown()
     old_linear_shift = sys.modules.get("model_pack_linear_shift.ui")
     if old_linear_shift is not None:old_linear_shift.shutdown()
-    for name in ("model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern","model_pack_crease","model_pack_extrudex","model_pack_paths","model_pack_help","model_pack_theme","slide_for_maya.core","slide_for_maya.bevel","slide_for_maya.multiple","slide_for_maya.edit_session",
+    # UI modules import the shared theme at import time; refresh it first so
+    # a new theme symbol is visible to every dependent panel.
+    if "model_pack_repeat" in sys.modules:
+        _reload_module("model_pack_repeat")
+    if "model_pack_theme" in sys.modules:
+        _reload_module("model_pack_theme")
+    for name in ("model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern","model_pack_crease","model_pack_extrudex","model_pack_paths","model_pack_help","slide_for_maya.core","slide_for_maya.bevel","slide_for_maya.multiple","slide_for_maya.edit_session",
                  "slide_for_maya.ui","slide_for_maya","model_pack_bevel.profiles",
                  "model_pack_bevel.graph","model_pack_bevel.collision","model_pack_bevel.corner_rows","model_pack_bevel.surface","model_pack_bevel.geometry","model_pack_bevel.interaction","model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session",
                  "model_pack_bevel.editor","model_pack_bevel.history","model_pack_bevel.band_overlay","model_pack_bevel.values","model_pack_bevel.support_edit","model_pack_bevel.ribbon_edit","model_pack_bevel.support_slide","model_pack_bevel.support_ribbons","model_pack_bevel.recovered","model_pack_bevel.ui",

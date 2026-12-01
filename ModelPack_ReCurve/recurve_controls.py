@@ -144,7 +144,7 @@ def relative_matrix(curve, mesh):
 
 
 class ControlCurves:
-    def __init__(self, session, number, *, linear=False):
+    def __init__(self, session, number, *, linear=False, source=None):
         from recurve import QtCore
         self.session, self.number = session, number
         self.closed = False
@@ -158,7 +158,7 @@ class ControlCurves:
         self.component_mask = om.MGlobal.componentSelectionMask()
         hilite = om.MGlobal.getHiliteList()
         self.hilite_names = [hilite.getDagPath(i).fullPathName() for i in range(hilite.length())]
-        fn = om.MFnMesh(session.after)
+        fn = om.MFnMesh(session.after if source is None else source)
         parent = om.MFnDagNode(dag_path(session.path).transform()).fullPathName()
         definitions = []
         for row in session.ids:

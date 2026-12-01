@@ -1,4 +1,4 @@
-"""Undoable cleanup of sketches and Model Pack construction history."""
+"""Undoable cleanup of sketches and scene construction history."""
 import re
 from maya import cmds
 from maya.api import OpenMaya as om
@@ -79,6 +79,9 @@ def _orphaned_history(root, model_pack_nodes):
 
 
 def clean_history():
+    selected = cmds.ls(selection=True, objectsOnly=True, long=True) or []
+    selected_shapes = set(cmds.ls(selected, dag=True, noIntermediate=True, long=True,
+                                 type=('mesh', 'nurbsCurve', 'nurbsSurface')) or []) if selected else set()
     model_pack_nodes = _history_nodes()
     meshes = {}
     cleaned_transforms = set()
@@ -100,7 +103,9 @@ def clean_history():
                 proxies.append(plug)
         for shape in shapes:
             history = set(cmds.listHistory(shape) or [])
-            if not draft_owned and not history.intersection(model_pack_nodes):
+            native_history = shape in selected_shapes and cmds.connectionInfo(
+                shape + '.inMesh', isDestination=True)
+            if not (draft_owned or history.intersection(model_pack_nodes) or native_history):
                 continue
             mesh = om.MFnMesh(core.path_for(shape))
             meshes[shape] = mesh.numVertices, mesh.numPolygons
@@ -109,11 +114,20 @@ def clean_history():
                 if cmds.nodeType(upstream)!='mesh':continue
                 for parent in cmds.listRelatives(upstream,parent=True,fullPath=True) or []:
                     if re.fullmatch(r'fd(Source|Box|Cylinder|Profile|Surface)\d+',parent.rsplit('|',1)[-1]):helpers.add(parent)
+    nurbs = []
+    for shape in sorted(selected_shapes):
+        if cmds.nodeType(shape) not in ('nurbsCurve', 'nurbsSurface'):
+            continue
+        if cmds.referenceQuery(shape, isNodeReferenced=True):
+            continue
+        if cmds.connectionInfo(shape + '.create', isDestination=True):
+            nurbs.append(shape)
+            cleaned_transforms.update(cmds.listRelatives(shape, parent=True, fullPath=True) or [])
     with core.transaction('Clean History'):
         for plug in proxies:
             cmds.deleteAttr(plug)
-        if meshes:
-            cmds.delete(list(meshes), constructionHistory=True)
+        if meshes or nurbs:
+            cmds.delete([*meshes, *nurbs], constructionHistory=True)
         for shape, counts in meshes.items():
             mesh = om.MFnMesh(core.path_for(shape))
             if (mesh.numVertices, mesh.numPolygons) != counts:
@@ -127,4 +141,7 @@ def clean_history():
             cmds.delete(sorted(discarded))
         for node in sorted(helpers,key=len,reverse=True):
             if node not in cleaned_transforms and cmds.objExists(node) and not cmds.listRelatives(node,children=True):cmds.delete(node)
+    if cleaned_transforms or proxies or discarded:
+        from model_pack_repeat import remember
+        remember('Clean History', clean_history)
     return len(cleaned_transforms)

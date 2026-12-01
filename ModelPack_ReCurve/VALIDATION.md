@@ -1,5 +1,178 @@
 # Integration validation
 
+## Untouched panel Undo guard 0.1.163
+
+Clone, Slide Bevel, Plane Deform and Edge Flow open an `UndoGroup` when their
+panel is shown. If the user changed nothing and pressed Escape, closing the
+empty chunk made Maya discard it, and the cancel path then undid the previous
+scene command. The group now carries its chunk label; cancel reads
+`undoInfo -q -undoName` after closing and calls `cmds.undo()` only when the
+closed chunk actually owns an edit. Mirror Cut/Dup and Reset Tube still undo
+their created previews. A targeted check changes `translateX` to 7, opens an
+untouched Edge Flow panel, cancels, and verifies the value is still 7; an edited
+group is still undone back to 7.
+
+## Cursor preview keys, drag and Repeat Last 0.1.162
+
+The previous fix installed a single application router but the real cursor
+popup still stopped at Space/Enter: it had no Escape action, rejected the keypad
+Enter modifier, and let auto-repeat fall through to the focused button. Per-tool
+filters also handled Escape while a combo dropdown was open, and ToolPanels
+entries (Mirror Cut/Dup, Reset Tube, Clone/Slide/Planar) had no Apply/Cancel
+callbacks at all. A plain click on the pinned popup could not move it.
+
+`CursorPopup` now owns Space, Enter (main or keypad) and Escape while the pointer
+is on the panel or inside Maya; Escape resolves the panel's `_model_pack_cancel`
+callable or its visible Cancel button. ToolPanels and Bevel provide explicit
+callbacks. A cancelled edit closes its preview chunks, calls one native Undo and
+closes the panel; ToolPanels cancel restores the original geometry before the
+tool disappears. The shared router also consumes auto-repeat after the first
+press and accepts `Qt.KeypadModifier` on Enter. A pinned popup starts a manual
+drag from a non-control part of the panel, clamps to the Maya window and keeps
+the pin; releasing does not change focus or the following state. Host filters
+now leave an open popup/modal alone and use the same keypad/menu scope.
+
+Offscreen Maya 2025 checks (isolated `MAYA_APP_DIR`, `TEMP`/`TMP`,
+`MAYA_SKIP_USERSETUP_PY=1`, `QT_QPA_PLATFORM=offscreen`):
+
+- `.maya-tests/check_draft.py`: 168 checks, 0 failures/errors (2 upstream skips).
+- `.maya-tests/popup_contract_checks.py`: 8 real application-event cases for
+  Space pin/resume, router and popup auto-repeat, keypad Enter, Escape cleanup,
+  open-combo Escape, drag and number-field Enter.
+- `.maya-tests/check_popup_tools.py`: 9 real-event cases on the actual toolbox
+  and tool hosts: Mirror Cut Enter/Escape, Mirror Dup Escape, Offset keypad
+  Enter, Escape from a parameter field, cancel/re-entry, untouched/edited Edge
+  Flow cancel and Quad Dome Space pin + keypad Enter.
+- `.maya-tests/repeat_checks.py`: 5 cases for payload round-trip, current
+  selection on replay, two different functions in a row, a failed repeat and
+  nested-registration suppression.
+
+The live interactive Maya G probe could not start in the confined session: an
+isolated second Maya waits in licensing (the running user Maya is left
+untouched), and the sandbox approval channel is unavailable. `G` is Maya's own
+`repeatLast` command; the registration/payload path is covered offscreen, but
+the final GUI hotkey replay is not claimed as live-verified here. The published
+0.1.162 build was applied by the bridge to the user's running Maya (PID 59756)
+without a scene/tool action; 0.1.163 carries the Undo guard fix above.
+
+## Floater simplification for dense support curves 0.1.161
+
+A Floater on the Detail.fbx example collapsed to 0.0014 cm. Its closed 2.2 cm
+intersection curve carries 143 CVs with 0.02-0.2 mm segments at eight sharp
+corners, so the inner lip miter folded even for a flat 0.0056 cm band. Auto-size
+started at 2% of the loop span (0.0446 cm), hit the folded-quad rejection, and
+halved all three values five times.
+
+`model_pack_floater_geometry.sample()` now simplifies the sampled polyline with
+an iterative Douglas-Peucker pass at the existing sampling tolerance
+`max(span*1e-7, min(span*5e-4, width*0.05))`. The Detail loop keeps 37 points
+(min segment 0.074 cm, max turn still 81 degrees), so the default 0.0446 cm
+width builds 481 vertices / 444 quads and commits. Direct `build()` calls and
+the 12-point captured fixtures are unchanged. Surface cap detection compares
+both the raw support ring and that ring simplified at the same tolerance, so
+dense caps still match.
+
+Checks: Maya 2025 check_floater 24/24, check_floater_surface 24/24, check_draft
+155 checks, no failures or errors. End-to-end FBX import produced Session
+parameters (0.0446, 0.01338, 0.03345), valid=True, and committed
+`intersectionCurve10_floater1`.
+
+## Toolbox keys: Space pin, Enter apply 0.1.160
+
+Release 0.1.157 put the keys only in the cursor popup, and the real toolbox
+still answered them itself. A live Maya 2027 check forwarded Space to the
+floating toolbox and the keypress report named the receiver: focus sat on the
+header button Check for Update. Qt had given focus to the first focusable child
+- the header update icon - so Space opened the release dialog and Enter did nothing.
+
+Two changes fix the cause. The header update, window-mode and close buttons are
+created with `QtCore.Qt.NoFocus`, so the toolbox window keeps the keyboard and
+no icon can be pressed by a key. A single application-wide router
+(`_ShortcutRouter` in `model_pack_theme.py`, installed by
+`install_shortcuts()` from `apply()`) then owns both keys while a Model Pack
+window owns the focused widget, docked or floating: **Space** pins or unpins
+the visible cursor popup, and **Enter** (main or keypad) applies the popup
+panel's commit action first and the window's own Apply button second. Enter in
+a number field confirms that field and stops there; Space in a field still
+types a space; a real checkbox keeps its own Space, while a focused group
+header no longer collapses by accident. Open
+popups, foreign modals and text fields are left alone, and Model Pack windows
+lose their Qt default buttons so Enter can never apply behind the user's back.
+The cursor popup steps aside from Space and Enter whenever a Model Pack window
+is active, so exactly one path applies a preview.
+
+Offscreen checks: 24 shortcut cases in `.maya-tests/shortcut_checks.py`,
+including 10 new ones that build a toolbox-shaped dialog with an update header,
+a checkable group header, a number field and an Apply button, then send real
+key events through the application router.
+
+A hot reload rebuilds the theme module but the router object lives on the
+QApplication, so it kept the code it was created with and the old key rules
+survived the update. `install_shortcuts()` now replaces a router that is not an
+instance of the current class, so a published fix takes effect on the next
+tick without restarting Maya.
+## Repeat Last (G) 0.1.160
+
+`model_pack_repeat.remember(label, callback, *args, **kwargs)` stores the
+callback's module and qualified name plus frozen JSON settings and installs it
+with Maya's `repeatLast(addCommand=...)`. The callback runs at replay time, so
+targets are always read from the current selection while the applied width,
+angle, axis and similar settings stay fixed. Registration is the last action of
+a successful commit; preview steps and cancelled panels do not register.
+
+Covered commit points: Combine, Separate, Extract Faces, Detach Faces,
+Circulize, Hard Edge angle selection, Harden Edge, UnBevel, Mirror Cut, Mirror
+Dup, Reset Tube, Make Planar (auto and contour), Bevel, Offset, Quad Dome,
+Floater, Intersect Curve, Curve Mesh, Crease operations, Selection
+Path/Grow/Shrink/Region/Along Loop/Across Ring, Clean History, and Curve Editor
+Clean Points/Curve Bevel. The callback implementations live in
+`model_pack_repeat_tools.py`; the repeated operations themselves remain in
+their owning modules.
+
+Offscreen Maya 2025 checks: the repeat unit test covers the stored command
+format, argument replay, nested-registration suppression and warning handling.
+Isolated batch scenes produced Combine, Separate, Extract/Detach, Mirror
+Cut/Dup, Bevel and Reset Tube results. The mirror/reset edit-panel path was
+also checked through the real toolbox with `remember` mocked: Apply registered
+the expected frozen settings and Cancel registered nothing. The 24 shortcut
+tests stayed green.
+
+Limits: G repeats only deterministic applied operations and never reopens the
+tool UI. Fast Draft, Pencil Curve, Floater Pattern, ExtrudeX, Auto Merge,
+Surface Fit, reference-captured Make Planar pin/perpendicular, and modal
+ReSegments/Control Curve previews are intentionally not replayed; finish those
+tools with their own Apply.
+
+## Floating panels: Space pin, Enter apply 0.1.157
+
+Every Model Pack tool that follows the cursor already asked for a click on
+**Apply** or on an icon. The floating panel now owns two keys. **Space** pins
+the panel in place while the pointer is over it and pressing it again resumes
+following the cursor; it never applies geometry. **Enter** (main or keypad)
+applies the preview. Enter still confirms a number field, a text field or a
+combo box while one has keyboard focus, and an open menu or modal window keeps
+its own Enter.
+
+The shared cursor popup finds the commit action itself: a panel may set
+`_model_pack_apply` to a callable, otherwise the first visible enabled button
+whose label starts with "Apply" is clicked. This covers ReCurve, Control Curve,
+Curve Editor, Curve Mesh, Floater, Offset, Quad Dome, Make Planar and Control
+Curve Editor without touching their own handlers. Enter is only claimed while
+the pointer is over the panel or over the Maya window, and only when a commit
+action exists, so Fast Draft keeps Enter for finishing a sketch and typing
+in the viewport is unaffected.
+
+ReCurve no longer treats Space as apply: the listener lost its Space state and
+its viewport Space branch, so the shared pin works while a ReSegments preview
+is live. Enter still commits, and Esc still cancels. Panel hints, tooltips,
+the ReCurve options menu and the README shortcut table now name Enter for
+apply and Space for pin.
+
+Offscreen checks: 144 in `.maya-tests/check_draft.py` including 14 new cases
+that press Space and Enter through the real popup (apply button, callable,
+number field, pointer away, open menu, checkable control) and drive the ReCurve
+listener with a stubbed session to prove Space no longer commits while Enter
+does. Maya 2025 mayapy, isolated preferences, `QT_QPA_PLATFORM=offscreen`.
 ## Slide Bevel concave corners and nested contact bands 0.1.71
 
 The real failing selection was captured read-only after the user left its

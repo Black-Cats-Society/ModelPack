@@ -4,6 +4,7 @@ from PySide6 import QtCore,QtGui,QtWidgets
 from maya import cmds
 from maya.api import OpenMaya as om,OpenMayaUI as omui
 from model_pack_bevel.session import without_undo
+from model_pack_theme import _panel_key_modifiers, foreign_popup_open, popup_owns_key
 from . import core,components,overlay
 
 CONTEXT="modelPackLinearShiftContext"
@@ -230,12 +231,20 @@ def cancel_gesture(*,after_history=False):
 
 
 class Keys(QtCore.QObject):
+    def __init__(self, host=None):
+        super().__init__()
+        self.host = host
+
     def eventFilter(self,target,event):
         if not active() or event.type() not in (QtCore.QEvent.KeyPress,QtCore.QEvent.ShortcutOverride):return False
         if isinstance(QtWidgets.QApplication.focusWidget(),(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):
             return False
         key=event.key()
-        handled=key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter,QtCore.Qt.Key_Escape) or event.matches(QtGui.QKeySequence.Undo) or event.matches(QtGui.QKeySequence.Redo)
+        terminal = key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape)
+        if terminal and (foreign_popup_open() or not _panel_key_modifiers(event, key)
+                         or popup_owns_key(getattr(self.host, '_edit_panel', None), event)):
+            return False
+        handled=terminal or event.matches(QtGui.QKeySequence.Undo) or event.matches(QtGui.QKeySequence.Redo)
         if not handled:return False
         if event.type()==QtCore.QEvent.ShortcutOverride:event.accept();return True
         if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):shutdown();return True
@@ -264,7 +273,7 @@ def _finalize(*_):
     _CALLBACKS.clear()
 
 
-def activate():
+def activate(host=None):
     global _FILTER,_OVERLAY
     if active():shutdown();return False
     try:
@@ -285,7 +294,7 @@ def activate():
         cmds.refresh(force=True)
         app=QtWidgets.QApplication.instance()
         if app is not None:
-            _FILTER=Keys();app.installEventFilter(_FILTER)
+            _FILTER=Keys(host);app.installEventFilter(_FILTER)
             _OVERLAY=overlay.Overlay(mode=frame_mode());_OVERLAY.sync(chains)
         for event in ('Undo','Redo'):
             _CALLBACKS.append(om.MEventMessage.addEventCallback(event,lambda *_:cancel_gesture(after_history=True)))

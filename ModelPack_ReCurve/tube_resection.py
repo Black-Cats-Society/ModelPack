@@ -51,6 +51,7 @@ import model_pack_recurve
 import model_pack_curve_mesh
 import model_pack_fast_draft
 import model_pack_pencil_curve
+from model_pack_theme import show_cursor_panel
 import model_pack_curve_editor
 import model_pack_floater_pattern
 import model_pack_offset
@@ -995,6 +996,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._changing_tool = False
         self._last_context = cmds.currentCtx()
         self._hard_edge_session = None
+        self._hard_edge_selection = None
         self._hard_edge_chunk = False
         self._hard_edge_compact_size = None
         self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[];self._edit_compact_size=None
@@ -1162,6 +1164,18 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 or app.activeModalWidget() is not None or app.activePopupWidget() is not None
                 or cmds.play(query=True, state=True))
 
+    def _can_repeat_last(self):
+        drag = getattr(QtWidgets.QApplication.instance(), '_model_pack_parameter_drag', None)
+        curve_preview = getattr(model_pack_curve_editor._HOST, 'session', None)
+        return (not self._changing_tool and not self._scene_reset_timer.isActive()
+                and self._active_tool in (None, 'selection', 'unbevel', 'bevel',
+                                          'hard_edges', 'make_planar', 'curve_editor')
+                and gesture_bevel_ui._SESSION is None and slide_ui._SESSION is None
+                and curve_preview is None and not self._hard_edge_chunk
+                and getattr(drag, 'drag', None) is None
+                and QtWidgets.QApplication.mouseButtons() == QtCore.Qt.NoButton
+                and not cmds.play(query=True, state=True))
+
     def _apply_window_mode(self):
         mode = self._requested_window_mode
         self._requested_window_mode = None
@@ -1227,6 +1241,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Curve Editor", "control_curve.svg", self.tool_curve_editor, None),
             ("Floater Pattern", "floater.svg", self.tool_floater_pattern, None),
             ("Make Planar", "linear_shift.svg", self.tool_make_planar, None),
+            ("Circulize", None, self.tool_circulize, None),
             ("Clean History", None, self.tool_clean_history, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
             ("Nonplanar HP", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
@@ -1284,7 +1299,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if label == 'Control Curve':
                 self.control_curve_button = btn;btn.setCheckable(True)
                 btn.setIcon(model_pack_recurve.icon('control_curve'))
-                btn.setToolTip('Изменять форму цепочек рёбер управляющими кривыми. Ctrl+Shift+Wheel — число CV; Space/Enter — применить; Esc — отменить.')
+                btn.setToolTip('Изменять форму цепочек рёбер управляющими кривыми. Ctrl+Shift+Wheel — число CV; Enter — применить; Пробел — закрепить меню; Esc — отменить.')
             if label == 'Edge Flow':
                 self.edge_flow_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setIcon(model_pack_recurve.icon('edge_flow'))
@@ -1348,6 +1363,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
         self.unbevel_panel = QtWidgets.QWidget(self)
         self.unbevel_panel.setObjectName("unbevelActions")
+        self.unbevel_panel._model_pack_cancel = self.tool_unbevel
         self.unbevel_panel.setSizePolicy(QtWidgets.QSizePolicy.Preferred,QtWidgets.QSizePolicy.Maximum)
         unbevel_layout = QtWidgets.QVBoxLayout(self.unbevel_panel)
         unbevel_layout.setAlignment(QtCore.Qt.AlignTop)
@@ -1360,6 +1376,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.remove_bevel_button.setMinimumHeight(32)
         self.remove_bevel_button.setToolTip("Сразу убрать выделенные фаски. Ctrl+Z — вернуть результат.")
         self.remove_bevel_button.clicked.connect(self.tool_remove_bevels)
+        self.unbevel_panel._model_pack_apply = self.remove_bevel_button
         self.find_bevel_button = QtWidgets.QPushButton('Find Bevels', self.unbevel_panel)
         self.find_bevel_button.setMinimumHeight(32)
         self.find_bevel_button.setToolTip("Выделен полигон — найти только его фаску. Выбран объект — найти все фаски. ПКМ — настройки поиска.")
@@ -1398,6 +1415,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._unbevel_compact_size = None
         self.selection_panel = QtWidgets.QWidget(self)
         self.selection_panel.setObjectName("selectionActions")
+        self.selection_panel._model_pack_apply = self.tool_selection
+        self.selection_panel._model_pack_cancel = self.tool_selection
         selection_layout = QtWidgets.QGridLayout(self.selection_panel)
         selection_layout.setContentsMargins(0,5,0,0)
         commands = (('Region',self.tool_selection_region,0,0,1),
@@ -1457,6 +1476,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.harden_edge_button.setMinimumHeight(32)
         self.harden_edge_button.setToolTip('Mesh Display → Harden Edge: сделать выделенные рёбра жёсткими. Ctrl+Z — отменить.')
         self.harden_edge_button.clicked.connect(self.tool_harden_edges)
+        self.hard_edge_panel._model_pack_apply = self.harden_edge_button
+        self.hard_edge_panel._model_pack_cancel = self._cancel_hard_edges
         hard_layout.addWidget(self.hard_edge_count_label,1,0)
         hard_layout.addWidget(self.harden_edge_button,1,1)
         layout.addWidget(self.hard_edge_panel,panel_row,0,1,2)
@@ -1599,6 +1620,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             return
         first_obj_name = sel[0].split('|')[-1]
         target_parent = self.get_parent(sel[0])
+        completed = False
         cmds.undoInfo(openChunk=True, chunkName="ModelPack_Combine")
         try:
             combined = cmds.polyUnite(sel, ch=True)[0]
@@ -1607,16 +1629,22 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if target_parent:
                 combined = cmds.parent(combined, target_parent)[0]
             cmds.select(combined, r=True)
+            completed = True
         except Exception as e:
             cmds.warning(f"Combine failed: {e}")
         finally:
             cmds.undoInfo(closeChunk=True)
+        if completed:
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import combine as repeat_combine
+            remember("Combine", repeat_combine)
 
     def tool_separate(self):
         sel = cmds.ls(sl=True, l=True)
         if not sel:
             cmds.warning("Select an object to separate.")
             return
+        completed = False
         cmds.undoInfo(openChunk=True, chunkName="ModelPack_Separate")
         try:
             final_selection = []
@@ -1636,10 +1664,15 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                     final_selection.append(new_name)
             if final_selection:
                 cmds.select(final_selection, r=True)
+                completed = True
         except Exception as e:
             cmds.warning(f"Separate failed: {e}")
         finally:
             cmds.undoInfo(closeChunk=True)
+        if completed:
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import separate as repeat_separate
+            remember("Separate", repeat_separate)
 
     def tool_extract_faces(self):
         faces = cmds.filterExpand(sm=34)
@@ -1648,6 +1681,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             return
         obj = faces[0].split('.')[0]
         target_parent = self.get_parent(obj)
+        completed = False
         cmds.undoInfo(openChunk=True, chunkName="ModelPack_ExtractFaces")
         try:
             dup = cmds.duplicate(obj, name=f"{obj}_Extracted")[0]
@@ -1661,10 +1695,15 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if target_parent and current_dup_parent != target_parent:
                 dup = cmds.parent(dup, target_parent)[0]
             cmds.select(dup, r=True)
+            completed = True
         except Exception as e:
             cmds.warning(f"Extract Faces failed: {e}")
         finally:
             cmds.undoInfo(closeChunk=True)
+        if completed:
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import extract_faces as repeat_extract
+            remember("Extract Faces", repeat_extract)
 
     def tool_detach_faces(self):
         faces = cmds.filterExpand(sm=34)
@@ -1675,6 +1714,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         target_parent = self.get_parent(obj)
         obj_short = obj.split('|')[-1]
         face_indices = [f.split('[')[1].split(']')[0] for f in faces]
+        completed = False
         cmds.undoInfo(openChunk=True, chunkName="ModelPack_DetachFaces")
         try:
             dup = cmds.duplicate(obj, name=f"{obj_short}_Detached")[0]
@@ -1691,10 +1731,15 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if target_parent and cur_parent != target_parent:
                 dup = cmds.parent(dup, target_parent)[0]
             cmds.select(dup, r=True)
+            completed = True
         except Exception as e:
             cmds.warning(f"Detach Faces failed: {e}")
         finally:
             cmds.undoInfo(closeChunk=True)
+        if completed:
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import detach_faces as repeat_detach
+            remember("Detach Faces", repeat_detach)
 
     def tool_mirror(self):
         return self._activate_modifier('mirror_cut')
@@ -1888,7 +1933,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def tool_linear_shift(self):
         self._prepare_tool("linear_shift")
-        if linear_shift_ui.activate():self._show_edit_panel('linear_shift')
+        if linear_shift_ui.activate(self):self._show_edit_panel('linear_shift')
         else:self._close_edit_panel();self._active_tool=None
         self._sync_slide_button()
 
@@ -1898,6 +1943,18 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         else:
             self._show_edit_panel('make_planar')
         self._sync_slide_button()
+
+    def tool_circulize(self):
+        from model_pack_linear_shift.planar import circulize
+        try:
+            result = circulize()
+        except (RuntimeError, ValueError) as error:
+            cmds.warning(f'Circulize: {error}')
+            return
+        from model_pack_repeat import remember
+        from model_pack_repeat_tools import circulize as repeat_circulize
+        remember("Circulize", repeat_circulize)
+        return result
 
     def _linear_shift_menu(self):
         menu=QtWidgets.QMenu(self);group=UniversalActionGroup(menu)
@@ -1943,7 +2000,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         else:
             unbevel_ui.shutdown()
             self._active_tool = None
-        self.unbevel_panel.setVisible(showing)
+        if showing:
+            show_cursor_panel(self, self.unbevel_panel, 'UnBevel')
+        else:
+            self.unbevel_panel.hide()
         self.layout().activate()
         if showing:
             self.resize(self.width(), max(self.height(), self.sizeHint().height()))
@@ -1961,7 +2021,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         else:
             selection_ui.shutdown()
             self._active_tool = None
-        self.selection_panel.setVisible(showing);self.layout().activate()
+        if showing:
+            show_cursor_panel(self, self.selection_panel, 'Select')
+        else:
+            self.selection_panel.hide()
+        self.layout().activate()
         if showing:self.resize(self.width(),max(self.height(),self.sizeHint().height()))
         elif self._selection_compact_size is not None:
             self.resize(self._selection_compact_size);self._selection_compact_size = None
@@ -2040,6 +2104,12 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self._remember_bevel_groups()
             except (ValueError,RuntimeError):self._set_bevel_groups(())
         self._sync_slide_button()
+        if result:
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import remove_bevels as repeat_remove_bevels
+            remember("UnBevel", repeat_remove_bevels)
+            if not self.unbevel_panel.isHidden():
+                self.tool_unbevel()
         return result
 
     def tool_find_bevels(self, seeded=None):
@@ -2283,12 +2353,14 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def tool_hard_edges(self):
         self._prepare_tool('hard_edges')
         if not self.hard_edge_panel.isHidden():
-            self._clear_hard_edges();self._active_tool=None;self._sync_slide_button();return
+            self._clear_hard_edges(remember=True);self._active_tool=None;self._sync_slide_button();return
         try:
             regions = hard_edges.selected_face_regions()
             meshes = hard_edges.selected_meshes()
             if cmds.currentCtx()!='selectSuperContext':cmds.setToolTo('selectSuperContext')
             self._hard_edge_session=hard_edges.Selection(meshes, regions)
+            self._hard_edge_selection = (om.MGlobal.selectionMode(), om.MGlobal.componentSelectionMask(),
+                                         om.MGlobal.getHiliteList(), om.MGlobal.getActiveSelectionList())
             from model_pack_theme import UndoGroup
             self._hard_edge_group=UndoGroup('Hard Edges',self._clear_hard_edges)
             cmds.undoInfo(openChunk=True,chunkName='Hard Edges')
@@ -2299,7 +2371,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             cmds.warning('Hard Edges: '+str(error));return False
         self.hard_edge_count_label.setText(f'Рёбер: {count}')
         self._hard_edge_compact_size=QtCore.QSize(self.size())
-        self.hard_edge_panel.show();self.layout().activate()
+        show_cursor_panel(self, self.hard_edge_panel,'Hard Edges');self.layout().activate()
         self.resize(self.width(),max(self.height(),self.sizeHint().height()))
         self._sync_slide_button();return True
 
@@ -2312,8 +2384,23 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         if self._hard_edge_chunk:
             self._hard_edge_chunk=False;cmds.undoInfo(closeChunk=True)
 
-    def _clear_hard_edges(self):
+    def _cancel_hard_edges(self):
+        original = self._hard_edge_selection
+        self._clear_hard_edges()
+        self._active_tool = None
+        if original is not None:
+            mode, mask, hilite, selection = original
+            om.MGlobal.setSelectionMode(mode)
+            om.MGlobal.setComponentSelectionMask(mask)
+            om.MGlobal.setHiliteList(hilite)
+            om.MGlobal.setActiveSelectionList(selection)
+        self._sync_slide_button()
+
+    def _clear_hard_edges(self, remember=False):
         self._hard_edge_finish_drag()
+        self._hard_edge_selection = None
+        angle = self.hard_edge_slider.value() / 10
+        applied = self._hard_edge_session is not None
         if self._hard_edge_session is not None:
             self._hard_edge_session.close();self._hard_edge_session=None
         if not self.hard_edge_panel.isHidden():
@@ -2322,6 +2409,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._hard_edge_compact_size=None
         group=getattr(self,'_hard_edge_group',None);self._hard_edge_group=None
         if group is not None:group.close()
+        if remember and applied:
+            from model_pack_repeat import remember as remember_repeat
+            from model_pack_repeat_tools import select_hard_edges as repeat_hard_edges
+            remember_repeat("Hard Edges", repeat_hard_edges, angle)
 
     def _hard_edge_angle_changed(self,value):
         angle=value/10
@@ -2340,9 +2431,16 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         try:
             count=hard_edges.harden_selected()
             self.hard_edge_count_label.setText(f'Жёстких рёбер: {count}')
-            return True
         except (ValueError,RuntimeError) as error:
             cmds.warning('Harden Edge: '+str(error));return False
+        from model_pack_repeat import remember
+        from model_pack_repeat_tools import harden_edges as repeat_harden
+        remember("Harden Edge", repeat_harden)
+        self._clear_hard_edges()
+        if self._active_tool == 'hard_edges':
+            self._active_tool = None
+        self._sync_slide_button()
+        return True
 
     # ------------------------------------------------------------------ #
     # RESECT TUBE  (tube cross-section resampler)
@@ -2366,7 +2464,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         except (ValueError, RuntimeError) as error:
             cmds.warning('Clean History: ' + str(error))
             return
-        om.MGlobal.displayInfo(f'Clean History: мешей обработано — {count}.')
+        om.MGlobal.displayInfo(f'Clean History: объектов обработано — {count}.')
 
     def tool_pencil_curve(self):
         model_pack_pencil_curve.toggle(self)

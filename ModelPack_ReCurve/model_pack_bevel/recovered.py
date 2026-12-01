@@ -449,6 +449,8 @@ class RecoveredBevelSession(BevelSession):
         if width is not None:
             if not math.isfinite(width):raise SlideError('Ширина должна быть конечным числом.')
             self.width=max(0,width)
+        if self.width > 1e-9:
+            self.width=self._apply_width_bounds(self.width)
         if shape is not None:
             self.shape=max(-1,min(1,shape))
         if segments is not None:self.segments=max(1,min(64,int(segments)))

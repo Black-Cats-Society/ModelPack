@@ -8,6 +8,7 @@ from PySide6 import QtCore,QtGui,QtWidgets
 from shiboken6 import isValid,wrapInstance
 from model_pack_offset import transient,display_scale,MANIPULATORS
 from model_pack_quad_dome_mesh import Mesh
+from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
 
 CONTEXT='modelPackQuadDomeContext'
 _HOST=None
@@ -109,7 +110,19 @@ class Session:
             self.closed=True;raise
         finally:recurve.PENDING=None
         cmds.undoInfo(closeChunk=True);self.closed=True
+        from model_pack_repeat import remember
+        remember('Quad Dome', repeat_dome, self.height, self.rings, self.split_sides)
         return [self.mesh+'.f[%d]'%f for f in self.selected]
+
+
+def repeat_dome(height, rings, split_sides):
+    session = Session()
+    try:
+        session.update(height, rings, split_sides)
+        return session.commit()
+    finally:
+        if not session.closed:
+            session.cancel()
 
 
 def active():return _HOST is not None and not _HOST.stopped
@@ -170,7 +183,7 @@ class Host(QtCore.QObject):
         self.apply_button.setProperty('primary',True);self.apply_button.clicked.connect(lambda:shutdown(apply=True))
         self.cancel_button.clicked.connect(lambda:shutdown());layout.addLayout(row)
         self.height.valueChanged.connect(self.change);self.rings.valueChanged.connect(self.change);self.split.toggled.connect(self.change)
-        window.layout().addWidget(self.panel,window._panel_row,0,1,2);self.panel.show()
+        show_cursor_panel(window,self.panel,'Quad Dome')
         cmds.draggerContext(CONTEXT,pressCommand=self.press,dragCommand=self.drag,releaseCommand=self.release,cursor='hand',space='screen',undoMode='all')
         cmds.setToolTo(CONTEXT)
         self.callbacks=[om.MEventMessage.addEventCallback('ToolChanged',lambda *_:self.tool_changed())]
@@ -209,7 +222,7 @@ class Host(QtCore.QObject):
             shutdown(apply=True)
     def owns_input(self,target):
         window=self.window()
-        if window is not None and (target is window or window.isAncestorOf(target)):return True
+        if window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window)):return True
         for panel in cmds.getPanel(type='modelPanel') or []:
             try:
                 widget=wrapInstance(int(omui.M3dView.getM3dViewFromModelPanel(panel).widget()),QtWidgets.QWidget)
@@ -223,8 +236,12 @@ class Host(QtCore.QObject):
         if event.type() not in (QtCore.QEvent.KeyPress,QtCore.QEvent.KeyRelease,QtCore.QEvent.ShortcutOverride):return False
         inputs=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)
         if isinstance(target,inputs) or isinstance(QtWidgets.QApplication.instance().focusWidget(),inputs):return False
-        if event.modifiers()!=QtCore.Qt.NoModifier or not self.owns_input(target):return False
+        if foreign_popup_open():return False
         key=event.key()
+        if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
+            if not _confirm_modifiers(event):return False
+        elif event.modifiers()!=QtCore.Qt.NoModifier:return False
+        if not self.owns_input(target):return False
         if key not in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter,QtCore.Qt.Key_Escape) and key not in MANIPULATORS:return False
         if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
             if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter) and not self.valid:

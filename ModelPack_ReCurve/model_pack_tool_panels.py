@@ -6,6 +6,7 @@ from maya import cmds
 from maya.api import OpenMaya as om
 import model_pack_modifiers as modifiers
 import model_pack_mirror_session as mirror_session
+from model_pack_theme import show_cursor_panel
 
 
 EDITABLE={'mirror_cut','mirror_dup','reset_tube','clone','slide_bevel','linear_shift','edge_flow','make_planar'}
@@ -277,16 +278,43 @@ class ToolPanels:
         panel_group=getattr(self,'_panel_undo',None);self._panel_undo=None
         kind=self._edit_kind or self._active_tool
         panel=self._edit_panel;nodes=list(self._modifier_nodes);size=self._edit_compact_size
+        if panel is not None and self._edit_kind == 'linear_shift':
+            from model_pack_linear_shift import ui as linear_shift
+            if interrupted:
+                linear_shift.cancel_gesture()
+            linear_shift.shutdown()
         if panel is not None and hasattr(panel, 'width_control'):
             panel.width_control.stop()
         if panel is not None and hasattr(panel, 'edge_length'):
             panel.edge_length.stop()
+        settings=None
+        node=next((n for n in nodes if cmds.objExists(n) and modifiers.related(n) is not None),None)
+        if node is not None:
+            try:
+                if kind=='mirror_cut':
+                    settings=dict(axis=int(cmds.getAttr(node+'.axis')),space=int(cmds.getAttr(node+'.space')),
+                                  direction=int(cmds.getAttr(node+'.direction')),threshold=float(cmds.getAttr(node+'.threshold')))
+                elif kind=='mirror_dup':
+                    settings=dict(axis=int(cmds.getAttr(node+'.modelPackAxis')),space=int(cmds.getAttr(node+'.modelPackSpace')))
+                elif kind=='reset_tube':
+                    settings=dict(sides=int(cmds.getAttr(node+'.sides')),reduction_angle=float(cmds.getAttr(node+'.reductionAngle')),
+                                  extra_loops=int(cmds.getAttr(node+'.extraLoops')),
+                                  reduce_by_angle=bool(cmds.getAttr(node+'.reduceByAngle')),
+                                  delete_original=bool(modifiers.reset_delete_original(node)))
+            except Exception:
+                settings=None
+        completed=False
+        restore_undo=bool(interrupted and (token is not None or reset_group))
+        panel_undo=False
         # Clear ownership before baking: Maya callbacks can run during commit.
         self._mirror_session=None;self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[]
         self._mirror_frames=None
         self._edit_compact_size=None
         if self._active_tool==kind:self._active_tool=None
         try:
+            if panel is not None and kind in ('clone', 'slide_bevel'):
+                from slide_for_maya import ui as slide
+                slide.finish_drag_tool(bevel=kind == 'slide_bevel', apply=not interrupted)
             if token is not None:mirror_session.finish(token, freeze=not interrupted)
             if not interrupted and kind=='mirror_dup' and nodes:
                 cmds.undoInfo(openChunk=True,chunkName='Apply Mirror Dup')
@@ -296,22 +324,61 @@ class ToolPanels:
                 cmds.undoInfo(openChunk=True,chunkName='Apply Reset Tube')
                 try:modifiers.finish_reset_tubes(nodes)
                 finally:cmds.undoInfo(closeChunk=True)
+            completed=not interrupted and settings is not None
         finally:
+            if panel is not None:
+                panel.hide();self.layout().removeWidget(panel)
             if reset_group:cmds.undoInfo(closeChunk=True)
-            if panel_group is not None:panel_group.close()
+            if panel_group is not None:
+                label=panel_group.label
+                panel_group.close()
+                if interrupted:
+                    # An empty panel group is discarded by Maya. Undo only when
+                    # the closed chunk actually owns an edit, otherwise Cancel
+                    # would step back through the user's previous scene command.
+                    try:
+                        panel_undo = cmds.undoInfo(query=True, undoName=True) == label
+                    except (RuntimeError, ValueError):
+                        panel_undo = False
+            if restore_undo or panel_undo:
+                # Cancel closes every preview chunk, then undoes that one group
+                # so the original geometry is back before the tool disappears.
+                try:
+                    cmds.undo()
+                except (RuntimeError, ValueError) as error:
+                    cmds.warning(f'Model Pack: cancel restore: {error}')
+                # Close any preview chunks that the edit wrappers opened.
+                # Never query openChunk in a loop: closing a chunk can run
+                # Undo callbacks that open another one.
+                for _ in range(4):
+                    try:
+                        cmds.undoInfo(closeChunk=True)
+                    except (RuntimeError, ValueError):
+                        break
             if kind=='edge_flow' and hasattr(self,'edge_flow_button'):self.edge_flow_button.setChecked(False)
             if panel is not None:
-                panel.hide();self.layout().removeWidget(panel);panel.deleteLater();self.layout().activate()
+                panel.deleteLater();self.layout().activate()
             if size is not None:self.resize(size)
+        if completed:
+            from model_pack_repeat import remember
+            if kind=='mirror_cut':
+                from model_pack_repeat_tools import mirror_cut as repeat_mirror_cut
+                remember("Mirror Cut", repeat_mirror_cut, **settings)
+            elif kind=='mirror_dup':
+                from model_pack_repeat_tools import mirror_duplicate as repeat_mirror_dup
+                remember("Mirror Dup", repeat_mirror_dup, **settings)
+            elif kind=='reset_tube':
+                from model_pack_repeat_tools import reset_tube as repeat_reset_tube
+                remember("Reset Tube", repeat_reset_tube, **settings)
 
     def _show_edit_panel(self,kind):
         if self._edit_panel is not None and self._edit_kind==kind:return
         from tube_resection import MirrorMenuWidget,ResectMenuWidget
         self._close_edit_panel();self._active_tool=kind;self._edit_kind=kind;self._edit_compact_size=QtCore.QSize(self.size())
-        if kind in ('clone','slide_bevel','linear_shift','edge_flow'):
+        if kind in ('linear_shift','edge_flow'):
             from model_pack_theme import UndoGroup
-            self._panel_undo=UndoGroup({'clone':'Clone Slide','slide_bevel':'Slide Bevel',
-                'linear_shift':'Plane Deform','edge_flow':'Edge Flow'}[kind],self._close_edit_panel)
+            self._panel_undo=UndoGroup({'linear_shift':'Plane Deform',
+                'edge_flow':'Edge Flow'}[kind],self._close_edit_panel)
         panel=QtWidgets.QWidget(self);panel.setObjectName('modelPackSettings'+kind)
         self._edit_panel=panel;layout=QtWidgets.QVBoxLayout(panel);layout.setContentsMargins(0,5,0,0)
         if kind in ('mirror_cut','mirror_dup'):
@@ -393,7 +460,37 @@ class ToolPanels:
             button.setToolTip('Возвращает управление мышью после Move, Rotate или Scale.')
             button.clicked.connect(lambda checked=False:self._resume_edit_gesture(kind));layout.addWidget(button)
             panel.resume=button
-        self.layout().addWidget(panel,self._panel_row,0,1,2);panel.show();self.layout().activate()
+        def apply_panel():
+            if self._edit_panel is not panel:
+                return
+            if kind == 'make_planar':
+                result = self._apply_planar(panel)
+                if result is None:
+                    return
+            self._close_edit_panel()
+            self._sync_slide_button()
+        def cancel_panel():
+            if self._edit_panel is panel:
+                self._close_edit_panel(interrupted=True)
+                self._sync_slide_button()
+        panel._model_pack_apply = apply_panel
+        panel._model_pack_cancel = cancel_panel
+        actions = QtWidgets.QHBoxLayout()
+        apply = QtWidgets.QPushButton('Apply', panel)
+        if kind == 'make_planar':
+            apply.setObjectName('makePlanarApply')
+        apply.setProperty('primary', True)
+        cancel = QtWidgets.QPushButton('Cancel', panel)
+        for button, callback in ((apply, apply_panel), (cancel, cancel_panel)):
+            button.setAutoDefault(False)
+            button.setMinimumHeight(30)
+            button.clicked.connect(callback)
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        titles = {'mirror_cut': 'Mirror Cut', 'mirror_dup': 'Mirror Dup', 'reset_tube': 'Reset Tube',
+                  'clone': 'Clone Slide', 'slide_bevel': 'Slide Bevel', 'linear_shift': 'Plane Deform',
+                  'edge_flow': 'Edge Flow', 'make_planar': 'Make Planar'}
+        show_cursor_panel(self,panel,titles[kind]);self.layout().activate()
         self.resize(self.width(),max(self.height(),self.sizeHint().height()))
 
     def _show_planar_controls(self,panel,layout):
@@ -423,12 +520,6 @@ class ToolPanels:
             row.addWidget(button)
         panel.reference_label = QtWidgets.QLabel('Опора не задана',panel)
         layout.addWidget(panel.reference_label)
-        apply = QtWidgets.QPushButton('Apply',panel)
-        apply.setObjectName('makePlanarApply')
-        apply.setMinimumHeight(32)
-        apply.setAutoDefault(False)
-        apply.clicked.connect(lambda checked=False:self._apply_planar(panel))
-        layout.addWidget(apply)
 
         def capture_reference():
             from model_pack_linear_shift.planar import Reference
@@ -467,18 +558,27 @@ class ToolPanels:
                 message = (f'Вершин выровнено {moved} · Граней обработано {shaded}' if moved or shaded
                            else 'Поверхность уже выровнена.')
                 cmds.inViewMessage(statusMessage=message, pos='midCenterTop', fade=True)
-                return moved, shaded
             except (ValueError, RuntimeError) as error:
                 cmds.warning(f'Make Planar: {error}')
                 return
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import planar as repeat_planar
+            remember("Make Planar", repeat_planar, mode)
+            return moved, shaded
         reference = panel.reference if mode != 'auto' else None
         if mode != 'auto' and reference is None:
             cmds.warning('Make Planar: выделите грани или вершины и нажмите «Запомнить опору».')
             return
         try:
-            return make_planar(reference,perpendicular=mode == 'perpendicular')
+            result = make_planar(reference,perpendicular=mode == 'perpendicular')
         except (ValueError,RuntimeError) as error:
             cmds.warning(f'Make Planar: {error}')
+            return
+        if mode == 'auto':
+            from model_pack_repeat import remember
+            from model_pack_repeat_tools import planar as repeat_planar
+            remember("Make Planar", repeat_planar, mode)
+        return result
 
     def tool_edge_flow(self):
         if self._edit_kind=='edge_flow':
@@ -729,3 +829,4 @@ class ToolPanels:
         elif kind=='slide_bevel':slide.activate_bevel_drag(mode=self._bevel_mode(),count=self._edge_count(True))
         elif not plane.active():plane.activate()
         self._sync_slide_button()
+

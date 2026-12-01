@@ -230,6 +230,10 @@ class Mode(QtCore.QObject):
                     if own_chunk:cmds.undoInfo(closeChunk=True)
                 self.state=snapshot()
                 self.anchor=endpoint if self.state.contains(endpoint) else self.state.last
+                if self.state.signature != pending['before'].signature:
+                    from .ui import path
+                    from model_pack_repeat import remember
+                    remember('Selection Path', path)
                 self.history[self.state.signature]=self.anchor
                 while len(self.history)>32:self.history.pop(next(iter(self.history)))
             finally:self.guard=False

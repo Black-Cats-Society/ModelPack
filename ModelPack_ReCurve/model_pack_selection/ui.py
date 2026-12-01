@@ -2,6 +2,7 @@
 from maya import cmds,mel
 from maya.api import OpenMaya as om,OpenMayaUI as omui
 from model_pack_bevel.session import without_undo
+from model_pack_repeat import remember
 from slide_for_maya.core import _mesh_fn
 from . import core,path_mode,repeat
 
@@ -11,6 +12,7 @@ _IDENTITIES={}
 _ANCHOR=None
 _BUTTON=1
 _MODIFIERS=None
+_KEEP_BOUNDARY=None
 _MOVED=False
 _GROW_MODE=None
 _GROW_IDENTITIES={}
@@ -87,6 +89,7 @@ def path():
         # Failed/ambiguous requests leave selection, context and Undo intact.
         shutdown()
         _apply({mesh:selected},'Selection Path',kind=kind)
+        remember('Selection Path', path)
         return True
     except (ValueError,RuntimeError) as error:
         cmds.warning('Выделение: '+str(error));return False
@@ -114,6 +117,8 @@ def grow(*,shrink=False,modifiers=None):
             results={mesh:repeat.grow_components(core.Mesh(mesh),ids,kind,shrink=shrink,
                      narrow=bool(modifiers&1) if modifiers&5 else None) for mesh,ids in components.items()}
             _apply(results,'Selection shrink' if shrink else 'Selection grow',kind=kind)
+            if results != components:
+                remember('Selection Shrink' if shrink else 'Selection Grow', grow, shrink=shrink, modifiers=modifiers & 5)
             return True
         if not modifiers&5:
             _reset_growth()
@@ -134,6 +139,7 @@ def grow(*,shrink=False,modifiers=None):
                     mel.eval(state);om.MGlobal.setActiveSelectionList(original)
             if selected:cmds.select(selected,replace=True)
             else:cmds.select(clear=True)
+            changed = set(original.getSelectionStrings()) != set(om.MGlobal.getActiveSelectionList().getSelectionStrings())
         else:
             selection=targets(faces_only=True)
             data={mesh:core.Mesh(mesh) for mesh in selection}
@@ -151,6 +157,9 @@ def grow(*,shrink=False,modifiers=None):
             states[_growth_key(results)]={mesh:{f:directions[mesh][f] for f in faces} for mesh,faces in results.items()}
             while len(states)>32:states.pop(next(iter(states)))
             _GROW_MODE=narrow;_GROW_IDENTITIES=identities;_GROW_STATES=states
+            changed = results != selection
+        if changed:
+            remember('Selection Shrink' if shrink else 'Selection Grow', grow, shrink=shrink, modifiers=modifiers & 5)
         return True
     except (ValueError,RuntimeError) as error:
         cmds.warning("Выделение: "+str(error));return False
@@ -186,6 +195,8 @@ def periodic(*,across=False,skip=1):
         results={mesh:operation(core.Mesh(mesh),ids,across=across,skip=skip) for mesh,ids in selection.items()}
         shutdown()
         _apply(results,"Selection repeat groups",kind=kind)
+        if results != selection:
+            remember('Across Ring' if across else 'Along Loop', periodic, across=across, skip=skip)
         return True
     except (ValueError,RuntimeError) as error:
         cmds.warning("Выделение: "+str(error));return False
@@ -194,14 +205,17 @@ def periodic(*,across=False,skip=1):
 def active():return cmds.currentCtx()==CONTEXT
 
 
-def activate_region():
-    global _BOUNDARIES,_IDENTITIES
+def activate_region(*, keep_boundary=None):
+    global _BOUNDARIES,_IDENTITIES,_KEEP_BOUNDARY
     path_mode.shutdown()
     _reset_growth()
-    if active():shutdown();return False
+    if active():
+        shutdown()
+        if keep_boundary is None:return False
     cmds.setToolTo("selectSuperContext")
     try:
         _BOUNDARIES=targets()
+        _KEEP_BOUNDARY=keep_boundary
         _IDENTITIES={mesh:core.Mesh(mesh).identity for mesh in _BOUNDARIES}
         original=om.MGlobal.getActiveSelectionList()
         with without_undo():
@@ -260,19 +274,20 @@ def _release():
         mesh,seed=_pick(anchor);data=core.Mesh(mesh)
         if data.identity!=_IDENTITIES[mesh]:
             raise ValueError("Сетка изменилась. Снова включите выделение области.")
-        keep=bool((cmds.getModifiers() if modifiers is None else modifiers)&1)
+        keep=bool((cmds.getModifiers() if modifiers is None else modifiers)&1) if _KEEP_BOUNDARY is None else _KEEP_BOUNDARY
         selected=core.region(data,_BOUNDARIES[mesh],seed,keep_boundary=keep)
         results=dict(_BOUNDARIES) if keep else {}
         results[mesh]=selected
         _apply(results,"Selection region")
         shutdown()
+        remember('Selection Region', activate_region, keep_boundary=keep)
     except (ValueError,RuntimeError) as error:cmds.warning("Выделение: "+str(error))
 
 
 def _finalize():
-    global _BOUNDARIES,_IDENTITIES,_ANCHOR,_BUTTON,_MODIFIERS,_MOVED
+    global _BOUNDARIES,_IDENTITIES,_ANCHOR,_BUTTON,_MODIFIERS,_MOVED,_KEEP_BOUNDARY
     _BOUNDARIES={};_IDENTITIES={};_ANCHOR=None
-    _BUTTON=1;_MODIFIERS=None;_MOVED=False
+    _BUTTON=1;_MODIFIERS=None;_MOVED=False;_KEEP_BOUNDARY=None
 
 
 def shutdown(*,clear_growth=True):

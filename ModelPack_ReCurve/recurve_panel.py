@@ -306,7 +306,7 @@ def set_layout(panel, name):
         actions = panel.commit.layout();_empty(actions)
         actions.setDirection(QtWidgets.QBoxLayout.TopToBottom if tower else QtWidgets.QBoxLayout.LeftToRight)
         for widget in ((panel.apply, panel.cancel) if tower else (panel.cancel, panel.apply)):add(actions, widget)
-        panel.apply.shortcut = 'Space / Enter' if tower else ''
+        panel.apply.shortcut = 'Enter' if tower else ''
         panel.cancel.shortcut = 'Esc' if tower else ''
         for widget in (panel.apply, panel.cancel):widget.setFixedHeight(34 if tower else 28)
         for widget in (panel.reset_curves, panel.remove_curves):widget.setFixedHeight(24 if tower else 28)
@@ -419,8 +419,8 @@ def build_panel(panel, connected, version, style='Graphite', layout='Mini Tower'
     panel.control_label = label('Curve CVs')
     panel.segment_caption = label('Count', 'shortcut')
     panel.points_caption = label('CVs', 'shortcut')
-    panel.key_hint = label('Space / Enter apply', 'footer')
-    panel.key_hint.setToolTip('Shift+R открывает панель у курсора. Перетаскивайте заголовок для перемещения; меню заголовка содержит горячие клавиши.')
+    panel.key_hint = label('Enter apply · Space pin', 'footer')
+    panel.key_hint.setToolTip('Shift+R открывает панель у курсора. Перетаскивайте заголовок для перемещения; Enter применяет предпросмотр, Пробел закрепляет плавающее меню у курсора.')
     panel.segment_field = NumberField(1, 1000, 4, (3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128), surface)
     panel.count = panel.segment_field.spin
     panel.count.setToolTip('Количество сегментов выделенной цепочки. Shift+Wheel над видом Maya меняет значение.')
@@ -440,7 +440,7 @@ def build_panel(panel, connected, version, style='Graphite', layout='Mini Tower'
         divider = QtWidgets.QFrame(surface);divider.setObjectName('groupDivider');divider.setFixedWidth(1)
         setattr(panel, attribute, divider)
 
-    panel.curve_field = NumberField(3, 32, 4, (3, 4, 6, 8, 12, 16, 24, 32), surface)
+    panel.curve_field = NumberField(3, 32, 3, (3, 4, 6, 8, 12, 16, 24, 32), surface)
     panel.control_points = panel.curve_field.spin
     panel.control_points.setToolTip('Измените или подтвердите значение для создания управляющих кривых. Ctrl+Shift+Wheel также создаёт или перестраивает их с сохранением формы меша.')
     panel.curve_actions = QtWidgets.QWidget(surface)
@@ -456,7 +456,7 @@ def build_panel(panel, connected, version, style='Graphite', layout='Mini Tower'
     actions = QtWidgets.QHBoxLayout(panel.commit);actions.setContentsMargins(0, 0, 0, 0);actions.setSpacing(6)
     panel.apply = ActionButton('Apply');panel.cancel = ActionButton('Cancel')
     panel.apply.setObjectName('primary')
-    panel.apply.setToolTip('Сохранить показанный результат: Space или Enter.')
+    panel.apply.setToolTip('Сохранить показанный результат: Enter. Пробел закрепляет плавающее меню.')
     panel.cancel.setToolTip('Восстановить исходный меш: Esc.')
     actions.addWidget(panel.cancel);actions.addWidget(panel.apply)
     for widget in (panel.apply, panel.cancel):
@@ -475,7 +475,7 @@ def build_panel(panel, connected, version, style='Graphite', layout='Mini Tower'
     panel.style_picker.hide()
     options = QtWidgets.QMenu(panel.options)
     options.addSection('Viewport shortcuts')
-    for text in ('Shift+Wheel: mesh segments', 'Shift+Ctrl+Wheel: curve CVs', 'Tap Alt: toggle topology', 'Space / Enter: apply; Esc: cancel'):
+    for text in ('Shift+Wheel: mesh segments', 'Shift+Ctrl+Wheel: curve CVs', 'Tap Alt: toggle topology', 'Enter: apply; Space: pin; Esc: cancel'):
         action = options.addAction(text);action.setEnabled(False)
     panel.select_curve_cvs_action = options.addAction('Select curve CVs')
     panel.select_curve_cvs_action.setEnabled(False)

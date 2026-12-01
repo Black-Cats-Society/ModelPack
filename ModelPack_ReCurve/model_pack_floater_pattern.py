@@ -7,6 +7,7 @@ from PySide6 import QtCore,QtWidgets
 from shiboken6 import isValid
 from model_pack_bevel.session import without_undo
 from model_pack_floater_pattern_geometry import Surface,curve_polygon,placements
+from model_pack_theme import show_cursor_panel
 
 _HOST = None
 
@@ -152,7 +153,9 @@ class Host(QtCore.QObject):
         button = QtWidgets.QPushButton('Create',self.panel)
         button.setAutoDefault(False);button.clicked.connect(self.create)
         layout.addWidget(button)
-        self.window.layout().addWidget(self.panel,self.window._panel_row,0,1,2)
+        self.panel._model_pack_apply = button
+        self.panel._model_pack_cancel = shutdown
+        show_cursor_panel(self.window,self.panel,'Floater Pattern')
         self.window.floater_pattern_button.setChecked(True)
         self.window.layout().activate()
         self.window.resize(self.window.width(),self.window.sizeHint().height())
@@ -370,8 +373,7 @@ class Host(QtCore.QObject):
                 raise
             else:
                 cmds.undoInfo(closeChunk=True)
-            self.live.setChecked(False)
-            self.status.setText(f'Created {len(matrices)} floaters')
+            shutdown()
         except Exception as error:
             self.status.setText(str(error))
 

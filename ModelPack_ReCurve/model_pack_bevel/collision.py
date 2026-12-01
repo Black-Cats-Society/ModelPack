@@ -307,8 +307,9 @@ def first_contact(points,vectors,triangles,width,cache=None,*,fraction_limit=1.)
     if not triangles or width<=1e-12 or fraction_limit<=1e-7:
         return math.inf,()
     tolerance = max(width*1e-8,1e-9)
-    positions = np.asarray([tuple(p)[:3] for p in points])
-    displacement = np.asarray([tuple(v)[:3] for v in vectors]) * width
+    positions = points if isinstance(points, np.ndarray) else np.asarray([tuple(p)[:3] for p in points])
+    motion = vectors if isinstance(vectors, np.ndarray) else np.asarray([tuple(v)[:3] for v in vectors])
+    displacement = motion * width
     indices = np.asarray([ids for ids,_ in triangles])
     coordinates = np.concatenate((positions[indices],(positions+displacement*fraction_limit)[indices]),axis=1)
     exact_boxes = np.concatenate((coordinates.min(axis=1)-tolerance,coordinates.max(axis=1)+tolerance),axis=1)
@@ -321,11 +322,22 @@ def first_contact(points,vectors,triangles,width,cache=None,*,fraction_limit=1.)
     else:
         boxes = exact_boxes.copy()
         if cache is not None:
+            # A local stop shortens the exact sweep, but the next iteration
+            # advances other rows toward the same target. Cache candidates
+            # for the full requested sweep; narrow-phase tests below still
+            # use only the current interval.
+            if fraction_limit < 1.:
+                target = (positions + displacement)[indices]
+                boxes[:, :3] = np.minimum(boxes[:, :3], target.min(axis=1) - tolerance)
+                boxes[:, 3:] = np.maximum(boxes[:, 3:], target.max(axis=1) + tolerance)
             padding = np.maximum((boxes[:,3:]-boxes[:,:3])*.1,width*.005)
             boxes[:,:3] -= padding
             boxes[:,3:] += padding
         adjacency = positions if cache is None else cache.setdefault("adjacency_positions",positions.copy())
-        origins = [{tuple(adjacency[v]) for v in ids} for ids,_ in triangles]
+        # Coincident source corners identify generated faces that were
+        # already touching at zero width.
+        _, vertex_origin = np.unique(np.asarray(adjacency), axis=0, return_inverse=True)
+        origins = vertex_origin.reshape(-1)[indices]
         face_members = {}
         vertex_faces = {}
         for ids,face in triangles:
@@ -356,19 +368,25 @@ def first_contact(points,vectors,triangles,width,cache=None,*,fraction_limit=1.)
         end = np.searchsorted(boxes[order, axis], boxes[order, axis + 3], side='right')
         remaining = [a for a in range(3) if a != axis]
         low, high = boxes[:, remaining], boxes[:, np.array(remaining) + 3]
-        for slot, i in enumerate(order):
-            face = face_ids[i]
-            candidates = order[slot + 1:end[slot]]
-            overlap = ((low[candidates] <= high[i]) & (high[candidates] >= low[i])).all(axis=1)
-            overlap &= face_ids[candidates] != face
-            overlap &= shell_ids[candidates] == shell_ids[i]
-            for j in candidates[overlap]:
-                other = face_ids[j]
-                if other in neighbors[face]: continue
-                # Existing generated-corner adjacency at width zero is not
-                # a new contact. Include only unrelated source sections.
-                if origins[i].intersection(origins[j]): continue
-                pair_list.append((min(i, j), max(i, j)))
+        # Test short blocks of the sorted sweep together. Bound temporary
+        # arrays even when many long faces overlap on the sweep axis.
+        stride = max(1, min(64, 131072 // len(order)))
+        for start in range(0, len(order), stride):
+            slots = np.arange(start, min(start + stride, len(order)))
+            columns = np.arange(start + 1, end[slots].max())
+            left, right = order[slots], order[columns]
+            overlap = (columns > slots[:, None]) & (columns < end[slots, None])
+            for dim in range(2):
+                overlap &= low[left, dim, None] <= high[right, dim]
+                overlap &= high[left, dim, None] >= low[right, dim]
+            overlap &= shell_ids[left, None] == shell_ids[right]
+            overlap &= face_ids[left, None] != face_ids[right]
+            i, j = np.nonzero(overlap)
+            i, j = left[i], right[j]
+            separate = ~(origins[i, :, None] == origins[j, None, :]).any(axis=(1, 2))
+            for i, j in zip(i[separate], j[separate]):
+                if face_ids[j] not in neighbors[face_ids[i]]:
+                    pair_list.append((min(i, j), max(i, j)))
         # Keep tie-breaking independent of the chosen sweep axis.
         pairs = np.asarray(sorted(pair_list), dtype=int).reshape((-1, 2))
         if cache is not None:

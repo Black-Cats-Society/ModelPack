@@ -164,11 +164,15 @@ def make_planar(reference=None, *, perpendicular=False):
             projected = point - normal * distance
             moves.append((f"{mesh}.vtx[{vertex}]", (point.x * scale, point.y * scale, point.z * scale),
                           (projected.x * scale, projected.y * scale, projected.z * scale)))
+    return _apply_moves(moves, "Make Planar")
+
+
+def _apply_moves(moves, name):
     if not moves:
         return 0
     undo_enabled = cmds.undoInfo(query=True, state=True)
     if undo_enabled:
-        cmds.undoInfo(openChunk=True, chunkName="Make Planar")
+        cmds.undoInfo(openChunk=True, chunkName=name)
     applied = 0
     try:
         for component, _, target in moves:
@@ -187,6 +191,65 @@ def make_planar(reference=None, *, perpendicular=False):
         if undo_enabled:
             cmds.undoInfo(closeChunk=True)
     return applied
+
+
+def _fitted_circle(points):
+    """Return equally spaced points around the fitted center in the loop plane."""
+    if not np.isfinite(_coordinates(points)).all():
+        raise ValueError("В петле есть вершины с недопустимыми координатами.")
+    plane = core.fit_plane(points, allow_secondary=False)
+    if plane is None:
+        raise ValueError("Для круга нужны вершины, не лежащие на одной прямой.")
+    origin, normal = plane
+    offsets = [om.MVector(point) - origin for point in points]
+    projected = [offset - normal * (offset * normal) for offset in offsets]
+    axis = max(projected, key=lambda offset: offset.length()).normal()
+    side = normal ^ axis
+    planar = np.array([complex(offset * axis, offset * side) for offset in projected])
+    scale = np.max(np.abs(planar))
+    planar /= scale
+    # Fit the geometric center even when the loop's vertices are unevenly spaced.
+    radii_squared = np.abs(planar) ** 2
+    system = np.column_stack((2 * planar.real, 2 * planar.imag))
+    center, _, rank, _ = np.linalg.lstsq(system, radii_squared - radii_squared.mean(), rcond=None)
+    if rank != 2:
+        raise ValueError("Не удалось определить центр круга.")
+    centered = planar - complex(*center)
+    radius = np.abs(centered).mean()
+    winding = np.imag(np.vdot(centered, np.roll(centered, -1)))
+    if abs(winding) < 1e-10:
+        raise ValueError("Выберите замкнутую петлю с однозначным направлением обхода.")
+    angles = np.arange(len(points)) * math.copysign(math.tau / len(points), winding)
+    unit = np.exp(1j * angles)
+    phase = np.vdot(unit, centered)
+    if abs(phase) < 1e-10:
+        raise ValueError("Не удалось сохранить ориентацию петли.")
+    circle = (complex(*center) + radius * phase / abs(phase) * unit) * scale
+    return [origin + axis * point.real + side * point.imag for point in circle]
+
+
+def circulize():
+    """Circularize selected closed edge loops in place, with one native Undo."""
+    from model_pack_edge_flow import selected_edges
+    from recurve import selected_chains
+
+    scale = om.MDistance(1., om.MDistance.kCentimeters).asUnits(om.MDistance.uiUnit())
+    moves = []
+    for mesh, edges in selected_edges("Circulize").items():
+        fn = core._mesh_fn(mesh)
+        for chain in selected_chains(fn, sorted(edges)):
+            if len(chain) < 4 or chain[0] != chain[-1]:
+                raise ValueError("Выделите замкнутые петли рёбер.")
+            vertices = chain[:-1]
+            points = [fn.getPoint(vertex, om.MSpace.kWorld) for vertex in vertices]
+            targets = _fitted_circle(points)
+            tolerance = _mesh_position_tolerance(fn, points)
+            for vertex, point, target in zip(vertices, points, targets):
+                if (om.MVector(point) - target).length() > tolerance:
+                    moves.append((f"{mesh}.vtx[{vertex}]",
+                                  (point.x * scale, point.y * scale, point.z * scale),
+                                  (target.x * scale, target.y * scale, target.z * scale)))
+    return _apply_moves(moves, "Circulize")
 
 
 def _face_regions(fn, faces):

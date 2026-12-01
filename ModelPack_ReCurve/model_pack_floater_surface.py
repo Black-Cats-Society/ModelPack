@@ -246,16 +246,21 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
     if closed:
         tolerance=max(max(abs(p[k]) for p in points for k in range(3))*2e-7,1e-7)
         vertices=surface.fn.getPoints()
+        from model_pack_floater_geometry import build as cap_profile,sampling_tolerance,simplify
+        path_tolerance=sampling_tolerance(points,width)
         for face in range(surface.fn.numPolygons):
-            ring=list(surface.fn.getPolygonVertices(face))
-            if len(ring)!=len(points):continue
-            matched=[min(range(len(ring)),key=lambda i:(vertices[ring[i]]-p).length()) for p in points]
-            if len(set(matched))!=len(ring):continue
-            if any((vertices[ring[i]]-p).length()>tolerance for i,p in zip(matched,points)):continue
-            steps={(b-a)%len(ring) for a,b in zip(matched,matched[1:]+matched[:1])}
-            if steps not in ({1},{len(ring)-1}):continue
-            from model_pack_floater_geometry import build as cap_profile
-            return cap_profile(points,closed,width,height,skirt,surface.fn.getPolygonNormal(face)*(-1 if reverse else 1))
+            ring=[vertices[i] for i in surface.fn.getPolygonVertices(face)]
+            candidates=[ring]
+            simplified=simplify(ring,True,path_tolerance)
+            if len(simplified)!=len(ring):candidates.append(simplified)
+            for candidate in candidates:
+                if len(candidate)!=len(points):continue
+                matched=[min(range(len(candidate)),key=lambda i:(candidate[i]-p).length()) for p in points]
+                if len(set(matched))!=len(candidate):continue
+                if any((candidate[i]-p).length()>tolerance for i,p in zip(matched,points)):continue
+                steps={(b-a)%len(candidate) for a,b in zip(matched,matched[1:]+matched[:1])}
+                if steps not in ({1},{len(candidate)-1}):continue
+                return cap_profile(points,closed,width,height,skirt,surface.fn.getPolygonNormal(face)*(-1 if reverse else 1))
     span=max(max(p[k] for p in points)-min(p[k] for p in points) for k in range(3));epsilon=max(span*1e-8,1e-8)
     rows=[];projected=[surface.detail(p) for p in points]
     def refine(a,b,pa,pb,depth=0):

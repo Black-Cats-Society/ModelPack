@@ -11,6 +11,7 @@ from shiboken6 import isValid, wrapInstance
 
 from model_pack_draft import tool, patterns
 from model_pack_draft.preview import TURQUOISE
+from model_pack_theme import _confirm_modifiers, foreign_popup_open
 
 
 ROOT = Path(__file__).resolve().parent
@@ -119,7 +120,7 @@ class Host(QtCore.QObject):
     def start(self,pattern=None):
         window = self.window()
         pattern=pattern or getattr(window,'_draft_pattern_choice',None) or patterns.selected()
-        from model_pack_theme import UndoGroup
+        from model_pack_theme import UndoGroup, show_cursor_panel
         self.undo_group=UndoGroup('Fast Draft')
         window._draft_pattern_choice=None
         self.panel = QtWidgets.QWidget(window)
@@ -177,11 +178,12 @@ class Host(QtCore.QObject):
                               'Куб: Shift — ровный квадрат; Ctrl — прямоугольник от центра; Shift + Ctrl — квадрат от центра. '
                               'Shift + колесо: стороны цилиндра. T на созданном цилиндре: крышка. '
                               'Удерживайте V: вершины; C: кривые; X: сетка Maya. Отпустите клавишу — свободное рисование. '
-                              'Esc: отменить рисунок. Q / W / E / R: сохранить основание и переключить инструмент. '
+                              'Esc: отменить рисунок и выйти. Q / W / E / R: сохранить основание и переключить инструмент. '
                               'Выделите любую кривую Maya или Pencil Curve и откройте Fast Draft для выдавливания. '
                               'Открытая кривая создаёт стенку, замкнутая — объём для вычитания. Список — Scene Curves.')
-        window.layout().addWidget(self.panel, window._panel_row, 0, 1, 2)
-        self.panel.show()
+        self.panel._model_pack_apply = self.apply_drawing
+        self.panel._model_pack_cancel = self.cancel_and_close
+        show_cursor_panel(window, self.panel, 'Fast Draft')
         self.start_tool(pattern=pattern)
         self.refresh_patterns()
         self.hover_timer.start()
@@ -236,11 +238,26 @@ class Host(QtCore.QObject):
         if isinstance(engine,tool.LineSketch):
             engine.angle_step=self.line_angle.value();engine.line_snap=self.line_parallel.isChecked()
 
+    def apply_drawing(self):
+        engine = tool._active
+        if isinstance(engine, tool.LineSketch) and engine.phase == 'sketch':
+            if not self.finish_sketch():
+                return
+        elif engine is not None and engine.dragging:
+            self.apply_wheel()
+            engine.release()
+        shutdown()
+
+    def cancel_and_close(self):
+        shutdown(preserve=False)
+
     def finish_sketch(self):
         engine=tool._active
         if isinstance(engine,tool.LineSketch):
             try:
-                if engine.finish_sketch():self.refresh_patterns()
+                if engine.finish_sketch():
+                    self.refresh_patterns()
+                    return True
             except (RuntimeError,ValueError) as error:cmds.warning('Fast Draft: '+str(error))
 
     def change_snapping(self,enabled):
@@ -303,8 +320,9 @@ class Host(QtCore.QObject):
 
     def owns_input(self, target):
         if not isinstance(target, QtWidgets.QWidget):return False
+        from model_pack_theme import owns_widget
         window = self.window()
-        if window is not None and (target is window or window.isAncestorOf(target)):return True
+        if window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window)):return True
         for panel in cmds.getPanel(type='modelPanel') or []:
             try:
                 view = omui.M3dView.getM3dViewFromModelPanel(panel)
@@ -394,6 +412,9 @@ class Host(QtCore.QObject):
             self.refresh_base(tool._active)
             return False
         if kind not in (QtCore.QEvent.Wheel, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease,QtCore.QEvent.ShortcutOverride):return False
+        if kind != QtCore.QEvent.Wheel and event.key() in (
+                QtCore.Qt.Key_Escape, QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter) and foreign_popup_open():
+            return False
         if kind!=QtCore.QEvent.Wheel:
             modifiers=event.modifiers()
             escape=event.key()==QtCore.Qt.Key_Escape and not modifiers&(QtCore.Qt.AltModifier|QtCore.Qt.MetaModifier)
@@ -415,19 +436,22 @@ class Host(QtCore.QObject):
                     cmds.redo() if redo else cmds.undo()
                     self.refresh_patterns()
                 event.accept();return True
-            if (event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter) and not editing and
-                    self.owns_cancel_input(target) and isinstance(tool._active,tool.LineSketch) and tool._active.phase=='sketch'):
-                if kind==QtCore.QEvent.KeyPress and not event.isAutoRepeat():self.finish_sketch()
+            if (event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)
+                    and _confirm_modifiers(event) and not editing and self.owns_cancel_input(target)):
+                if kind == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+                    self.apply_drawing()
                 event.accept();return True
             if (escape or switch) and not editing and self.owns_cancel_input(target):
                 if kind==QtCore.QEvent.KeyPress and not event.isAutoRepeat() and not self.switching:
                     engine=tool._active
                     # Cancel now: a mouse release can arrive before the next
                     # event-loop turn and must never commit this footprint.
-                    self.cancel_drawing(preserve=switch)
                     if switch:
+                        self.cancel_drawing(preserve=True)
                         self.switching=True;key=event.key()
                         QtCore.QTimer.singleShot(0,lambda:self.switch_manipulator(key,engine))
+                    else:
+                        self.cancel_and_close()
                 event.accept();return True
             if kind==QtCore.QEvent.ShortcutOverride:return False
         if not self.owns_input(target):return False

@@ -23,10 +23,14 @@ def _nearest_source_vertices(source, points, cell):
     for vertex, point in enumerate(source):
         buckets[key(point)].append(vertex)
     matches = []
+    nearby = {}
     for point in points:
         center = key(point)
-        candidates = [v for delta in itertools.product((-1, 0, 1), repeat=3)
-                      for v in buckets.get(tuple(a + b for a, b in zip(center, delta)), ())]
+        if center not in nearby:
+            x, y, z = center
+            nearby[center] = [v for i, j, k in itertools.product((-1, 0, 1), repeat=3)
+                              for v in buckets.get((x+i, y+j, z+k), ())]
+        candidates = nearby[center]
         closest = min(candidates, key=lambda v: (point - source[v]).length()) if candidates else None
         distance = (point - source[closest]).length() if closest is not None else math.inf
         matches.append(closest if distance < cell else None)
@@ -119,6 +123,7 @@ class TemplateGeometry:
                              if topology and (round_supports or round_side_contacts) else ())
         self._rounded_topology = topology if round_supports or round_side_contacts else None
         self._round_side_contacts = round_side_contacts and bool(self._round_paths)
+        self._repair_topology = topology if not sharp and segments > 1 and self._round_side_contacts and source_topology is not None else None
         self._round_support_guides = {}
         self._round_support_seed = None
         self._rim_rails, self._rim_fixed, self.rim_caps = {}, {}, ()
@@ -133,6 +138,8 @@ class TemplateGeometry:
         self._independent_limits = {}
         self._independent_contacts = []
         self._independent_cache = {"adjacency_positions":[tuple(p)[:3] for p in self.origins]}
+        self._face_limits = []
+        self._edge_graph = graph
         self.uniform_limit = math.inf
         self.triangles = []
         self._contact_key = None
@@ -169,7 +176,7 @@ class TemplateGeometry:
                 normal.normalize()
                 self.constraints.append((ids,normal))
                 self.constraint_faces.append(face)
-            self.uniform_limit = self._collision(origins,vectors)*(1-1e-4)
+            self.uniform_limit = self._collision(origins,vectors,self._face_limits)*(1-1e-4)
             if triangles is not None:
                 tri_counts,tri_vertices = triangles
                 start = 0
@@ -191,7 +198,14 @@ class TemplateGeometry:
             planes = defaultdict(list)
             for ids, normal in self.constraints:
                 origin = self.origins[ids[0]]
-                if any(abs((self.origins[v] - origin) * normal) > self._plane_tolerance for v in ids):
+                # Imported support quads can already be slightly warped.
+                # Constrain motion parallel to their plane through each
+                # original corner, retaining the authored height there.
+                tolerance = self._plane_tolerance
+                if not sharp:
+                    span = max((self.origins[v] - origin).length() for v in ids)
+                    tolerance = max(tolerance, span * 1e-4)
+                if any(abs((self.origins[v] - origin) * normal) > tolerance for v in ids):
                     continue
                 for v in ids:
                     if self.anchor_sets[v]:
@@ -206,6 +220,122 @@ class TemplateGeometry:
                     if all(any(abs(n * candidate) > 1. - 1e-8 for candidate in planes.get(border, ()))
                            and abs(normal * n) > 1. - 1e-8 for n, _, border, _ in guides)
                 }
+
+    def _repair_profile(self, seed):
+        if self._repair_topology is None:
+            return
+        if not hasattr(self, "_safe_flat"):
+            self._safe_flat = list(self.flat)
+            self._repair_folded_sections(self._safe_flat)
+        return self._repair_folded_sections(seed, self._safe_flat)
+
+    def _repair_folded_sections(self, seed, flat_reference=None):
+        """Relax a folded native corner against its fixed support-face borders."""
+        import numpy as np
+        from itertools import islice
+
+        counts, indices = self._repair_topology
+        indices = iter(indices)
+        faces = [tuple(islice(indices, count)) for count in counts]
+        quads = np.asarray([faces[f] for f in sorted(self.bevel_faces) if len(faces[f]) == 4], dtype=int)
+        if not len(quads):
+            return
+
+        def folded(points):
+            rings = points[quads]
+            centered = rings - rings.mean(axis=1, keepdims=True)
+            axes = np.linalg.svd(centered, full_matrices=False)[2][:, :2]
+            xy = centered @ axes.swapaxes(1, 2)
+            sides = np.roll(xy, -1, axis=1) - xy
+            turns = sides[:,:,0] * np.roll(sides[:,:,1], -1, axis=1) - sides[:,:,1] * np.roll(sides[:,:,0], -1, axis=1)
+            # Opposite sides cross exactly when both pairs straddle.
+            return (turns[:, 0] * turns[:, 2] < 0) & (turns[:, 1] * turns[:, 3] < 0)
+
+        original = np.asarray([tuple(p)[:3] for p in seed])
+        bad = folded(original)
+        if not bad.any():
+            return
+        anchors = {self.anchors[v] for v in quads[bad].ravel()} - {None}
+        fixed = {v for ids, _ in self.constraints for v in ids} | self._rim_fixed.keys() | self._rim_rails.keys()
+        neighbors = defaultdict(set)
+        for face in faces:
+            for a, b in zip(face, face[1:] + face[:1]):
+                if self.anchors[a] in anchors and self.anchors[a] == self.anchors[b]:
+                    neighbors[a].add(b)
+                    neighbors[b].add(a)
+        trial = original.copy()
+        for anchor in anchors:
+            interior = [v for v in self.groups[anchor] if v not in fixed and neighbors[v]]
+            if not interior:
+                continue
+            # Jacobi relaxation on the small corner patch. Its storage
+            # stays linear even for high valence and many bevel segments.
+            adjacent = [sorted(neighbors[v]) for v in interior]
+            offsets = np.cumsum([0] + [len(row) for row in adjacent])
+            columns = np.concatenate(adjacent)
+            degrees = np.diff(offsets)[:, None]
+            for _ in range(64):
+                mean = np.add.reduceat(trial[columns], offsets[:-1], axis=0) / degrees
+                change = mean - trial[interior]
+                trial[interior] += change * .5
+                if np.max(np.abs(change)) < self.reference_width * 1e-6:
+                    break
+        def untwist(target):
+            # Use the middle of the first clear interval. At its boundary
+            # a barely open cell can fold again when the mesh stores floats.
+            direction = target - original
+            first = last = None
+            for step in range(1, 17):
+                if not folded(original + direction * (step / 16.)).any():
+                    if first is None:
+                        first = step
+                    last = step
+                elif first is not None:
+                    break
+            if first is not None:
+                return original + direction * (((first + last) // 2) / 16.)
+            return None
+
+        trial = untwist(trial)
+        if trial is None and flat_reference is not None:
+            # Preserve the support borders while reducing the profile only
+            # around ends which the native miter has twisted together.
+            target = original.copy()
+            movable = [v for a in anchors for v in self.groups[a] if v not in fixed]
+            if not movable:
+                return
+            target[movable] = [tuple(flat_reference[v])[:3] for v in movable]
+            trial = untwist(target)
+        if trial is None:
+            return
+        for v in np.flatnonzero(np.any(trial != original, axis=1)):
+            seed[v] = om.MPoint(*trial[v])
+        return anchors
+
+    def _repaired_width_limits(self, repaired):
+        # A repaired fan shares interior stations with its strips. Past the
+        # first collapse of a supporting face, independent stops would tear
+        # the fan apart. Stop only the connected selection containing it.
+        caps = {}
+        contacts = {}
+        for anchor in repaired or ():
+            if anchor in caps:
+                continue
+            component = {anchor}
+            queue = [anchor]
+            for vertex in queue:
+                for neighbor, _ in self._edge_graph.neighbors[vertex]:
+                    if neighbor not in component:
+                        component.add(neighbor)
+                        queue.append(neighbor)
+            limit, face = min(((limit, face) for limit, face, (ids, _) in
+                               zip(self._face_limits, self.constraint_faces, self.constraints)
+                               if any(component.intersection(self.anchor_sets[v]) for v in ids)),
+                              default=(math.inf, None))
+            caps.update(dict.fromkeys(component, limit))
+            if face is not None:
+                contacts[face] = limit
+        return caps, contacts
 
     def _on_source(self, vertex, point, *, supports=True, rim_profile=True):
         if vertex in self._rim_fixed and (rim_profile or self.anchors[vertex] is None):
@@ -1269,7 +1399,7 @@ class TemplateGeometry:
             # Profile and width edits change the actual angle. Cache only the
             # affected topology, and evaluate its normals after each deformation.
             normals={face:mesh.getPolygonNormal(face).transformAsNormal(self.matrix).normal()
-                     for _,adjacent,_ in edges for face in adjacent}
+                     for face in {f for _, adjacent, _ in edges for f in adjacent}}
             for edge, (a, b), internal in edges:
                 flags[edge] = internal and multi or normals[a] * normals[b] >= BOUNDARY_COSINE
         if sharp:
@@ -1306,17 +1436,19 @@ class TemplateGeometry:
         choices = (q/quadratic,constant/q) if abs(q)>epsilon else (-linear/(2*quadratic),)
         return min((v for v in choices if v>1e-8),default=math.inf)
 
-    def _collision(self,origins,vectors):
+    def _collision(self,origins,vectors,face_limits=None):
         limit = math.inf
         for ids,normal in self.constraints:
             border,_ = self._border_contact(origins,vectors,ids)
-            limit = min(limit,border)
             points = [origins[i] for i in ids]
             directions = [vectors[i] for i in ids]
             constant = self._area(points,normal)
             plus = self._area([p+d for p,d in zip(points,directions)],normal)
             minus = self._area([p-d for p,d in zip(points,directions)],normal)
-            limit = min(limit,self._positive_root(constant,(plus-minus)*.5,(plus+minus)*.5-constant))
+            contact = min(border, self._positive_root(constant,(plus-minus)*.5,(plus+minus)*.5-constant))
+            limit = min(limit, contact)
+            if face_limits is not None:
+                face_limits.append(contact * (1. - 1e-4))
         return limit
 
     @staticmethod
@@ -1454,15 +1586,24 @@ class TemplateGeometry:
             reference = [self._on_source(v, p, supports=False, rim_profile=False) for v, p in enumerate(self.flat)]
             self._round_parallel = self._bevel_parallel_rows(tolerance, reference)
         rows = self._round_parallel if uniform else None
-        units = self._rounded_units(shape, profile_kind, curve)
-        seed = self._blend([origin + unit * self.reference_width for origin, unit in zip(self.origins, units)])
-        if rows is not None:
-            aligned = np.asarray([tuple(point)[:3] for point in seed])
-            rows.align(aligned)
-            seed = [om.MPoint(*point) for point in aligned]
-        seed = [self._on_source(v, point, supports=False, rim_profile=False) for v, point in enumerate(seed)]
+        # The reference section is independent of drag width and local
+        # weights. Only uniform edits apply the parallel-row correction.
+        seed_key = (shape, profile_kind, curve.points, uniform)
+        if getattr(self, "_round_seed_key", None) != seed_key:
+            units = self._rounded_units(shape, profile_kind, curve)
+            seed = self._blend([origin + unit * self.reference_width for origin, unit in zip(self.origins, units)])
+            if rows is not None:
+                aligned = np.asarray([tuple(point)[:3] for point in seed])
+                rows.align(aligned)
+                seed = [om.MPoint(*point) for point in aligned]
+            seed = [self._on_source(v, point, supports=False, rim_profile=False) for v, point in enumerate(seed)]
+            repaired = self._repair_profile(seed)
+            self._round_caps, self._round_cap_faces = self._repaired_width_limits(repaired)
+            self._round_seed = seed
+            self._round_seed_key = seed_key
+        seed = self._round_seed
         target = self._blend([origin + (point - origin) *
-                              max(.005, width * max(0., weights.get(a, 1.)) / self.reference_width)
+                              max(.005, min(width * max(0., weights.get(a, 1.)), self._round_caps.get(a, math.inf)) / self.reference_width)
                               for origin, point, a in zip(self.origins, seed, self.anchors)])
 
         def surface(start, end, bound):
@@ -1489,10 +1630,13 @@ class TemplateGeometry:
                 result = check.update(1.)
                 stopped.update(np.flatnonzero(np.isfinite(check.limits)))
         faces = {face for (ids, _), face in zip(self.constraints, self.constraint_faces) if stopped.intersection(ids)}
+        if uniform:
+            faces.update(f for f, cap in self._round_cap_faces.items() if cap <= width)
         self.contact_faces = tuple(sorted(faces | contact.surface_faces))
         self.at_contact = bool(self.contact_faces)
         self.clamped = len(stopped)
-        self.effective_width, self.effective_weights = width, None
+        limit = max((self._round_caps.get(a, math.inf) for a in self.groups), default=math.inf)
+        self.effective_width, self.effective_weights = (min(width, limit) if uniform else width), None
         return om.MPointArray([om.MPoint(*point) * self.inverse for point in result])
 
     def evaluate(self, width, shape, weights, limits, profile_kind="round", curve=None, keep_equal=True):
@@ -1528,6 +1672,16 @@ class TemplateGeometry:
                        if a is not None else om.MVector() for a,p in zip(self.anchors,self.flat)])
             factor = min(1,self._collision(origins,vectors)*(1-1e-4))
             field = {a:base+(target-base)*factor for a,target in field.items()}
+        profile_key = (shape, profile_kind, curve.points)
+        if getattr(self, "_equal_profile_key", None) != profile_key:
+            units = self._rounded_units(shape, profile_kind, curve)
+            if self._repair_topology is not None:
+                seed = [self._on_source(v, p + u * self.reference_width, supports=False, rim_profile=False)
+                        for v, (p, u) in enumerate(zip(self.origins, units))]
+                self._repair_profile(seed)
+                units = [(p - origin) / self.reference_width for p, origin in zip(seed, self.origins)]
+            self._equal_profile_units = units
+            self._equal_profile_key = profile_key
         for index, flat in enumerate(self.flat):
             anchor = self.anchors[index]
             if anchor is None:
@@ -1541,13 +1695,7 @@ class TemplateGeometry:
             # Keep a valid strip at zero local weight. The whole zero-width
             # operation is displayed as the original mesh and cannot commit.
             actual = max(actual, self.reference_width * .005)
-            t = self.samples[index]
-            denominator = math.sin(math.pi * t)
-            value = profile_value(profile_kind, t, shape, curve)
-            factor = value / denominator if denominator > 1e-7 else 0
-            vector = flat - self.source[anchor]
-            vector += (self.rounded[index] - flat) * factor
-            point = self.source[anchor] + vector * (actual / self.reference_width)
+            point = self.source[anchor] + self._equal_profile_units[index] * actual
             result.append(point * self.inverse)
         self._blend(result)
         self.effective_width = width

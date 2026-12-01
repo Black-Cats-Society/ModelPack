@@ -14,7 +14,7 @@ from .bevel import (LiveBevel, analyze_bevel_selection, apply_bevel, _BoxSupport
                     _insert_between, _prepare_planar_fans,
                     _weld_contacts, _weld_colliding_strips)
 from .core import (LiveEdit, SlideError, _EPS, _mesh_fn, _mesh_position_tolerance, _selected_edges, _combined_plan,_normal_distances,
-                   analyze_selection, apply, _edges_for_pairs)
+                   analyze_selection, apply, _edges_for_pairs, _soften_new_edges, _soften_vertex_edges)
 
 
 def _segments(mesh, edge_ids):
@@ -68,6 +68,21 @@ def _vertex_pairs(mesh, edge_ids):
 def _hard_segments(mesh):
     fn = _mesh_fn(mesh)
     return _segments(mesh, (edge for edge in range(fn.numEdges) if not fn.isEdgeSmooth(edge)))
+
+
+def _harden_segments(mesh, segments, undoable=False):
+    """Restore hardness, using a command when the edit must be undoable."""
+    if not segments:
+        return
+    fn = _mesh_fn(mesh)
+    edges = [edge for edge in _edges_on_segments(mesh, segments) if fn.isEdgeSmooth(edge)]
+    if not edges:
+        return
+    if undoable:
+        cmds.polySoftEdge([f'{mesh}.e[{edge}]' for edge in edges],
+                          angle=0, constructionHistory=True)
+    else:
+        fn.setEdgeSmoothings(edges, [False] * len(edges))
 
 
 def _preserve_hard_edges(mesh, segments):
@@ -504,10 +519,12 @@ class _RowContacts:
         # on the seed plane still fits. Search up to the next contact, where
         # all positions still follow their current linear motion.
         high = min(first, 1.)
-        moving = np.linalg.norm(motions, axis=2).max(axis=1) > self.tolerance * .25
+        travel = np.linalg.norm(motions, axis=2).max(axis=1)
+        moving = travel > self.tolerance * .25
         crossed = self._projected_crossings(start + displacement * high, moving)
         if len(crossed):
             low = 0.
+            distance = travel.max(initial=0.)
             for _ in range(15):
                 middle = (low + high) * .5
                 trial = self._projected_crossings(start + displacement * middle, moving)
@@ -515,6 +532,8 @@ class _RowContacts:
                     high, crossed = middle, trial
                 else:
                     low = middle
+                if (high - low) * distance <= self.tolerance:
+                    break
             if high < first:
                 vertices = self.pairs[crossed].ravel()
                 return high, set().union(*(self.anchors[v] for v in vertices))
@@ -626,6 +645,7 @@ class _RowContacts:
             if not anchors:
                 break
             limits = np.minimum(self.limits[anchors], width)
+            distance = np.max(np.linalg.norm(self.velocity[anchors], axis=1) * limits)
             low, high = 0., 1.
             affected = np.zeros(len(self.pairs), dtype=bool)
             affected[crossed] = True
@@ -638,6 +658,8 @@ class _RowContacts:
                     high = middle
                 else:
                     low = middle
+                if (high - low) * distance <= self.tolerance:
+                    break
             self.limits[anchors] = limits * low
             targets = self.points(width)
         return targets
@@ -1287,7 +1309,8 @@ def apply_multiple(amount: float, *, bevel: bool, count: int, mode: str,
                                        spacing=spacing)
             else:
                 live = LiveMultiple(bevel=True, count=count, mode=mode,
-                                    bias_percent=bias_percent, spacing=spacing, _native_points=False)
+                                    bias_percent=bias_percent, spacing=spacing,
+                                    _native_points=False, _undoable=undo)
             modified = True
             actual = live.update(amount)
         except Exception:
@@ -1444,8 +1467,9 @@ class LiveMultiple:
     """Build disposable preview topology once, then move cached cut vertices."""
 
     def __init__(self, *, bevel, count, mode, side=0, bias_percent=50, spacing=None,
-                 follow_width=False, _native_points=True):
+                 follow_width=False, _native_points=True, _undoable=False):
         self.count = _validate_options(count, mode, bias_percent, bevel=bevel)
+        self._undoable = _undoable
         self.bevel = bevel
         self.mode = mode
         self.side = side
@@ -1467,6 +1491,7 @@ class LiveMultiple:
         self.actual = None
         self._merged=False
         self.original_vertex_count=_mesh_fn(self.mesh).numVertices
+        self.hard_segments=_hard_segments(self.mesh)
         self.native_points=_native_points
         self._unmerged = None
         self._box = None
@@ -1480,12 +1505,16 @@ class LiveMultiple:
             self.seed_amount=min(widths)*.05 if mode=='uniform' else .05
 
     def update(self, amount):
+        previous_edges = self.new_edges
         if self.bevel and (self.spacing is None or self.follow_width):
             self.spacing = amount * self.spacing_ratio
         if self._box is not None:
             self._box.spacing = self.spacing * (self.count - 1)
             self.actual = self._box.update(amount)
             self.new_edges = self._box.new_edges
+            if self.new_edges != previous_edges:
+                _soften_vertex_edges(self.mesh, self.original_vertex_count, self._undoable)
+                _harden_segments(self.mesh, self.hard_segments, self._undoable)
             return self.actual
         if self._merged and self._unmerged is not None:
             from .edit_session import assign_materials
@@ -1503,6 +1532,8 @@ class LiveMultiple:
             if restored_path != shape:
                 cmds.rename(restored_path, name)
             assign_materials(shape, *shading)
+            _soften_vertex_edges(shape, self.original_vertex_count, self._undoable)
+            _harden_segments(shape, self.hard_segments, self._undoable)
             for live, _ in self.stages:
                 live._patch_nodes = (None,) * len(live._patch_nodes)
             self._merged = False
@@ -1565,6 +1596,9 @@ class LiveMultiple:
             self.new_edges,joined=_weld_colliding_strips(self.mesh,self.original_vertex_count,self.new_edges)
             self._merged|=joined
             cmds.select([f'{self.mesh}.e[{e}]' for e in self.new_edges],replace=True)
+        if building or self.new_edges != previous_edges:
+            _soften_vertex_edges(self.mesh, self.original_vertex_count, self._undoable)
+            _harden_segments(self.mesh, self.hard_segments, self._undoable)
         self.actual = self.stages[-1][0].actual if self.bevel else outer
         return self.actual
 

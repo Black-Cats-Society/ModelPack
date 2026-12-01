@@ -13,7 +13,7 @@ import maya.cmds as cmds
 from maya.api import OpenMaya as om
 from maya.api import OpenMayaUI as omui
 
-from .core import LiveEdit, SlideError, _EPS, _edges_for_pairs, _mesh_fn, _normal_distances, analyze_selection, apply
+from .core import LiveEdit, SlideError, _EPS, _edges_for_pairs, _mesh_fn, _normal_distances, analyze_selection, apply, _soften_new_edges
 from .bevel import LiveBevel, analyze_bevel_selection, _use_native_bevel
 from .multiple import LiveMultiple, NativeSlideBevel, _hard_segments, _matching_clone_side, _preserve_hard_edges
 from . import edit_session
@@ -327,6 +327,7 @@ def _on_press(bevel=False):
     }
     _STATE['base_mesh']=edit_session.snapshot(_STATE['mesh'])
     _STATE['base_materials']=edit_session.materials(_STATE['mesh'])
+    _STATE['hard_segments']=_hard_segments(_STATE['mesh'])
 
 
 def _update_multi_preview(state, amount, side):
@@ -828,9 +829,10 @@ def _publish_session(state):
             edges = _edges_for_pairs(fn, pairs(live))
             if edges is None:
                 raise SlideError("Новые рёбра не образовали ожидаемую цепочку.")
-        if state.get('bevel'):
-            with _without_undo():
-                _preserve_hard_edges(state['temp'], state.get('hard_segments', ()))
+        with _without_undo():
+            _soften_new_edges(state['temp'], edges)
+            if state.get('hard_segments'):
+                _preserve_hard_edges(state['temp'], state['hard_segments'])
         data=edit_session.snapshot(state['temp']);shading=edit_session.materials(state['temp'])
         _discard_preview(state)
         state.update(actual=actual,side=side,guide_index=guide_index)
@@ -989,6 +991,20 @@ def deactivate_drag():
     with _context_selection():
         if active():
             cmds.setToolTo("selectSuperContext")
+
+
+def finish_drag_tool(*, bevel, apply):
+    context = _BEVEL_CONTEXT if bevel else _CONTEXT
+    if (apply and cmds.currentCtx() == context and _STATE is not None
+            and _STATE.get('context') == context and 'select_anchor' not in _STATE):
+        _on_release()
+    if bevel:
+        deactivate_bevel_drag()
+    else:
+        deactivate_drag()
+    # The settings panel can remain open while Q/W/E/R owns Maya's context.
+    if any(state is not None and state.get('context') == context for state in (_STATE, _SESSION)):
+        _on_finalize()
 
 
 def activate_drag(mode=None, count=None):

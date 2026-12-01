@@ -8,7 +8,7 @@ from maya.api import OpenMaya as om
 from PySide6 import QtCore, QtWidgets
 
 from model_pack_surface_fit_ui import Ramp
-from recurve_controls import ControlCurves, DEFAULT_FALLOFF, falloff_weight, fit_curve, lateral_binding, parameters, relative_matrix
+from recurve_controls import ControlCurves, DEFAULT_FALLOFF, curve_data, falloff_weight, fit_curve, lateral_binding, parameters, relative_matrix
 from recurve_saved_curves import NODE_TYPE, ensure_plugin, topology
 
 
@@ -116,6 +116,8 @@ class Editor(QtWidgets.QWidget):
         self.updating = False
         self.graph_chunk = False
         self.created_bindings = {}
+        self.created_groups = set()
+        self.before_points = None
         self.previous_soft_selection = None
         self.original_selection = om.MGlobal.getActiveSelectionList().getSelectionStrings()
         layout = QtWidgets.QVBoxLayout(self)
@@ -625,46 +627,55 @@ class Editor(QtWidgets.QWidget):
     def change_count(self, count):
         if self.updating or not self.active:
             return
+        try:
+            self.refit_curve(count)
+        except (RuntimeError, ValueError) as error:
+            self.status.setText(str(error))
+        self.schedule_refresh()
+
+    def refit_curve(self, count):
         node, index, shape = self.active
         curve_path = om.MSelectionList().add(shape).getDagPath(0)
         curve = om.MFnNurbsCurve(curve_path)
-        degree = 1 if curve.degree == 1 else min(3, count - 1)
         periodic = curve.form == curve.kPeriodic
         binding = node + '.binding'
         state = json.loads(cmds.getAttr(binding))
         key = str(index)
-        settings = state.get('guides', {}).get(key, state)
-        align = state['region'] is None and settings.get('align', state['align'])
+        row = state['rows'][index]
         samples = state['parameters'][index]
-        matrix = curve_path.inclusiveMatrix() * self.mesh_path().inclusiveMatrixInverse()
+        matrix = relative_matrix(curve_path, self.mesh_path())
+        inverse = matrix.inverse()
+        node_fn = om.MFnDependencyNode(om.MSelectionList().add(node).getDependNode(0))
+        source = om.MFnMesh(node_fn.findPlug('inputMesh', False).asMObject())
+        if topology(source) != state['topology']:
+            raise ValueError('Cannot refit the curve after its source topology changed.')
 
-        def sample_points(fn):
+        def sample_points(fn, transform):
             start, end = fn.knotDomain
-            return [fn.getPointAtParam(start + t * (end - start)) * matrix for t in samples]
+            return [fn.getPointAtParam(start + t * (end - start)) * transform for t in samples]
 
-        before = sample_points(curve) if not align else None
-        if count < 4 and count == degree + 1 and not periodic:
-            # Maya's rebuild can add a CV on short one-span curves.
-            start, end = curve.knotDomain
-            points = [tuple(curve.getPointAtParam(start + (end - start) * i / 64))[:3]
-                      for i in range(65)]
-            cvs, knots, degree = fit_curve(points, count, False, linear=degree == 1)
-            cmds.curve(shape.rsplit('|', 1)[0], replace=True, point=cvs, knot=knots,
-                       degree=degree)
-        else:
-            cmds.rebuildCurve(shape, constructionHistory=False, replaceOriginal=True,
-                              rebuildType=0, keepRange=0, keepEndPoints=not periodic,
-                              degree=degree, spans=count if periodic else count - degree)
-        if before is not None:
-            # Keep the guide's previous displacement at each bound vertex.
-            # Future CV movement still adds its delta from the rebuilt curve.
-            fitted = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
-            offsets = state.setdefault('resample_offsets', {})
-            previous = offsets.get(key, [(0., 0., 0.)] * len(samples))
-            offsets[key] = [tuple(a - b + om.MVector(*offset))
-                            for a, b, offset in zip(before, sample_points(fitted), previous)]
-            cmds.setAttr(binding, json.dumps(state, separators=(',', ':')), type='string')
-        self.schedule_refresh()
+        before = sample_points(curve, matrix)
+        baseline_data, baseline = curve_data(**state['baselines'][index])
+        neutral = sample_points(baseline, om.MMatrix())
+        offsets = state.setdefault('resample_offsets', {})
+        previous = offsets.get(key, [(0., 0., 0.)] * len(samples))
+        displacement = [current - initial + om.MVector(*offset)
+                        for current, initial, offset in zip(before, neutral, previous)]
+        mesh_offsets = state.get('offsets')
+        points = []
+        for vertex, delta in zip(row, displacement):
+            point = source.getPoint(vertex) + delta
+            if mesh_offsets is not None:
+                point += om.MVector(*mesh_offsets[vertex])
+            points.append(tuple(point * inverse)[:3])
+        cvs, knots, degree = fit_curve(points, count, periodic, linear=curve.degree == 1)
+        cmds.curve(shape.rsplit('|', 1)[0], replace=True, point=cvs, knot=knots,
+                   degree=degree, periodic=periodic)
+        # Keep the existing deformation in delta mode when the guide changes shape.
+        fitted = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+        offsets[key] = [tuple(a - b + om.MVector(*offset))
+                        for a, b, offset in zip(before, sample_points(fitted, matrix), previous)]
+        cmds.setAttr(binding, json.dumps(state, separators=(',', ':')), type='string')
 
     def start_graph(self):
         if not self.graph_chunk:
@@ -715,6 +726,57 @@ class Editor(QtWidgets.QWidget):
         except (RuntimeError, ValueError) as error:
             self.status.setText(str(error))
 
+    def remember_mesh_state(self, path):
+        """Store the mesh shape so Cancel can restore it without Maya undo."""
+        if self.before_points is not None:
+            return
+        self.before_points = om.MFnMesh(path).getPoints()
+
+    def cleanup_created_groups(self):
+        """Delete only this editor's empty control groups, matched by UUID."""
+        groups = [group for group_id in self.created_groups
+                  for group in cmds.ls(group_id, long=True) or []]
+        leftover = [group for group in groups if cmds.objExists(group)
+                    and not (cmds.listRelatives(group, children=True) or [])]
+        if leftover:
+            cmds.delete(leftover)
+
+    def discard_created(self):
+        """Delete curves this session created when the undo entry does not cover them."""
+        nodes = {node: curve_id for node_id, curve_id in self.created_bindings.items()
+                 for node in cmds.ls(node_id) or []}
+        curves = [curve for curve_id in self.created_bindings.values()
+                  for curve in cmds.ls(curve_id, long=True) or []]
+        groups = [group for group_id in self.created_groups
+                  for group in cmds.ls(group_id, long=True) or []]
+        if not nodes and not curves and not groups:
+            return
+        enabled = cmds.undoInfo(query=True, state=True)
+        if enabled:
+            cmds.undoInfo(state=False)
+        try:
+            mesh = self.mesh_path()
+            destination = mesh.fullPathName() + ".inMesh"
+            source = cmds.connectionInfo(destination, sourceFromDestination=True)
+            while source and source.split(".", 1)[0] in nodes:
+                node = source.split(".", 1)[0]
+                source = cmds.connectionInfo(node + ".inputMesh", sourceFromDestination=True)
+            if source:
+                cmds.connectAttr(source, destination, force=True)
+            cmds.delete([*nodes, *curves])
+            self.cleanup_created_groups()
+            if self.before_points is not None:
+                previous = self.before_points
+                current = om.MFnMesh(mesh).getPoints()
+                if len(current) == len(previous) and max(
+                        ((a - b).length() for a, b in zip(current, previous)), default=0.) > 2e-5:
+                    om.MFnMesh(mesh).setPoints(previous)
+        except (RuntimeError, ValueError):
+            pass
+        finally:
+            if enabled:
+                cmds.undoInfo(state=True)
+
     def add_curves(self):
         try:
             path, component = selected_mesh()
@@ -729,11 +791,15 @@ class Editor(QtWidgets.QWidget):
             chains = self.engine.selected_chains(om.MFnMesh(path), om.MFnSingleIndexedComponent(component).getElements())
             linear = self.curve_type.currentIndex() == 1
             try:
+                self.remember_mesh_state(path)
                 for chain in chains:
                     session = self.engine.Session(path.fullPathName(), chain, self.view)
                     try:
-                        session.create_controls(2 if linear else 4, linear=linear)
+                        session.create_controls(2 if linear else 3, linear=linear)
                         transform = session.controls.paths()[0].fullPathName().rsplit('|', 1)[0]
+                        parent = cmds.listRelatives(transform, parent=True, fullPath=True) or []
+                        if parent:
+                            self.created_groups.update(cmds.ls(parent[0], uuid=True) or [])
                         number = self.curves.count() + 1
                         while cmds.objExists(f'Curve{number:02d}'):
                             number += 1
@@ -765,6 +831,7 @@ class Editor(QtWidgets.QWidget):
         nodes = {node: curve_id for node_id, curve_id in self.created_bindings.items()
                  for node in cmds.ls(node_id) or []}
         if not nodes:
+            self.cleanup_created_groups()
             self.finish(True)
             return
         self.end_graph()
@@ -807,6 +874,7 @@ class Editor(QtWidgets.QWidget):
                 curves = [curve for curve_id in nodes.values()
                           for curve in cmds.ls(curve_id, long=True) or []]
                 cmds.delete([*nodes, *curves])
+                self.cleanup_created_groups()
             except (RuntimeError, ValueError):
                 cmds.connectAttr(original, destination, force=True)
                 if tweak and cmds.objExists(tweak):
@@ -825,12 +893,16 @@ class Editor(QtWidgets.QWidget):
         for callback in self.callbacks:
             om.MMessage.removeCallback(callback)
         self.end_graph()
-        self.restore_soft_selection()
         cmds.undoInfo(closeChunk=True)
-        if not apply and cmds.undoInfo(query=True, undoName=True) == 'Control Curve Editor':
-            cmds.undo()
+        if not apply:
+            if cmds.undoInfo(query=True, undoName=True) == 'Control Curve Editor':
+                cmds.undo()
+            self.discard_created()
+            self.restore_soft_selection()
             selection = [name for name in self.original_selection if cmds.objExists(name)]
             cmds.select(selection, replace=True) if selection else cmds.select(clear=True)
+        else:
+            self.restore_soft_selection()
         self.window._control_curve_editor = None
         if self.window._active_tool == 'recurve':
             self.window._active_tool = None

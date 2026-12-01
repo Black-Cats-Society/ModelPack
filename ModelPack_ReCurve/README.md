@@ -1,6 +1,6 @@
 # Model Pack + ReCurve + Fast Draft
 
-**0.1.156-recurve-fastdraft** · сборка на базе GitHub v0.1.152-beta
+**0.1.163-recurve-fastdraft** · сборка на базе GitHub v0.1.152-beta
 
 В этом рабочем пространстве Maya загружает сборку из `ModelPack_ReCurve/`
 через существующий мост обновлений; ручная переустановка не требуется. Меню
@@ -10,7 +10,7 @@
 
 Ниже — справка и ссылка на оригинальный релиз GitHub.
 
-[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.156-recurve-fastdraft)
+[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases)
 
 Распакуйте весь ZIP в постоянную папку с латинским путём. Выберите полку в Maya,
 перетащите `install_model_pack.py` в окно 3D-вида и сохраните полку через
@@ -288,7 +288,7 @@ the first missed surface hit. **World XY / XZ / YZ** provide fixed drawing
 directions through the picked/selected point (world origin without a target).
 **Auto Close** makes a periodic curve when the stroke returns within six pixels
 of its start. **Edit Points** leaves drawing and selects the new curve's CVs
-with Move active. Esc cancels only the pending stroke; Q/W/E/R leave the tool.
+with Move active. Esc discards the pending stroke and closes Pencil Curve.
 Finished curves remain after leaving or closing Model Pack, save with the scene,
 and each stroke supports one native Undo/Redo step.
 
@@ -516,8 +516,8 @@ Modifiers can change during the base drag, including with a still mouse. After
 releasing the mouse the base stays fixed while setting depth, even if the keys
 are released. Without Shift, width and length remain independent.
 
-**Esc** immediately discards the unfinished drawing and leaves Fast Draft ready
-for a new base. **Q / W / E / R** discard the drawing and switch to Maya's Select /
+**Esc** immediately discards the unfinished drawing and closes Fast Draft.
+**Q / W / E / R** switch to Maya's Select /
 Move / Rotate / Scale tools. This works during the base drag, while waiting for
 depth, or during the depth drag, including before releasing the mouse. Text
 inputs and modified shortcuts keep their normal behavior. Native tool changes
@@ -593,8 +593,8 @@ Mirror Cut also handles a member lying entirely on the discarded side.
    over the viewport while ReSegments is active. Wheel input does not start the
    tool in the background. The displayed value applies to each selected chain.
 4. Choose **N-gons** or **Triangles**, or tap **Alt** to switch.
-5. Click **Apply**, or press **Space / Enter** over the viewport. **Cancel / Esc**
-   restores the mesh from before the preview.
+5. Click **Apply**, or press **Enter** over the viewport, the floating menu or the Model Pack toolbox.
+   **Cancel / Esc** restores the mesh from before the preview.
 
 Only the selected chains change their count. Matching adjacent chains connect
 in both modes. N-gons keeps surrounding faces without adding diagonals;
@@ -688,7 +688,9 @@ and uses a shared physical width limit.
    is created for each selected chain or face-region contour, and Maya enters
    CV selection with Move. Separate face islands and holes get their own guides.
 3. Change the point count with minus/plus, by typing, or with
-   **Ctrl+Shift+Wheel**. The supported range is 3-32 points per curve.
+   **Ctrl+Shift+Wheel**. An open Linear guide starts at 2 CVs. Smooth and closed
+   guides start at 3 CVs. Changing the count refits the guide to its bound edges,
+   with up to 32 CVs.
 4. Move CVs to shape the selected mesh region. The mesh updates during the drag,
    before mouse release. Moving a whole guide or its group also updates the mesh.
 5. **Apply** bakes the result and removes the temporary guides. **Cancel** restores
@@ -745,7 +747,7 @@ unfinished ReCurve preview. Maya Undo/Redo works after applying.
 Switching to another application with Alt+Tab keeps the active ReSegments or
 Control Curve preview. Segment count, topology mode, control-point count,
 Align to Curve, CV edits and live Undo/Redo remain available when returning to
-Maya. Application focus only resets temporary Alt/Space key state; it does not
+Maya. Application focus only resets temporary Alt and Space-pin key state; it does not
 apply or cancel the edit. Pending wheel and numeric changes are retained.
 
 In ReSegments, **Ctrl+Z** steps back through live segment counts.
@@ -768,9 +770,11 @@ under Apply/Cancel, are removed. Full shortcut descriptions remain in tooltips.
 | **Shift+Wheel** | Increase/decrease segments only while ReSegments is active. |
 | **Ctrl+Shift+Wheel** | In an active ReCurve panel, create/refit controls, change their point count and show Control Curve. |
 | **Alt**, tapped alone | Switch N-gons / Triangles. Alt+mouse remains viewport navigation. |
-| **Space / Enter** over the viewport | Apply the preview. |
-| **Enter** in a number field | Confirm that field; in the curve field, create controls if needed. |
-| **Esc** | Cancel the preview. |
+| **Space** while a floating menu is open | The menu opens pinned at the shared saved position. Drag its title bar or pin it again with Space to move the opening position for all menus. Press Space to switch between pinned and cursor-following modes. |
+| **Enter / keypad Enter** over the viewport, the floating menu or the Model Pack toolbox | Apply the active preview once, then close the tool. Panels whose only action is the **Apply** button are included. The toolbox header buttons no longer keep keyboard focus, so Enter cannot press **Check for Update** or close the window. |
+| **Enter** in a number field | Confirm that field; press Enter again to apply the preview. In the curve field, create controls if needed. |
+| **Esc** | Cancel the preview once, restore the original geometry and close the tool. An open menu, combo dropdown or modal dialog keeps its own Esc. |
+| **G** after a Model Pack operation | Repeat Last with the settings frozen at Apply. Repeats Combine, Separate, Extract/Detach Faces, Circulize, Hard Edge selection, Harden Edge, UnBevel, Mirror Cut/Dup, Reset Tube, Make Planar (auto/contour), Bevel, Offset, Quad Dome, Floater, Intersect Curve, Curve Mesh, Crease, Selection Path/Grow/Shrink/Region, Clean History and Curve Editor operations. Targets come from the current selection. |
 | **Ctrl+Z** in ReSegments | Undo a live segment-count change. |
 | **Ctrl+Shift+Z / Ctrl+Y** in ReSegments | Redo a live segment-count change. |
 
@@ -778,6 +782,22 @@ Plain wheel input remains viewport zoom. Another active Model Pack tool retains
 its own input handling; Shift+R explicitly activates ReCurve. After closing Model
 Pack, Shift+R opens ReCurve's standalone Mini Tower panel. The window stays fixed
 and supports manual header dragging.
+
+Space, Enter and Esc are edge-triggered: holding a key does not toggle, apply or
+cancel a second time, and subsequent auto-repeat events are swallowed instead of
+reaching the focused button. Escape and Enter run the same panel callback as the
+visible Cancel/Apply button, so a 3D viewport focus, a panel focus and a parameter
+field all use one cleanup path. Closing a preview stops its cursor timer and
+removes its application event filter.
+
+With Model Pack open, **G** in its toolbox or a Maya viewport replays the most
+recent completed Model Pack operation on the current selection, without reopening
+the tool. Model Pack also adds completed operations to Maya's Recent Commands
+list. Interactive drawing (Fast Draft,
+Pencil Curve, Floater Pattern, ExtrudeX), live sliders (Auto Merge, Surface Fit)
+and reference-captured Make Planar pin/perpendicular modes are not replayed by
+G; finish those tools with their own Apply. Bevel and Mirror/Reset operations
+register when their edit panel is committed, not on every preview step.
 
 ## Compatibility and preservation
 
@@ -836,7 +856,9 @@ Line Sketch in Fast Draft: click successive points on a surface plane. Click the
 - Grow/Shrink support faces, edges and vertices. Ctrl/Shift choose broad/narrow directions on quad strips. Repeat Along/Across also supports vertex groups on quad grids, including closed routes.
 - Fast Draft: Z / Ctrl+Z undo each committed draft; Shift+Z / Ctrl+Y redo it while the tool stays active. Numeric text fields retain their normal text editing shortcuts.
 
-Undo sessions: Reset Tube, Mirror Dup, Fast Draft, Pencil Curve, Clone Slide, Slide Bevel, Plane Deform, Edge Flow and Hard Edges now collect their native commands into one session. While active, native Undo/Redo still steps through individual edits; finishing or closing the panel collapses the session into one undoable action. Reset Tube includes optional original deletion in this action. Offset, Quad Dome and Floater provide local Undo/Redo for preview settings and one native Undo after Apply; preview Undo never removes an earlier scene operation. Bevel and Floater Fit retain their existing stepwise preview/session histories.
+Clone Slide and Slide Bevel publish each completed gesture as a separate Maya Undo step. Esc discards the unfinished preview and exits the context. A native modeling command such as Merge Vertices keeps its own undo entry when it closes either tool.
+
+Reset Tube, Mirror Dup, Fast Draft, Pencil Curve, Plane Deform, Edge Flow and Hard Edges collect their native commands into one session. Reset Tube includes optional original deletion in this action. Offset, Quad Dome and Floater provide local Undo/Redo for preview settings and one native Undo after Apply. Bevel and Floater Fit retain their existing stepwise preview/session histories.
 
 
 ### Grouped toolbox and Offset Inset

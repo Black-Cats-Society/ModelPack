@@ -11,6 +11,7 @@ from model_pack_offset import transient,display_scale
 from model_pack_paths import plugin_path
 from model_pack_floater_geometry import sample,frame,build,OffsetError
 from model_pack_floater_surface import Surface as Projector,world_mesh,build as build_surface
+from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
 
 TYPE='modelPackFloater'
 PLUGIN=plugin_path(Path(__file__).with_name('model_pack_floater_node.py'))
@@ -411,7 +412,25 @@ class Session:
             cmds.undoInfo(closeChunk=True)
             if changed:cmds.undo()
             self.closed=True;raise
-        cmds.undoInfo(closeChunk=True);self.closed=True;return results
+        cmds.undoInfo(closeChunk=True);self.closed=True
+        from model_pack_repeat import remember
+        remember('Floater', repeat_floater, pending[0], self.sources[0].flip)
+        return results
+
+
+def repeat_floater(parameters, flip):
+    from model_pack_draft.core import transaction
+    # Conversion of selected edge chains and creation of their floaters are
+    # one Repeat Last action, including rollback when the sizes do not fit.
+    with transaction('Repeat Floater'):
+        session = Session()
+        try:
+            session.set_direction(flip)
+            session.update(*parameters)
+            return session.commit()
+        finally:
+            if not session.closed:
+                session.cancel()
 
 
 def active():return _HOST is not None and not _HOST.stopped
@@ -472,7 +491,7 @@ class Host(QtCore.QObject):
         row=QtWidgets.QHBoxLayout();self.apply_button=QtWidgets.QPushButton('Apply',self.panel);self.cancel_button=QtWidgets.QPushButton('Cancel',self.panel)
         for button in (self.apply_button,self.cancel_button):button.setMinimumHeight(30);button.setAutoDefault(False);row.addWidget(button)
         self.apply_button.setProperty('primary',True);self.apply_button.clicked.connect(lambda:shutdown(apply=True));self.cancel_button.clicked.connect(lambda:shutdown())
-        layout.addLayout(row);window.layout().addWidget(self.panel,window._panel_row,0,1,2);self.panel.show();set_button(window,True)
+        layout.addLayout(row);show_cursor_panel(window,self.panel,'Floater');set_button(window,True)
         self.timer=QtCore.QTimer(self);self.timer.setInterval(180);self.timer.timeout.connect(self.poll);self.timer.start()
         self.callbacks=[om.MSceneMessage.addCallback(kind,lambda *_:shutdown()) for kind in (om.MSceneMessage.kBeforeNew,om.MSceneMessage.kBeforeOpen)]
         QtWidgets.QApplication.instance().installEventFilter(self);self.poll();window.layout().activate();window.resize(window.width(),window.sizeHint().height())
@@ -520,7 +539,7 @@ class Host(QtCore.QObject):
                 self.finish_drag()
                 return True
             if kind==QtCore.QEvent.MouseButtonPress and event.button()!=QtCore.Qt.LeftButton:self.finish_drag()
-            if kind==QtCore.QEvent.KeyPress and event.key()==QtCore.Qt.Key_Escape:self.finish_drag(cancel=True);return True
+            if kind==QtCore.QEvent.KeyPress and event.key()==QtCore.Qt.Key_Escape and not foreign_popup_open():shutdown();return True
             if kind==QtCore.QEvent.KeyRelease and event.key() in (QtCore.Qt.Key_Shift,QtCore.Qt.Key_Control,QtCore.Qt.Key_Alt):self.finish_drag();return True
             if kind in (QtCore.QEvent.ApplicationDeactivate,QtCore.QEvent.WindowDeactivate):self.finish_drag()
         if isinstance(target,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):return False
@@ -532,15 +551,19 @@ class Host(QtCore.QObject):
                 from model_pack_tube_viewport import viewport_widget
                 point=event.globalPosition().toPoint()
                 if viewport_widget(target,point) is not None:self.begin_drag(point,name);return True
-        if kind not in (QtCore.QEvent.KeyPress,QtCore.QEvent.ShortcutOverride) or event.modifiers()!=QtCore.Qt.NoModifier:return False
-        window=self.window();belongs=window is not None and (target is window or window.isAncestorOf(target))
+        if kind not in (QtCore.QEvent.KeyPress,QtCore.QEvent.ShortcutOverride) or foreign_popup_open():return False
+        key=event.key()
+        if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
+            if not _confirm_modifiers(event):return False
+        elif event.modifiers()!=QtCore.Qt.NoModifier:return False
+        window=self.window();belongs=window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window))
         if not belongs:
             from model_pack_tube_viewport import viewport_widget
             belongs=viewport_widget(target,QtGui.QCursor.pos()) is not None
         if not belongs:return False
-        if event.key() not in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter,QtCore.Qt.Key_Escape):return False
+        if key not in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter,QtCore.Qt.Key_Escape):return False
         if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
-            if event.key()==QtCore.Qt.Key_Escape:shutdown()
+            if key==QtCore.Qt.Key_Escape:shutdown()
             elif self.apply_button.isEnabled():shutdown(apply=True)
         event.accept();return True
     def stop(self,apply=False):

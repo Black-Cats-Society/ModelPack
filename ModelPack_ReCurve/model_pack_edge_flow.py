@@ -7,23 +7,23 @@ from maya.api import OpenMaya as om
 from slide_for_maya.core import _mesh_fn, _mesh_position_tolerance, _ordered_chain
 
 
-def selected_edges():
+def selected_edges(tool='Edge Flow'):
     selection=om.MGlobal.getActiveSelectionList();targets={}
     for index in range(selection.length()):
         try:path,component=selection.getComponent(index)
-        except RuntimeError:raise ValueError('Выделите рёбра полигонального меша для Edge Flow.')
+        except RuntimeError:raise ValueError(f'Выделите рёбра полигонального меша для {tool}.')
         if component.isNull() or not component.hasFn(om.MFn.kMeshEdgeComponent):
-            raise ValueError('Edge Flow работает с выделенными рёбрами полигонального меша.')
+            raise ValueError(f'{tool} работает с выделенными рёбрами полигонального меша.')
         if path.node().hasFn(om.MFn.kTransform):path.extendToShape()
         if not path.node().hasFn(om.MFn.kMesh):raise ValueError('Выделите рёбра полигонального меша.')
         fn=om.MFnMesh(path);name=path.fullPathName()
         if path.isInstanced() or cmds.referenceQuery(name,isNodeReferenced=True):
-            raise ValueError('Для Edge Flow нужен локальный меш без экземпляров (instances).')
+            raise ValueError(f'Для {tool} нужен локальный меш без экземпляров (instances).')
         ids=om.MFnSingleIndexedComponent(component)
         edges=set(range(fn.numEdges) if ids.isComplete else ids.getElements())
         if any(e<0 or e>=fn.numEdges for e in edges):raise ValueError('Выделение рёбер устарело.')
         targets.setdefault(name,set()).update(edges)
-    if not targets or not any(targets.values()):raise ValueError('Выделите рёбра для Edge Flow.')
+    if not targets or not any(targets.values()):raise ValueError(f'Выделите рёбра для {tool}.')
     return targets
 
 

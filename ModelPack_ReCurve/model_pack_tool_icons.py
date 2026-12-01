@@ -3,7 +3,7 @@ from PySide6 import QtCore,QtGui,QtWidgets,QtSvg
 
 GROUPS={
  'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP'),
- 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Edge Flow','Auto Merge','Select','ExtrudeX','Crease','Make Planar'),
+ 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Edge Flow','Auto Merge','Select','ExtrudeX','Crease','Make Planar','Circulize'),
  'Curves':('ReSegments','Control Curve','Pencil Curve','Reset Tube','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Curve Mesh','Floater Pattern')}
 def settings_icon():
@@ -19,6 +19,7 @@ PATHS = {
 'ExtrudeX': '<path d="M3 14l9 5 9-5-9-5zM12 9V2m-3 3 3-3 3 3"/>',
 'Crease': '<path d="M3 18l9-12 9 12M5 20l7-9 7 9"/>',
 'Make Planar': '<path d="M2 17h20M5 4v9m7-9v9m7-9v9M3 11l2 2 2-2m3 0 2 2 2-2m3 0 2 2 2-2"/>',
+'Circulize': '<circle cx="12" cy="12" r="8"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
 'Nonplanar HP': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
 'Curve Editor': '<path d="M3 19C4 3 20 21 21 5M2 18h3v3H2zM19 3h3v3h-3z"/>',
 'Intersect Curve': '<path d="M3 4l18 16M3 20L21 4M12 3v18"/>',

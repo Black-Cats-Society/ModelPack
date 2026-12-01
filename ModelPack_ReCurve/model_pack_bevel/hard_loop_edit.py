@@ -35,13 +35,17 @@ def creation_edges(mesh):
     iterator = om.MItMeshEdge(fn.dagPath())
     cosine = math.cos(math.radians(1.))
     result = set()
-    for edge in hard_edges(mesh):
-        iterator.setIndex(edge)
-        first, second = iterator.getConnectedFaces()
-        a = fn.getPolygonNormal(first, om.MSpace.kWorld)
-        b = fn.getPolygonNormal(second, om.MSpace.kWorld)
-        if a * b < cosine:
-            result.add(edge)
+    normals = {}
+    while not iterator.isDone():
+        edge = iterator.index()
+        if not fn.isEdgeSmooth(edge) and iterator.numConnectedFaces() == 2:
+            first, second = iterator.getConnectedFaces()
+            for face in (first, second):
+                if face not in normals:
+                    normals[face] = fn.getPolygonNormal(face, om.MSpace.kWorld)
+            if normals[first] * normals[second] < cosine:
+                result.add(edge)
+        iterator.next()
     return result
 
 

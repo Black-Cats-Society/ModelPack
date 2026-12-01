@@ -8,6 +8,8 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid, wrapInstance
 from model_pack_bevel.session import without_undo
 from model_pack_curve_bevel_geometry import Curve, clean_geometry
+from model_pack_repeat import remember
+from model_pack_theme import show_cursor_panel, _confirm_modifiers, foreign_popup_open
 
 CONTEXT = 'modelPackCurveBevelContext'
 DEFAULT_CLEAN_TOLERANCE = .02
@@ -117,6 +119,7 @@ def clean_selected_curves(tolerance=DEFAULT_CLEAN_TOLERANCE):
         raise skipped[0][1]
     if edits:
         _apply_edits(edits, 'Clean Points')
+        remember('Clean Points', clean_selected_curves, tolerance)
     for shape, error in skipped:
         cmds.warning(f'{shape} — {error}')
     return removed
@@ -197,6 +200,16 @@ class Session:
             _apply_edits([(self.shape, self.after)], 'Curve Bevel')
         finally:
             self.cleanup()
+        remember('Curve Bevel', repeat_bevel, self.width, self.count)
+
+
+def repeat_bevel(width, count):
+    session = Session()
+    try:
+        session.update(width, count)
+        session.commit()
+    finally:
+        session.cancel()
 
 
 def shutdown(apply=False):
@@ -284,10 +297,11 @@ class Host(QtCore.QObject):
         for control in (self.apply, self.cancel):
             control.setAutoDefault(False)
             row.addWidget(control)
-        self.apply.clicked.connect(lambda: self.finish(True))
-        self.cancel.clicked.connect(lambda: self.finish(False))
+        self.apply.clicked.connect(lambda: shutdown(apply=True))
+        self.cancel.clicked.connect(lambda: shutdown(apply=False))
         layout.addLayout(row)
-        window.layout().addWidget(self.panel, window._panel_row, 0, 1, 2)
+        self.panel._model_pack_close = shutdown
+        show_cursor_panel(window, self.panel, 'Curve Editor')
         QtWidgets.QApplication.instance().installEventFilter(self)
         self.callbacks = [om.MEventMessage.addEventCallback('ToolChanged', self.tool_changed)]
         self.callbacks.extend(om.MSceneMessage.addCallback(event, lambda *_: shutdown())
@@ -423,14 +437,23 @@ class Host(QtCore.QObject):
             return True
         if event.type() not in (QtCore.QEvent.KeyPress, QtCore.QEvent.ShortcutOverride):
             return False
+        if foreign_popup_open():
+            return False
         key = event.key()
-        if event.modifiers() != QtCore.Qt.NoModifier or key not in (
-                QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape, *MANIPULATORS):
+        if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            if not _confirm_modifiers(event):
+                return False
+        elif event.modifiers() != QtCore.Qt.NoModifier or key not in (
+                QtCore.Qt.Key_Escape, *MANIPULATORS):
+            return False
+        if key not in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape, *MANIPULATORS):
             return False
         if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
-            self.finish(key != QtCore.Qt.Key_Escape)
             if key in MANIPULATORS:
+                self.finish(True)
                 cmds.setToolTo(MANIPULATORS[key])
+            else:
+                shutdown(apply=key != QtCore.Qt.Key_Escape)
         event.accept()
         return True
 

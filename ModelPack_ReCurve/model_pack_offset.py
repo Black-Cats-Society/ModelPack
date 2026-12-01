@@ -9,6 +9,7 @@ from PySide6 import QtCore,QtGui,QtWidgets
 from shiboken6 import isValid,wrapInstance
 from slide_for_maya.core import _mesh_fn
 from model_pack_offset_geometry import Contour,CurvedRegion
+from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
 
 CONTEXT='modelPackOffsetContext'
 _HOST=None
@@ -408,7 +409,10 @@ class Session:
                 # Apply cannot leave the outer session open.
                 self.closed=self.legacy.closed
                 raise
-            self.closed=True;return result
+            self.closed=True
+            if result:
+                self.remember()
+            return result
         if abs(self.effective_amount)<=self.scale*1e-9:self.cancel();return None
         if not cmds.undoInfo(q=True,state=True):raise ValueError('Enable Maya Undo before applying Offset.')
         self.clear_native();cmds.undoInfo(openChunk=True,chunkName='Offset Inset');changed=False
@@ -421,7 +425,14 @@ class Session:
             cmds.undoInfo(closeChunk=True)
             if changed:cmds.undo()
             self.closed=True;raise
-        cmds.undoInfo(closeChunk=True);self.closed=True;return self.mesh
+        cmds.undoInfo(closeChunk=True);self.closed=True
+        self.remember()
+        return self.mesh
+
+    def remember(self):
+        from model_pack_repeat import remember
+        remember('Offset', repeat_offset, self.amount, self.preserve, self.max_angle,
+                 self.variation, self.subdivisions, self.radius)
 
 
 def active():return _HOST is not None and not _HOST.stopped
@@ -501,7 +512,7 @@ class Host(QtCore.QObject):
         self.apply_button.setProperty('primary',True);self.apply_button.clicked.connect(lambda:shutdown(apply=True))
         self.cancel_button.clicked.connect(lambda:shutdown());layout.addLayout(row)
         self.amount.valueChanged.connect(self.change)
-        window.layout().addWidget(self.panel,window._panel_row,0,1,2);self.panel.show()
+        show_cursor_panel(window,self.panel,'Offset')
         cmds.draggerContext(CONTEXT,pressCommand=self.press,dragCommand=self.drag,releaseCommand=self.release,
                             cursor='hand',space='screen',undoMode='all')
         cmds.setToolTo(CONTEXT)
@@ -549,7 +560,7 @@ class Host(QtCore.QObject):
             shutdown(apply=True)
     def owns_input(self,target):
         window=self.window()
-        if window is not None and (target is window or window.isAncestorOf(target)):return True
+        if window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window)):return True
         for panel in cmds.getPanel(type='modelPanel') or []:
             try:
                 widget=wrapInstance(int(omui.M3dView.getM3dViewFromModelPanel(panel).widget()),QtWidgets.QWidget)
@@ -561,8 +572,12 @@ class Host(QtCore.QObject):
         if event.type() not in (QtCore.QEvent.KeyPress,QtCore.QEvent.KeyRelease,QtCore.QEvent.ShortcutOverride):return False
         inputs=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)
         if isinstance(target,inputs) or isinstance(QtWidgets.QApplication.instance().focusWidget(),inputs):return False
-        if event.modifiers()!=QtCore.Qt.NoModifier or not self.owns_input(target):return False
+        if foreign_popup_open():return False
         key=event.key()
+        if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
+            if not _confirm_modifiers(event):return False
+        elif event.modifiers()!=QtCore.Qt.NoModifier:return False
+        if not self.owns_input(target):return False
         if key not in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter,QtCore.Qt.Key_Escape) and key not in MANIPULATORS:return False
         if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
             context=MANIPULATORS.get(key);shutdown(apply=key!=QtCore.Qt.Key_Escape)
@@ -594,3 +609,14 @@ class Host(QtCore.QObject):
                 if window._active_tool=='offset':window._active_tool=None
                 set_button(window,False);window.layout().activate();window.resize(self.compact_size)
             self.deleteLater()
+
+
+def repeat_offset(amount, preserve, max_angle, variation, subdivisions, radius):
+    session = Session()
+    try:
+        session.configure(preserve, max_angle, variation, subdivisions, radius)
+        session.update(amount)
+        return session.commit()
+    finally:
+        if not session.closed:
+            session.cancel()

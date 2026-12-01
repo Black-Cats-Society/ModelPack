@@ -820,7 +820,7 @@ class Session(QtCore.QObject):
         if MENU is not None and hasattr(MENU,'segment_changed'):
             MENU.segment_changed(self,previous_count,count)
 
-    def create_controls(self,number=4, *, linear=False):
+    def create_controls(self,number=3, *, linear=False):
         if self.controls is not None:
             self.controls.select()
             return
@@ -890,7 +890,7 @@ class Session(QtCore.QObject):
         # fit leaves the current guides and their live binding available.
         from recurve_controls import ControlCurves, FaceControlCurves
         control_type = FaceControlCurves if self.face_region is not None else ControlCurves
-        replacement = control_type(self,number)
+        replacement = control_type(self,number,source=unaligned)
         replacement.selection_mode=old.selection_mode
         replacement.component_mask=old.component_mask
         replacement.hilite_names=old.hilite_names
@@ -1081,7 +1081,6 @@ class WheelListener(QtCore.QObject):
     wheel_events = 0
     viewport_events = 0
     alt_tap = False
-    space_apply = False
     application_active = True
 
     @staticmethod
@@ -1097,7 +1096,6 @@ class WheelListener(QtCore.QObject):
         # settings, control curves and queued edits remain in their session.
         self.application_active = bool(active)
         self.alt_tap = False
-        self.space_apply = False
 
     def eventFilter(self,obj,event):
         try:
@@ -1107,9 +1105,6 @@ class WheelListener(QtCore.QObject):
                 return False
             if not self.application_active:return False
             if INPUT_GUARD is not None and not INPUT_GUARD(obj,event):return False
-            if self.space_apply and typ in (QtCore.QEvent.KeyPress,QtCore.QEvent.KeyRelease) and event.key()==QtCore.Qt.Key_Space:
-                if typ==QtCore.QEvent.KeyRelease and not event.isAutoRepeat():self.space_apply=False
-                event.accept();return True
             if MENU is not None and QtWidgets.QApplication.activePopupWidget() is not None:
                 return False
             if event.type()==QtCore.QEvent.Wheel:
@@ -1169,19 +1164,23 @@ class WheelListener(QtCore.QObject):
                         queue_idle(MENU.toggle_mode);event.accept();return True
             if SESSION or IDLE_TASKS:
                 typ = event.type()
-                if typ == QtCore.QEvent.KeyPress:
-                    if event.key()==QtCore.Qt.Key_Space and not event.modifiers() and not event.isAutoRepeat() and MENU is not None and MENU.isVisible():
-                        focus=QtWidgets.QApplication.focusWidget()
-                        editors=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QComboBox,QtWidgets.QAbstractButton)
-                        on_view=any(target is MENU.view or (isinstance(target,QtWidgets.QWidget) and MENU.view.isAncestorOf(target)) for target in (obj,focus))
-                        if not isinstance(focus,editors) and not isinstance(obj,editors) and (on_view or MENU.owns(obj)):
-                            self.space_apply=True
-                            queue_idle(lambda: handle_finish(True));event.accept();return True
-                    if event.key() in (QtCore.Qt.Key_Escape,QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
-                        commit = event.key()!=QtCore.Qt.Key_Escape
+                if (typ in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
+                        and event.key() in (QtCore.Qt.Key_Escape, QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)):
+                    app = QtWidgets.QApplication.instance()
+                    if app.activePopupWidget() is not None or app.activeModalWidget() is not None:
+                        return False
+                    popup = getattr(MENU, '_model_pack_cursor_popup', None)
+                    if popup is not None and popup.isVisible():
+                        return False
+                    commit = event.key() != QtCore.Qt.Key_Escape
+                    modifiers = event.modifiers()
+                    if modifiers != QtCore.Qt.NoModifier and not (commit and modifiers == QtCore.Qt.KeypadModifier):
+                        return False
+                    if typ == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
                         queue_idle(lambda: handle_finish(commit))
-                        event.accept()
-                        return True
+                    event.accept()
+                    return True
+                if typ == QtCore.QEvent.KeyPress:
                     if event.key()==QtCore.Qt.Key_Z and event.modifiers() & QtCore.Qt.ControlModifier:
                         focus=QtWidgets.QApplication.focusWidget()
                         if MENU is not None and any(MENU.owns(target) and isinstance(target,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox)) for target in (obj,focus)):return False

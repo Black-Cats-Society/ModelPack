@@ -206,6 +206,7 @@ class ProfilePanel(QtWidgets.QWidget):
         layout.addWidget(self.tabs)
         close = QtWidgets.QPushButton('Hide Editor')
         close.clicked.connect(self.hide)
+        self._model_pack_cancel = close
         layout.addWidget(close)
 
     def hideEvent(self,event):

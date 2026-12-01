@@ -13,6 +13,54 @@ def skirt_support(width,skirt):
     """Keep the lip support close as the outer skirt grows."""
     return min(skirt*.5,width*.125)
 
+def sampling_tolerance(points,width):
+    """Maximum distance at which a tessellation point is visually redundant."""
+    span=max(max(p[k] for p in points)-min(p[k] for p in points) for k in range(3))
+    return max(span*1e-7,min(span*.0005,width*.05),1e-7)
+
+
+def simplify(points,closed,tolerance):
+    """Drop redundant tessellation points without moving the path.
+
+    Dense edge-derived curves can pack several vertices into a fraction of the
+    opening width; offsetting those rows folds the inner lip at even shallow
+    corners. Douglas-Peucker keeps every bend that is visible at this width.
+    """
+    count=len(points)
+    if count<(4 if closed else 3) or tolerance<=0:return list(points)
+    values=np.array([[p[0],p[1],p[2]] for p in points],float)
+    def reduce(array):
+        keep=[0,len(array)-1];stack=[(0,len(array)-1)]
+        while stack:
+            first,last=stack.pop()
+            if last-first<2:continue
+            origin,edge=array[first],array[last]-array[first];squared=float(edge@edge)
+            if squared<=1e-30:continue
+            middle=array[first+1:last]
+            factors=np.clip(((middle-origin)@edge)/squared,0.,1.)
+            distances=np.linalg.norm(middle-(origin+factors[:,None]*edge),axis=1)
+            offset=int(np.argmax(distances))
+            if distances[offset]>tolerance:
+                index=first+1+offset;keep.append(index);stack.extend(((first,index),(index,last)))
+        return sorted(keep)
+    if not closed:
+        indices=reduce(values)
+    else:
+        stride=max(1,count//40);best=(0,0);widest=-1.
+        for start in range(0,count,stride):
+            ends=np.arange(start+1,count,stride)
+            if not len(ends):continue
+            distances=np.linalg.norm(values[ends]-values[start],axis=1)
+            pick=int(np.argmax(distances))
+            if distances[pick]>widest:widest=float(distances[pick]);best=(start,int(ends[pick]))
+        a,b=best
+        first=reduce(values[a:b+1])
+        second=reduce(np.vstack((values[b:],values[:a+1])))
+        indices=[a+position for position in first[:-1]]
+        indices+=[b+position if b+position<count else b+position-count for position in second[:-1]]
+    if len(indices)<(3 if closed else 2):return list(points)
+    return [points[i] for i in indices]
+
 
 def _simple(points,closed,epsilon):
     count=len(points) if closed else len(points)-1
@@ -81,6 +129,7 @@ def sample(curve,matrix,width):
     for p in points:
         if not compact or (p-compact[-1]).length()>epsilon:compact.append(p)
     if closed and len(compact)>1 and (compact[0]-compact[-1]).length()<=epsilon:compact.pop()
+    compact=simplify(compact,closed,tolerance)
     if len(compact)<(3 if closed else 2):raise ValueError('Floater: у контура недостаточно разных точек.')
     return compact,closed
 
