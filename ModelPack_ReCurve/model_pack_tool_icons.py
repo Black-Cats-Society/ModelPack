@@ -13,6 +13,8 @@ def settings_icon():
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
     'Retop Полигоны': '<path d="m8 3 13 6-5 12-13-6z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
+    'Retop Snap LP': '<path d="M3 19c4-5 14-5 18 0M12 3v9m-3-3 3 3 3-3"/><circle cx="12" cy="16" r="2" fill="currentColor"/><circle cx="4" cy="6" r="1"/><circle cx="20" cy="6" r="1"/>',
+    'Retop Сдвинуть': '<path d="M4 17l7-9 9 10M13 6h7m-3-3 3 3-3 3"/><circle cx="4" cy="17" r="1.5"/><circle cx="20" cy="18" r="1.5"/><circle cx="11" cy="8" r="2" fill="currentColor"/>',
     'Retop Pause': '<path d="M8 5v14m8-14v14" stroke-width="3"/>',
     'Retop Resume': '<path d="m8 5 11 7-11 7z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
     'Retop Triangle': '<path d="m12 3 9 17H3z" fill="currentColor" fill-opacity=".28" stroke-width="1.8"/>',
@@ -24,7 +26,7 @@ PATHS = {
     'Retop Смарт ретопо': '<path d="m4 4 7-2 9 4 2 10-8 6-11-5zM4 4l9 6 7-4M13 10l1 12M3 17l10-7 9 6M8 3l-2 9 2 8m9-15 1 14" />',
     'Retop Двигать пером': '<path d="m3 6 17-3-2 16-13 2zM5 12l14-2M11 5l1 14" opacity=".65"/><path d="M17 11a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" stroke-width="2"/><circle cx="12" cy="11" r="1" fill="currentColor"/>',
     'Retop Коллапс': '<path d="m3 5 17-2-2 16-13 2z"/><path d="M3 5l9 7 8-9M5 21l7-9 6 7m-7-7h2" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
-    'Retop Разделить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m4 13 15-2" stroke-width="2.6"/>',
+    'Retop Удалить': '<path d="m3 5 17-2-2 16-13 2z" opacity=".65"/><path d="m8 8 8 8m0-8-8 8" stroke-width="2.4"/>',
     'Retop Скользить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m6 12 12-2m-9-1-3 3 3 2m6-6 3 2-3 3" stroke-width="2"/>',
     'Retop Отверстия': '<path d="M12 2l8 5v10l-8 5-8-5V7zM12 2l4 10-4 10-4-10zM4 7l4 5-4 5m16-10-4 5 4 5" />',
     'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
