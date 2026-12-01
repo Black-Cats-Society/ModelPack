@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.166-recurve-fastdraft",
+  "tag_name": "v0.1.167-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-01T16:47:39Z",
-  "body": "## Model Pack 0.1.166\n\n- Объединены изменения 0.1.157–0.1.165: палитра Select, настройка порядка кнопок и кругового меню, Retop на базе Maya Quad Draw.\n- Включены последние локальные исправления Model Pack: повтор по G, общее сохранённое положение плавающих панелей и перетаскивание за заголовок, завершение инструментов через Apply, Enter и Esc.\n- Control Curve начинает с 2 CV для Linear и 3 CV для Smooth и подгоняет кривую под рёбра при изменении количества CV.\n- Clone Slide и Slide Bevel не включают обычные команды Maya в свой блок Undo. Clean History также очищает обычную историю выделенных объектов Maya.\n\nZIP и основные сценарии проверены в Windows с Maya 2025 и 2027. SHA-256 архива приложен. Оригинальный ExtrudeX устанавливается отдельно.\r\n",
+  "published_at": "2026-12-01T17:03:09Z",
+  "body": "Model Pack 0.1.167 объединяет изменения команды из 0.1.166 с обновлённым Retop.\n\n- Разрез цепочкой точек с привязкой к вершинам, применением по Enter и одним Undo.\n- Скольжение вершин, рёбер и лупов, перемещение вершин с автосшиванием, удаление компонентов.\n- Динамическое сглаживание, Snap LP и переключатель Snap to HP.\n- Постоянная подсветка открытых границ LP при работе другими инструментами.\n\nАрхив и основные сценарии Retop проверены в Windows с Maya 2027. Сторонний пакет ExtrudeX распространяется отдельно.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.166-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.166-recurve-fastdraft/ModelPack_0.1.166-recurve-fastdraft.zip",
-      "size": 1007351,
-      "digest": "sha256:70784fc91e02ceef20f89cf01e2a0598ba4e73dee22b4afb51f42569d1a93eca"
+      "name": "ModelPack_0.1.167-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.167-recurve-fastdraft/ModelPack_0.1.167-recurve-fastdraft.zip",
+      "size": 1023245,
+      "digest": "sha256:ca87cda268965c732c063d13fd3a00a7c84318b01c350083671eb5dcb6a803bc"
     }
   ]
 }
