@@ -3,9 +3,11 @@
 from functools import partial
 import json
 import math
+from weakref import ref
 
 from maya import cmds
 from PySide6 import QtCore, QtGui, QtWidgets
+from shiboken6 import isValid
 
 from model_pack_bevel.session import without_undo
 
@@ -157,6 +159,31 @@ class MarkingPopup(QtWidgets.QFrame):
         super().closeEvent(event)
 
 
+def post_custom_menu(owner_ref, menu, *_):
+    owner = owner_ref()
+    if owner is not None and isValid(owner) and not owner.closed:
+        owner.post_menu(menu)
+
+
+def remove_custom_menus(menus):
+    names = tuple(menus.values())
+    menus.clear()
+    for menu in names:
+        try:
+            if cmds.popupMenu(menu, exists=True):
+                with without_undo():
+                    cmds.deleteUI(menu)
+        except RuntimeError:
+            # The viewport can disappear while Maya is closing the workspace.
+            continue
+
+
+def defer_custom_menu_cleanup(menus, *_):
+    if menus:
+        from maya import utils
+        utils.executeDeferred(partial(remove_custom_menus, menus))
+
+
 class Customization(QtCore.QObject):
     def __init__(self, window, buttons, groups):
         super().__init__(window)
@@ -174,6 +201,8 @@ class Customization(QtCore.QObject):
         self.popup = None
         self.popup_request = 0
         self.menus = {}
+        self.closed = False
+        self.destroyed.connect(partial(defer_custom_menu_cleanup, self.menus))
         self.binding = read_binding()
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(1000)
@@ -496,6 +525,8 @@ class Customization(QtCore.QObject):
         self.dialog = None
 
     def refresh_menus(self):
+        if self.closed:
+            return
         controls = set()
         for panel in cmds.getPanel(type="modelPanel") or []:
             try:
@@ -522,7 +553,7 @@ class Customization(QtCore.QObject):
                     # Maya owns the viewport shortcut. Qt supplies the themed radial buttons.
                     menu = cmds.popupMenu(parent=control, markingMenu=False, **self.binding)
                     self.menus[control] = menu
-                    cmds.popupMenu(menu, edit=True, postMenuCommand=partial(self.post_menu, menu))
+                    cmds.popupMenu(menu, edit=True, postMenuCommand=partial(post_custom_menu, ref(self), menu))
             except RuntimeError:
                 # Retry on the next refresh if the control disappeared.
                 continue
@@ -563,18 +594,22 @@ class Customization(QtCore.QObject):
             self.popup = None
 
     def close(self):
+        if self.closed or not isValid(self):
+            return
+        self.closed = True
         self.timer.stop()
-        if self.dialog is not None:
-            self.dialog.close()
         self.delete_menus()
+        for widget in (*self.buttons.values(), *self.bodies):
+            if isValid(widget):
+                widget.removeEventFilter(self)
+        if self.dialog is not None and isValid(self.dialog):
+            self.dialog.close()
+        self.dialog = None
 
     def delete_menus(self):
         self.popup_request += 1
         if self.popup is not None:
-            self.popup.close()
+            if isValid(self.popup):
+                self.popup.close()
             self.popup = None
-        for menu in self.menus.values():
-            if cmds.popupMenu(menu, exists=True):
-                with without_undo():
-                    cmds.deleteUI(menu)
-        self.menus.clear()
+        remove_custom_menus(self.menus)

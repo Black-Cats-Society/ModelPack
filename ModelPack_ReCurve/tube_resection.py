@@ -37,6 +37,8 @@ import sys
 
 import maya.api.OpenMaya as om
 import maya.cmds as cmds
+import maya.mel as mel
+from json import dumps as quote_mel_string
 from slide_for_maya import ui as slide_ui
 from slide_for_maya.core import _mesh_fn
 from model_pack_bevel import ui as gesture_bevel_ui
@@ -1820,7 +1822,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._position_selection_palette()
         retop = getattr(self, "_retop_panel", None)
         if retop is not None and retop.session.context and cmds.currentCtx() != retop.session.context:
-            retop.session.stop()
+            retop.stop()
+        if retop is not None:
+            retop.sync_palette()
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
             return
@@ -2023,6 +2027,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
         layout.addWidget(self.selection_panel)
         self._selection_palette = host
+        self.destroyed.connect(host.hide)
+        self.destroyed.connect(host.deleteLater)
         self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
         self.selection_skip.setFixedWidth(44)
         self._layout_selection_actions(docked=True)
@@ -2314,8 +2320,21 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             event.accept()
             return
         self._model_pack_closed = True
-        self._customize.close()
-        self._set_selection_panel_visible(False)
+
+        for cleanup in (lambda: model_pack_retop.close(self),
+                        lambda: self._set_selection_panel_visible(False)):
+            try:
+                cleanup()
+            except RuntimeError as error:
+                cmds.warning(f'Model Pack: {error}')
+        customize = getattr(self, '_customize', None)
+        self._customize = None
+        from shiboken6 import isValid
+        if customize is not None and isValid(customize):
+            try:
+                customize.close()
+            except RuntimeError as error:
+                cmds.warning(f'Model Pack: {error}')
         self._window_mode_timer.stop()
         self._release_check_timer.stop()
         self._scene_reset_timer.stop()
@@ -2325,7 +2344,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         model_pack_surface_fit_ui.close(self)
         model_pack_curve_mesh.close(self)
         model_pack_nonplanar_hp.close(self)
-        model_pack_retop.close(self)
         for callback in self._nonplanar_hp_callbacks:
             om.MMessage.removeCallback(callback)
         if self._exit_callback is not None:
@@ -2528,13 +2546,34 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 DOCK_NAME = 'ModelPackWorkspaceControl'
 
 
+def dispose_tool_palette(widget):
+    from shiboken6 import isValid
+    if isValid(widget):
+        widget.hide()
+        widget.deleteLater()
+
+
 def close_toolbox():
     """Close embedded panels before deleting/reloading their Python classes."""
+    from shiboken6 import isValid
     for widget in QtWidgets.QApplication.allWidgets():
-        if widget.objectName() == WORKSPACE_WINDOW_NAME:
+        if isValid(widget) and widget.objectName() == WORKSPACE_WINDOW_NAME:
             widget.close()
     if cmds.workspaceControl(DOCK_NAME, exists=True):
         cmds.deleteUI(DOCK_NAME)
+    # Older builds could orphan these top-level windows if closeEvent raised.
+    for widget in QtWidgets.QApplication.topLevelWidgets():
+        if isValid(widget) and widget.objectName() in (
+                'modelPackRetopPalette', 'modelPackSelectionPalette'):
+            dispose_tool_palette(widget)
+
+
+def close_docked_toolbox():
+    from shiboken6 import isValid
+    for panel in QtWidgets.QApplication.allWidgets():
+        if (isValid(panel) and panel.objectName() == WORKSPACE_WINDOW_NAME
+                and getattr(panel, "_dock_scroll", None) is not None):
+            panel.close()
 
 
 def show_docked_toolbox(panel):
@@ -2548,14 +2587,8 @@ def show_docked_toolbox(panel):
         panel._floating_geometry = panel.geometry()
     scroll = None
 
-    def close_dock(*_):
-        # Deleting the now-empty host during a mode switch is not a toolbox close.
-        if scroll is not None and panel._dock_scroll is scroll and shiboken6.isValid(panel):
-            panel.close()
-
     options = dict(label='Model Pack', retain=False, initialWidth=330,
-                   minimumWidth=max(310, panel.minimumSizeHint().width() + 18),
-                   closeCommand=close_dock)
+                   minimumWidth=max(310, panel.minimumSizeHint().width() + 18))
     target = next((name for name in ('ModelingToolkit', 'AttributeEditor',
                                     'ChannelBoxLayerEditor')
                    if cmds.workspaceControl(name, exists=True)), None)
@@ -2565,6 +2598,8 @@ def show_docked_toolbox(panel):
         options['dockToMainWindow'] = ('right', False)
     cmds.workspaceControl(DOCK_NAME, **options)
     try:
+        close_script = 'python("import tube_resection; tube_resection.close_docked_toolbox()");'
+        mel.eval(f"workspaceControl -edit -closeCommand {quote_mel_string(close_script)} {DOCK_NAME}")
         pointer = mui.MQtUtil.findControl(DOCK_NAME)
         if not pointer:
             raise RuntimeError('Maya did not create the Model Pack workspace control.')
