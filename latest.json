@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.164-recurve-fastdraft",
+  "tag_name": "v0.1.165-recurve-fastdraft",
   "draft": false,
   "prerelease": true,
-  "published_at": "2026-11-30T11:02:48Z",
-  "body": "Первый этап Retop в группе Mesh. Назначьте HP и при необходимости LP, затем запустите Maya Quad Draw. Панель содержит подсказки для создания точек и граней, продления квадов, перемещения и сглаживания вершин и закрытия отверстий из 3–4 рёбер. Проверены запуск и восстановление Make Live в Maya 2027.\r\n",
+  "published_at": "2026-12-01T05:33:04Z",
+  "body": "- Retop: единая отрисовка LP через Maya Quad Draw, русские подсказки, перекрестие и обычная стрелка над недоступными участками.\n- Opacity и LP on top находятся в одной строке. Проверено на панели шириной 310 px без горизонтальной прокрутки.\n- Исправлено закрытие панелей, меню и обработчиков Model Pack. Обновлена иконка Crease.\n\nПроверено в Windows с Maya 2027, включая проверку файлов и запуск панели из распакованного архива. Сторонний пакет ExtrudeX поставляется отдельно.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.164-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.164-recurve-fastdraft/ModelPack_0.1.164-recurve-fastdraft.zip",
-      "size": 962539,
-      "digest": "sha256:37408860b92b199a0670f203d50a8bd092a0c30b381c369c2d10c41aea366cf3"
+      "name": "ModelPack_0.1.165-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.165-recurve-fastdraft/ModelPack_0.1.165-recurve-fastdraft.zip",
+      "size": 981944,
+      "digest": "sha256:046ecc2ac58ce6b1f40e0cf3d7fc6e249c8c06464ac48e4355cc6032368b4ba4"
     }
   ]
 }
