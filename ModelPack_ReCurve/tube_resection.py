@@ -37,6 +37,8 @@ import sys
 
 import maya.api.OpenMaya as om
 import maya.cmds as cmds
+import maya.mel as mel
+from json import dumps as quote_mel_string
 from slide_for_maya import ui as slide_ui
 from slide_for_maya.core import _mesh_fn
 from model_pack_bevel import ui as gesture_bevel_ui
@@ -46,6 +48,7 @@ from model_pack_selection import ui as selection_ui
 from model_pack_linear_shift import ui as linear_shift_ui
 import model_pack_hard_edges as hard_edges
 import model_pack_nonplanar_hp
+import model_pack_retop
 import model_pack_surface_fit_ui
 import model_pack_recurve
 import model_pack_curve_mesh
@@ -1245,6 +1248,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Clean History", None, self.tool_clean_history, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
             ("Nonplanar HP", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
+            ("Retop", None, lambda: model_pack_retop.toggle(self), None),
         ]
         positions = [(i // 2, i % 2) for i in range(len(buttons_data))]
 
@@ -1341,6 +1345,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 btn.setCheckable(True)
                 btn.setObjectName("modelPackMakePlanar")
                 btn.setToolTip("Выровнять выбранные полигоны. Можно закрепить вершины или задать опорную плоскость.")
+            if label == "Retop":
+                self.retop_button = btn
+                btn.setCheckable(True)
+                btn.setToolTip("Ретопология с привязкой к опорному мешу.")
             if label == "Nonplanar HP":
                 self.nonplanar_hp_button = btn
                 btn.setCheckable(True)
@@ -1409,6 +1417,12 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             layout.addWidget(hint, panel_row, column)
             self.recurve_shortcut_labels.append(hint)
         panel_row += 1
+        self._panel_separator = QtWidgets.QFrame(self)
+        self._panel_separator.setFixedHeight(1)
+        self._panel_separator.setStyleSheet("background: #4b5055; border: none;")
+        layout.addWidget(self._panel_separator, panel_row, 0, 1, 2)
+        self._panel_separator.hide()
+        panel_row += 1
         self._panel_row=panel_row
         layout.addWidget(self.unbevel_panel, panel_row, 0, 1, 2)
         self.unbevel_panel.hide()
@@ -1419,18 +1433,26 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.selection_panel._model_pack_cancel = self.tool_selection
         selection_layout = QtWidgets.QGridLayout(self.selection_panel)
         selection_layout.setContentsMargins(0,5,0,0)
-        commands = (('Region',self.tool_selection_region,0,0,1),
-                    ("Path",self.tool_selection_path,0,1,1),
-                    ("Grow",lambda:self.tool_selection_grow(),1,0,1),
-                    ("Shrink",lambda:self.tool_selection_grow(shrink=True),1,1,1),
-                    ('Along Loop',lambda:self.tool_selection_periodic(),2,0,1),
-                    ('Across Ring',lambda:self.tool_selection_periodic(across=True),2,1,1))
+        from model_pack_tool_icons import icon as selection_icon
+        commands = (
+            ('Region', self.tool_selection_region),
+            ('Path', self.tool_selection_path),
+            ('Grow', lambda: self.tool_selection_grow()),
+            ('Shrink', lambda: self.tool_selection_grow(shrink=True)),
+            ('Along Loop', lambda: self.tool_selection_periodic()),
+            ('Across Ring', lambda: self.tool_selection_periodic(across=True)),
+        )
         self.selection_actions = {}
-        for label,command,row,col,span in commands:
-            button = QtWidgets.QPushButton(label,self.selection_panel)
-            button.setMinimumHeight(32);button.clicked.connect(command)
+        for label, command in commands:
+            button = QtWidgets.QPushButton(self.selection_panel)
+            button.setAccessibleName(label)
+            button.setIcon(selection_icon(label))
+            button.setIconSize(QtCore.QSize(24, 24))
+            button.setFixedSize(38, 38)
+            button.setStyleSheet("QPushButton { min-height: 36px; max-height: 36px; padding: 0; }")
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.clicked.connect(command)
             self.selection_actions[label] = button
-            selection_layout.addWidget(button,row,col,1,span)
         self.selection_actions['Region'].setCheckable(True)
         self.selection_actions['Region'].setToolTip("Выделите контур полигонами и кликните внутри. Shift сохраняет контур.")
         self.selection_actions['Path'].setCheckable(True)
@@ -1441,18 +1463,19 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self.selection_actions[label].setToolTip("Без модификаторов — Maya · Ctrl — широкое направление · Shift — узкое.")
         for label in ('Along Loop','Across Ring'):
             self.selection_actions[label].setToolTip("Повторить группу полигонов, рёбер или вершин целиком с заданным пропуском. Вершины следуют двум направлениям сетки четырёхугольников; рёбра — вдоль петли/поперёк кольца.")
-        skip_row = QtWidgets.QWidget(self.selection_panel)
-        skip_layout = QtWidgets.QHBoxLayout(skip_row)
-        skip_layout.setContentsMargins(0,0,0,0)
-        skip_layout.addWidget(QtWidgets.QLabel("Пропускать элементов",skip_row))
-        self.selection_skip = QtWidgets.QSpinBox(skip_row)
-        self.selection_skip.setRange(0,1000)
+        self.selection_skip = QtWidgets.QSpinBox(self.selection_panel)
+        self.selection_skip.setAccessibleName("Пропускать элементов")
+        self.selection_skip.setRange(0, 1000)
         self.selection_skip.setValue(int(cmds.optionVar(q="ModelPack_SelectionSkip")))
-        self.selection_skip.setToolTip("Сколько компонентов пропускать между целыми группами. 0 — без промежутка. Один компонент: 1 — каждый второй, 2 — каждый третий.")
-        self.selection_skip.valueChanged.connect(lambda value:cmds.optionVar(intValue=("ModelPack_SelectionSkip",value)))
-        skip_layout.addWidget(self.selection_skip)
-        selection_layout.addWidget(skip_row,3,0,1,2)
-        layout.addWidget(self.selection_panel,panel_row,0,1,2)
+        self.selection_skip.setToolTip("Пропуск между группами. 0 — без пропуска, 1 — каждый второй, 2 — каждый третий.")
+        self.selection_skip.valueChanged.connect(
+            lambda value: cmds.optionVar(intValue=("ModelPack_SelectionSkip", value))
+        )
+        for label, button in self.selection_actions.items():
+            title = "Region Select" if label == "Region" else label
+            button.setToolTip(title + "\n" + button.toolTip())
+        self._layout_selection_actions(docked=False)
+        layout.addWidget(self.selection_panel, panel_row + 1, 0, 1, 2)
         self.selection_panel.hide()
         self._selection_compact_size = None
         self.hard_edge_panel = QtWidgets.QWidget(self)
@@ -1487,11 +1510,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         group_tools(self, buttons_data)
 
     def _run_tool(self, name, command):
-        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP'):return command()
+        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
-                "UnBevel":"unbevel","Select":"selection","Plane Deform":"linear_shift",
+                "UnBevel":"unbevel","Plane Deform":"linear_shift",
                 "Hard Edges":"hard_edges","Mirror Cut":"mirror_cut","Mirror Dup":"mirror_dup",
                 "Reset Tube":"reset_tube","Edge Flow":"edge_flow","Make Planar":"make_planar"}.get(name)
         if kind in ('mirror_cut','mirror_dup','reset_tube'):return command()
@@ -1526,6 +1549,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 ('recurve', lambda: model_pack_recurve.close_panel(self)),
                 ('curve_mesh', lambda: model_pack_curve_mesh.close(self)),
                 (model_pack_nonplanar_hp.TOOL_KIND, lambda: model_pack_nonplanar_hp.close(self)),
+                (model_pack_retop.KIND, lambda: model_pack_retop.close(self)),
                 (self._edit_kind or 'edit_panel', lambda: self._close_edit_panel(interrupted=interrupted)),
                 ('hard_edges', self._clear_hard_edges),
                 ('bevel', lambda: self._stop_gesture_bevel(interrupted)),
@@ -1548,10 +1572,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self.unbevel_panel.hide();self.layout().activate()
                 if self._unbevel_compact_size is not None:self.resize(self._unbevel_compact_size)
                 self._unbevel_compact_size = None
-            if kind!="selection" and not self.selection_panel.isHidden():
-                self.selection_panel.hide();self.layout().activate()
-                if self._selection_compact_size is not None:self.resize(self._selection_compact_size)
-                self._selection_compact_size = None
             self._active_tool = kind
         finally:self._changing_tool = False
 
@@ -1832,7 +1852,24 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._show_edit_panel('clone')
         self._sync_slide_button()
 
+    def _sync_panel_separator(self):
+        layout = self.layout()
+        for index in range(layout.count()):
+            widget = layout.itemAt(index).widget()
+            if widget is not None and layout.getItemPosition(index)[0] >= self._panel_row:
+                if not widget.isHidden():
+                    self._panel_separator.show()
+                    return
+        self._panel_separator.hide()
+
     def _sync_slide_button(self):
+        self._sync_panel_separator()
+        self._position_selection_palette()
+        retop = getattr(self, "_retop_panel", None)
+        if retop is not None and retop.session.context and cmds.currentCtx() != retop.session.context:
+            retop.stop()
+        if retop is not None:
+            retop.sync_palette()
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
             return
@@ -2012,23 +2049,99 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._unbevel_compact_size = None
         self._sync_slide_button()
 
+    def _layout_selection_actions(self, docked):
+        layout = self.selection_panel.layout()
+        columns = 1 if docked else 2
+        for index, button in enumerate(self.selection_actions.values()):
+            layout.addWidget(button, index // columns, index % columns)
+        layout.addWidget(self.selection_skip, len(self.selection_actions) // columns, 0, 1, columns)
+
+    def _set_selection_panel_visible(self, visible):
+        panel = self.selection_panel
+        if visible and getattr(self, '_dock_scroll', None) is not None:
+            self._attach_selection_palette()
+        elif not visible:
+            panel.hide()
+            self._detach_selection_palette()
+        panel.setVisible(visible)
+        self._position_selection_palette()
+
+    def _attach_selection_palette(self):
+        if getattr(self, '_selection_palette', None) is not None:
+            return
+        # A native Maya viewport can cover Qt children of the main window.
+        # An owned tool window stays above its Maya parent without taking focus on show.
+        flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
+        host = QtWidgets.QFrame(self._dock_scroll.window(), flags)
+        host.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+        host.setObjectName('modelPackSelectionPalette')
+        host.setStyleSheet(self.styleSheet() + """
+            QFrame#modelPackSelectionPalette {
+                background: #282b30; border: 1px solid #464b53; border-radius: 6px;
+            }
+            QFrame#modelPackSelectionPalette QSpinBox { padding: 2px; }
+        """)
+        host.setFocusPolicy(QtCore.Qt.NoFocus)
+        layout = QtWidgets.QVBoxLayout(host)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
+        layout.addWidget(self.selection_panel)
+        self._selection_palette = host
+        self.destroyed.connect(host.hide)
+        self.destroyed.connect(host.deleteLater)
+        self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
+        self.selection_skip.setFixedWidth(44)
+        self._layout_selection_actions(docked=True)
+
+    def _position_selection_palette(self):
+        host = getattr(self, '_selection_palette', None)
+        if host is None:
+            return
+        anchor = self._dock_scroll
+        visible = anchor.isVisible() and self.isVisible() and not self.selection_panel.isHidden()
+        if visible:
+            host.adjustSize()
+            corner = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
+            screen = QtGui.QGuiApplication.screenAt(corner) or anchor.screen()
+            bounds = screen.availableGeometry()
+            x = corner.x() - host.width() - 6
+            y = corner.y() - host.height() - 6
+            host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
+                      min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
+            if host.isHidden():
+                host.show()
+                host.raise_()
+        else:
+            host.hide()
+
+    def _detach_selection_palette(self):
+        host = getattr(self, '_selection_palette', None)
+        if host is None:
+            return
+        self._selection_palette = None
+        host.hide()
+        self.selection_panel.setParent(self)
+        self.layout().addWidget(self.selection_panel, self._panel_row + 1, 0, 1, 2)
+        self.selection_panel.layout().setContentsMargins(0, 5, 0, 0)
+        self.selection_skip.setMinimumWidth(0)
+        self.selection_skip.setMaximumWidth(16777215)
+        self._layout_selection_actions(docked=False)
+        host.deleteLater()
+
     def tool_selection(self):
-        self._prepare_tool("selection")
         showing = self.selection_panel.isHidden()
         if showing:
-            cmds.setToolTo("selectSuperContext")
             self._selection_compact_size = QtCore.QSize(self.size())
-        else:
+        elif self._active_tool == "selection":
             selection_ui.shutdown()
             self._active_tool = None
-        if showing:
-            show_cursor_panel(self, self.selection_panel, 'Select')
-        else:
-            self.selection_panel.hide()
+        self._set_selection_panel_visible(showing)
         self.layout().activate()
-        if showing:self.resize(self.width(),max(self.height(),self.sizeHint().height()))
+        if showing:
+            self.resize(self.size().expandedTo(self.sizeHint()))
         elif self._selection_compact_size is not None:
-            self.resize(self._selection_compact_size);self._selection_compact_size = None
+            self.resize(self.width(), max(self._selection_compact_size.height(), self.sizeHint().height()))
+            self._selection_compact_size = None
         self._sync_slide_button()
 
     def tool_selection_region(self):
@@ -2043,7 +2156,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def tool_selection_path(self):
         self._prepare_tool('selection')
-        if self.selection_panel.isHidden():self.tool_selection()
+        if self.selection_panel.isHidden():
+            self.tool_selection()
         result=selection_ui.toggle_path(self);self._sync_slide_button()
         return result
 
@@ -2272,6 +2386,21 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             event.accept()
             return
         self._model_pack_closed = True
+
+        for cleanup in (lambda: model_pack_retop.close(self),
+                        lambda: self._set_selection_panel_visible(False)):
+            try:
+                cleanup()
+            except RuntimeError as error:
+                cmds.warning(f'Model Pack: {error}')
+        customize = getattr(self, '_customize', None)
+        self._customize = None
+        from shiboken6 import isValid
+        if customize is not None and isValid(customize):
+            try:
+                customize.close()
+            except RuntimeError as error:
+                cmds.warning(f'Model Pack: {error}')
         self._window_mode_timer.stop()
         self._release_check_timer.stop()
         self._scene_reset_timer.stop()
@@ -2511,13 +2640,34 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 DOCK_NAME = 'ModelPackWorkspaceControl'
 
 
+def dispose_tool_palette(widget):
+    from shiboken6 import isValid
+    if isValid(widget):
+        widget.hide()
+        widget.deleteLater()
+
+
 def close_toolbox():
     """Close embedded panels before deleting/reloading their Python classes."""
+    from shiboken6 import isValid
     for widget in QtWidgets.QApplication.allWidgets():
-        if widget.objectName() == WORKSPACE_WINDOW_NAME:
+        if isValid(widget) and widget.objectName() == WORKSPACE_WINDOW_NAME:
             widget.close()
     if cmds.workspaceControl(DOCK_NAME, exists=True):
         cmds.deleteUI(DOCK_NAME)
+    # Older builds could orphan these top-level windows if closeEvent raised.
+    for widget in QtWidgets.QApplication.topLevelWidgets():
+        if isValid(widget) and widget.objectName() in (
+                'modelPackRetopPalette', 'modelPackSelectionPalette'):
+            dispose_tool_palette(widget)
+
+
+def close_docked_toolbox():
+    from shiboken6 import isValid
+    for panel in QtWidgets.QApplication.allWidgets():
+        if (isValid(panel) and panel.objectName() == WORKSPACE_WINDOW_NAME
+                and getattr(panel, "_dock_scroll", None) is not None):
+            panel.close()
 
 
 def show_docked_toolbox(panel):
@@ -2531,14 +2681,8 @@ def show_docked_toolbox(panel):
         panel._floating_geometry = panel.geometry()
     scroll = None
 
-    def close_dock(*_):
-        # Deleting the now-empty host during a mode switch is not a toolbox close.
-        if scroll is not None and panel._dock_scroll is scroll and shiboken6.isValid(panel):
-            panel.close()
-
     options = dict(label='Model Pack', retain=False, initialWidth=330,
-                   minimumWidth=max(310, panel.minimumSizeHint().width() + 18),
-                   closeCommand=close_dock)
+                   minimumWidth=max(310, panel.minimumSizeHint().width() + 18))
     target = next((name for name in ('ModelingToolkit', 'AttributeEditor',
                                     'ChannelBoxLayerEditor')
                    if cmds.workspaceControl(name, exists=True)), None)
@@ -2548,6 +2692,8 @@ def show_docked_toolbox(panel):
         options['dockToMainWindow'] = ('right', False)
     cmds.workspaceControl(DOCK_NAME, **options)
     try:
+        close_script = 'python("import tube_resection; tube_resection.close_docked_toolbox()");'
+        mel.eval(f"workspaceControl -edit -closeCommand {quote_mel_string(close_script)} {DOCK_NAME}")
         pointer = mui.MQtUtil.findControl(DOCK_NAME)
         if not pointer:
             raise RuntimeError('Maya did not create the Model Pack workspace control.')
@@ -2574,6 +2720,8 @@ def show_docked_toolbox(panel):
     scroll.setWidget(panel)
     panel._dock_scroll = scroll
     panel.show()
+    if not panel.selection_panel.isHidden():
+        panel._set_selection_panel_visible(True)
     set_docked(panel, True)
 
 
@@ -2581,6 +2729,9 @@ def show_floating_toolbox(panel):
     """Restore the classic standalone window without closing the toolbox."""
     scroll = panel._dock_scroll
     if scroll is not None:
+        selection_visible = not panel.selection_panel.isHidden()
+        panel._detach_selection_palette()
+        panel.selection_panel.setVisible(selection_visible)
         scroll.takeWidget()
         panel._dock_scroll = None
         try:
@@ -2652,7 +2803,7 @@ def launch_toolbox():
     linear_shift_ui.shutdown()
     for name in ("model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session","model_pack_bevel.unbevel_regions","model_pack_bevel.unbevel_triangles","model_pack_bevel.unbevel_faces","model_pack_bevel.search_cache","model_pack_bevel.unbevel","model_pack_bevel.bevel_detection","model_pack_bevel.seeded_detection",
                  "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
-                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_tool_icons","model_pack_release_check",
+                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
                  "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):

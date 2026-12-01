@@ -2,22 +2,44 @@
 from PySide6 import QtCore,QtGui,QtWidgets,QtSvg
 
 GROUPS={
- 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP'),
- 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Edge Flow','Auto Merge','Select','ExtrudeX','Crease','Make Planar','Circulize'),
- 'Curves':('ReSegments','Control Curve','Pencil Curve','Reset Tube','Curve Editor','Intersect Curve'),
- 'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Curve Mesh','Floater Pattern')}
+ 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop'),
+ 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
+ 'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
+ 'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
 def settings_icon():
     return icon('_settings')
 
 
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
-    '_settings': '<path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3v6m8 0v6m-6 0v6" stroke-width="2.5"/>',
+    'Retop Полигоны': '<path d="m8 3 13 6-5 12-13-6z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
+    'Retop Pause': '<path d="M8 5v14m8-14v14" stroke-width="3"/>',
+    'Retop Resume': '<path d="m8 5 11 7-11 7z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
+    'Retop Triangle': '<path d="m12 3 9 17H3z" fill="currentColor" fill-opacity=".28" stroke-width="1.8"/>',
+    'Retop N-gon': '<path d="m9 3 9 2 4 8-6 8-9-1-4-8z" fill="currentColor" fill-opacity=".28" stroke-width="1.8"/>',
+    'Retop Узлы': '<path d="m3 5 17-2-2 16-13 2z"/><path d="m3 5 15 14M20 3 5 21" opacity=".65"/><path d="M3 5h.1M20 3h.1M18 19h.1M5 21h.1" stroke-width="4"/>',
+    'Retop Штрихи': '<path d="M4 4c2 5 1 11 3 16m4-17c2 5 1 11 2 17m6-17c1 5 0 11 0 16" opacity=".65"/><path d="M3 8c6 1 12 0 18-2M4 15c6 1 12 0 17-2" stroke-width="2"/>',
+    'Retop Заполнить': '<path d="M3 3h18v18H3zM8 3v18m8-18v18M3 8h18M3 16h18"/><path d="M8 8h8v8H8z" fill="currentColor" opacity=".65"/>',
+    'Retop Разрезать': '<path d="m3 5 17-2-2 16-13 2z"/><path d="m3 18 18-12" stroke-width="2.6"/><path d="m12 12 4-8 5 2-5 4" fill="currentColor" stroke="none"/>',
+    'Retop Смарт ретопо': '<path d="m4 4 7-2 9 4 2 10-8 6-11-5zM4 4l9 6 7-4M13 10l1 12M3 17l10-7 9 6M8 3l-2 9 2 8m9-15 1 14" />',
+    'Retop Двигать пером': '<path d="m3 6 17-3-2 16-13 2zM5 12l14-2M11 5l1 14" opacity=".65"/><path d="M17 11a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" stroke-width="2"/><circle cx="12" cy="11" r="1" fill="currentColor"/>',
+    'Retop Коллапс': '<path d="m3 5 17-2-2 16-13 2z"/><path d="M3 5l9 7 8-9M5 21l7-9 6 7m-7-7h2" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
+    'Retop Разделить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m4 13 15-2" stroke-width="2.6"/>',
+    'Retop Скользить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m6 12 12-2m-9-1-3 3 3 2m6-6 3 2-3 3" stroke-width="2"/>',
+    'Retop Отверстия': '<path d="M12 2l8 5v10l-8 5-8-5V7zM12 2l4 10-4 10-4-10zM4 7l4 5-4 5m16-10-4 5 4 5" />',
+    'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
+    'Region': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/>',
+    'Path': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 3v14h14" stroke-width="2.7"/>',
+    'Grow': '<path d="M8 3h8v18H8z" fill="currentColor" stroke="none"/><path d="M8 7h8M8 17h8" stroke="#353b41" stroke-width="1"/><path d="m5 8-3 4 3 4m14-8 3 4-3 4" stroke-width="2"/>',
+    'Shrink': '<path d="M8 3h8v18H8z" opacity=".55"/><path d="M8 7h8v10H8z" fill="currentColor" stroke="none"/><path d="m2 8 3 4-3 4m20-8-3 4 3 4" stroke-width="2"/>',
+    'Along Loop': '<path d="M12 2l7 3 3 7-3 7-7 3-7-3-3-7 3-7zM12 7l3.5 1.5L17 12l-1.5 3.5L12 17l-3.5-1.5L7 12l1.5-3.5z" opacity=".68"/><path d="M5 5l7-3v5L8.5 8.5zM19 5l3 7h-5l-1.5-3.5zM19 19l-7 3v-5l3.5-1.5zM5 19l-3-7h5l1.5 3.5z" fill="currentColor" stroke="none"/>',
+    'Across Ring': '<path d="M12 2l6 2 4 5v6l-4 5-6 2-6-2-4-5V9l4-5zM12 2v20M6 4 4 12l2 8m12-16 2 8-2 8" opacity=".68"/><path d="M6 4h12l1 3H5zm-2 6h16v4H4zm1 7h14l-1 3H6z" fill="currentColor" stroke="none"/>',
+    '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
 'Clean History': '<path d="M5 5h14v16H5zM3 3h18M9 8v9m6-9v9"/>',
 'ExtrudeX': '<path d="M3 14l9 5 9-5-9-5zM12 9V2m-3 3 3-3 3 3"/>',
-'Crease': '<path d="M3 18l9-12 9 12M5 20l7-9 7 9"/>',
+'Crease': '<path d="M2.5 8.5 4.5 17 8.5 21h7l4-4 2-8.5M7 11.5 8.5 21m8.5-9.5L15.5 21"/><path d="M4.5 5.5 21.5 8.5M15 3.5l-8 8" stroke-width="0.8" opacity=".55"/><path d="M2.5 8.5 4.5 5.5 9 3.5h6l4.5 2 2 3-4.5 3H7Z" stroke-width="2.4"/>',
 'Make Planar': '<path d="M2 17h20M5 4v9m7-9v9m7-9v9M3 11l2 2 2-2m3 0 2 2 2-2m3 0 2 2 2-2"/>',
 'Circulize': '<circle cx="12" cy="12" r="8"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
 'Nonplanar HP': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
@@ -56,6 +78,11 @@ def icon(name):
  if name in _CACHE:return _CACHE[name]
  result=QtGui.QIcon()
  colors = ('#62c886', '#83dfa2') if name == '_update' else ('#d7a47c', '#e3b38c')
+ colors = {
+  'Retop Полигоны': ('#00a8ed', '#63d4ff'),
+  'Retop Triangle': ('#f0a456', '#ffd095'),
+  'Retop N-gon': ('#b68af1', '#d5b8ff'),
+ }.get(name, colors)
  for state,color in zip((QtGui.QIcon.Off, QtGui.QIcon.On), colors):
   body=PATHS[name].replace('currentColor',color)
   svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>'
@@ -84,3 +111,5 @@ def group_tools(window,data):
   head.toggled.connect(toggle);window.tool_groups[name]=(head,body)
  layout.addWidget(container,1,0,(len(data)+1)//2,2);window.tool_container=container
 
+ from model_pack_customize import Customization
+ window._customize = Customization(window, buttons, GROUPS)
