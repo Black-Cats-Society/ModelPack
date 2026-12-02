@@ -436,13 +436,15 @@ def handle_samples(guide, handle):
 
 
 class Draft:
-    def __init__(self):
+    def __init__(self, *, join_guides=True, snap_guides=True):
         self.guides = []
         self.selected = None
         self.drag = None
         self.undo = []
         self.picker = None
         self.anchor = None
+        self.join_guides = join_guides
+        self.snap_guides = snap_guides
 
     def cancel_drag(self):
         if self.drag is not None and self.drag["kind"] == "handle":
@@ -516,15 +518,16 @@ class Draft:
         nearby = intersect_plane(origin, adjacent, point, direction)
         return (nearby-point).length() if nearby is not None else 0.
 
-    @classmethod
-    def snap_endpoint(cls, viewport, cursor, point):
+    def snap_endpoint(self, viewport, cursor, point):
+        if not self.snap_guides:
+            return point, None
         geometry = viewport.visible_border_geometry()
         if not geometry:
             return point, None
         points, edges = geometry
         world = om.MPoint(*point)
         candidates = {vertex for a, b, border in edges if border for vertex in (a, b)}
-        radius = cls.endpoint_radius(viewport, world) * 1.8
+        radius = self.endpoint_radius(viewport, world) * 1.8
         projection = Projection(viewport.view, viewport.widget.width(), viewport.widget.height())
         cursor = QtCore.QPointF(cursor)
         matches = []
@@ -547,7 +550,7 @@ class Draft:
 
     def weld_endpoints(self, viewport, index, sides=(0, -1)):
         guide = self.guides[index]
-        if guide.closed:
+        if guide.closed or not self.join_guides:
             return
         joined = False
         for side in sides:
@@ -782,8 +785,7 @@ class Draft:
         controls = guide_controls(points, closed, density)
         return [Guide(drag["path"].fullPathName(), controls, points, closed, anchors)]
 
-    @staticmethod
-    def section(viewport, start, end):
+    def section(self, viewport, start, end):
         line = QtCore.QLineF(start, end)
         if line.length() < 7:
             return []
@@ -815,7 +817,7 @@ class Draft:
                         for side in (0, -1):
                             x, y, visible = projected[side]
                             if visible:
-                                points[side], anchors[side] = Draft.snap_endpoint(
+                                points[side], anchors[side] = self.snap_endpoint(
                                     viewport, QtCore.QPointF(x, height-1-y), points[side])
                     controls = guide_controls(points, closed, viewport.panel.stroke_spacing())
                     guides.append(Guide(path.fullPathName(), controls, points, closed, tuple(anchors)))

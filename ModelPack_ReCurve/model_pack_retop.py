@@ -14,6 +14,7 @@ from model_pack_linear_shift.overlay import Canvas, Projection
 from model_pack_retop_depth import DepthDisplay
 from model_pack_retop_edit import commit as commit_stroke, update_points
 from model_pack_retop_strokes import Draft as StrokeDraft, append_faces, draft_mesh
+from model_pack_retop_smart import MODES as SMART_MODES, boundary_edges, build as smart_mesh
 
 
 KIND = "retop"
@@ -25,6 +26,9 @@ GUIDES = {
                "Концы цепляются за вершины открытого края LP. "
                "ПКМ выбирает штрих, ЛКМ двигает его точки. Enter создаёт сетку, Esc очищает черновик. "
                "Ctrl + колесо меняет число сегментов колец."),
+    "Смарт ретопо": ("Нарисуйте центральный штрих, параллельные профили или замкнутый контур. "
+                     "ПКМ выбирает штрих, ЛКМ двигает его точки. Ctrl + колесо меняет U, "
+                     "Ctrl + Shift + колесо меняет V. Enter применяет, Esc очищает черновик."),
     "Полигоны": ("ЛКМ по открытому ребру начинает соседнюю грань. ЛКМ рядом с вершиной края "
                  "подхватывает одну вершину. Ctrl+Z убирает последний угол, Esc отменяет набросок."),
     "Двигать пером": "ЛКМ двигает область внутри круга. Shift сглаживает, колесо меняет радиус.",
@@ -42,7 +46,9 @@ EDGE_CURSOR_MODES = (*PRECISE_EDGE_MODES, "Полигоны", "Коллапс", 
 EDGE_CURSOR_RADIUS = 28
 VERTEX_SNAP_RADIUS = 12
 EDGE_MODES = ("Отверстия", "Коллапс", *PRECISE_EDGE_MODES)
-CUSTOM_MODES = ("Полигоны", "Штрихи", "Двигать пером", "Удалить", *EDGE_MODES)
+SMART_RETOPO = "Смарт ретопо"
+STROKE_MODES = ("Штрихи", SMART_RETOPO)
+CUSTOM_MODES = ("Полигоны", *STROKE_MODES, "Двигать пером", "Удалить", *EDGE_MODES)
 POLYGON_MODES = ("Quad Draw", "Треугольники", "N-gon")
 POLYGON_COLORS = dict(zip(POLYGON_MODES, ("#00a8ed", "#f0a456", "#b68af1")))
 POLYGON_ICONS = dict(zip(POLYGON_MODES, ("Retop Полигоны", "Retop Triangle", "Retop N-gon")))
@@ -340,7 +346,7 @@ class RetopCanvas(Canvas):
             painter.setPen(QtGui.QPen(QtGui.QColor("#f2c599"), 2.5))
             for line in tool.cut_frame:
                 painter.drawLine(*line)
-        if tool.mode == "Штрихи":
+        if tool.mode in STROKE_MODES:
             tool.paint_strokes(painter)
         if tool.mode in EDGE_CURSOR_MODES and tool.cursor is not None:
             painter.setBrush(QtCore.Qt.NoBrush)
@@ -411,6 +417,10 @@ class Viewport(QtCore.QObject):
         self.stroke_projection_key = None
         self.stroke_projected = {}
         self.stroke_live = None
+        self.smart_ready = False
+        self.smart_inputs = None
+        self.smart_wire = ()
+        self.smart_projected = None
         self.seeded = False
         self.camera_state = None
         self.camera_timer = QtCore.QTimer(self)
@@ -432,6 +442,7 @@ class Viewport(QtCore.QObject):
         self.stroke_frame.clear()
         self.stroke_projected.clear()
         self.stroke_live = None
+        self.reset_smart_preview()
         self.stroke_projection_key = None
         self.clear_brush_surface()
         self.clear_border_geometry()
@@ -708,6 +719,14 @@ class Viewport(QtCore.QObject):
             line = projection.line(om.MPoint(*a), om.MPoint(*b))
             return tuple(QtCore.QPointF(x, height-1-y) for x, y in line) if line else None
 
+        if self.mode == SMART_RETOPO:
+            self.update_smart_preview()
+            if self.smart_projected is None or self.smart_projected[0] != self.camera_state:
+                lines = [[line for a, b in edges if (line := segment(a, b))] for edges in self.smart_wire]
+                self.smart_projected = self.camera_state, lines
+            colors = ("#64a4f5", "#e8c77d", "#b2ef95")
+            frame.extend((color, lines, []) for color, lines in zip(colors, self.smart_projected[1]))
+
         caches = {}
         for index, guide in enumerate(self.strokes.guides):
             selected = index == self.strokes.selected
@@ -761,7 +780,7 @@ class Viewport(QtCore.QObject):
             painter.setPen(QtGui.QPen(QtGui.QColor("#202329"), 1.2))
             for control in controls:
                 painter.drawEllipse(control, 3.8, 3.8)
-        if self.strokes and self.strokes.drag and self.strokes.drag["kind"] == "section":
+        if self.mode == "Штрихи" and self.strokes and self.strokes.drag and self.strokes.drag["kind"] == "section":
             painter.setPen(QtGui.QColor("#f2c599"))
             painter.drawText(self.strokes.drag["end"] + QtCore.QPointF(12, -9),
                              str(self.panel.ring_segments))
@@ -2216,15 +2235,77 @@ class Viewport(QtCore.QObject):
             self.point_face = preview
             self.refresh()
 
+    def reset_smart_preview(self):
+        self.smart_ready = False
+        self.smart_inputs = None
+        self.smart_wire = ()
+        self.smart_projected = None
+
+    def build_smart_patch(self):
+        panel = self.panel
+        return smart_mesh(panel.smart_mode.currentText(), self.strokes.guides, panel.session.references,
+                          panel.smart_u.value(), panel.smart_v.value(), panel.smart_width.value(),
+                          panel.session.target)
+
+    def update_smart_preview(self):
+        panel = self.panel
+        mode = panel.smart_mode.currentText()
+        if self.strokes.drag is not None:
+            return
+        guides = tuple(self.strokes.guides)
+        inputs = (mode, panel.smart_u.value(), panel.smart_v.value(), panel.smart_width.value(),
+                  self.smart_ready, panel.session.target, tuple(map(id, guides)))
+        if self.smart_inputs is not None and self.smart_inputs[0] == inputs:
+            return
+        self.smart_inputs = inputs, guides
+        self.smart_wire = ()
+        self.smart_projected = None
+        panel.smart_apply.setText("Preview" if mode == "Quadrangulation" and not self.smart_ready else "Apply")
+        panel.smart_apply.setEnabled(False)
+        hint = {
+            "Strip": "Нарисуйте один центральный штрих.",
+            "Loft": "Нарисуйте два или больше параллельных штрихов.",
+            "Quadrangulation": "Замкните контур и нажмите Enter для превью.",
+        }[mode]
+        if not guides or (mode == "Loft" and len(guides) < 2):
+            panel.smart_hint.setText(hint)
+            return
+        if mode == "Quadrangulation" and not self.smart_ready:
+            panel.smart_hint.setText(hint)
+            panel.smart_apply.setEnabled(len(guides) == 1 and guides[0].closed)
+            return
+        try:
+            points, faces, bindings = self.build_smart_patch()
+        except (RuntimeError, ValueError) as error:
+            panel.smart_hint.setText(str(error))
+            return
+        border = {tuple(sorted(edge)) for edge in boundary_edges(faces)}
+        edges = {tuple(sorted((a, b))) for face in faces for a, b in zip(face, face[1:]+face[:1])}
+        welded = {edge for edge in border if all(i in bindings for i in edge)}
+        self.smart_wire = [[(points[a], points[b]) for a, b in group]
+                           for group in (edges-border, border-welded, welded)]
+        panel.smart_apply.setEnabled(True)
+        if mode == "Quadrangulation":
+            panel.smart_hint.setText(f"Квадов: {len(faces)}. Правьте контур и U/V. Enter — применить.")
+        else:
+            panel.smart_hint.setText(f"Квадов: {len(faces)}. Enter — применить.")
+
     def apply_strokes(self):
         session = self.panel.session
         self.panel.resolve_lp_target()
         session.validate()
-        points, faces, bindings = draft_mesh(self.strokes.guides, session.references,
-                                             self.panel.ring_segments, session.target)
-        if not faces:
-            raise ValueError("Штрихи не образуют замкнутые ячейки или кольца с продольным штрихом.")
-        name = "Retop Strokes"
+        smart = self.mode == SMART_RETOPO
+        if smart:
+            points, faces, bindings = self.build_smart_patch()
+            if self.panel.smart_mode.currentText() == "Quadrangulation" and not self.smart_ready:
+                self.smart_ready = True
+                return
+        else:
+            points, faces, bindings = draft_mesh(self.strokes.guides, session.references,
+                                                 self.panel.ring_segments, session.target)
+            if not faces:
+                raise ValueError("Штрихи не образуют замкнутые ячейки или кольца с продольным штрихом.")
+        name = "Smart Retopo" if smart else "Retop Strokes"
         cmds.undoInfo(openChunk=True, chunkName=name)
         try:
             try:
@@ -2239,6 +2320,7 @@ class Viewport(QtCore.QObject):
                 cmds.undo()
             raise
         self.strokes.clear()
+        self.reset_smart_preview()
         self.panel.update_lp_label()
         self.panel.sync_native_display()
 
@@ -2255,7 +2337,9 @@ class Viewport(QtCore.QObject):
         elif event.key() == QtCore.Qt.Key_Escape and draft.anchor is not None:
             action = draft.undo_last
         elif event.key() == QtCore.Qt.Key_Escape and (draft.guides or draft.drag):
-            action = draft.clear
+            def action():
+                draft.clear()
+                self.reset_smart_preview()
         elif event.key() in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace) and draft.selected is not None:
             action = draft.remove_selected
         elif event.matches(QtGui.QKeySequence.Undo) and (draft.undo or draft.drag or draft.anchor):
@@ -2272,9 +2356,16 @@ class Viewport(QtCore.QObject):
         draft = self.strokes
         modifiers = event.modifiers()
         if kind == QtCore.QEvent.Wheel and modifiers & QtCore.Qt.ControlModifier:
-            self.panel.ring_segments = max(3, min(64, self.panel.ring_segments +
-                (1 if event.angleDelta().y() > 0 else -1)))
-            cmds.optionVar(intValue=("ModelPack_RetopRingSegments", self.panel.ring_segments))
+            delta = event.angleDelta().y()
+            if not delta:
+                return False
+            direction = 1 if delta > 0 else -1
+            if self.mode == SMART_RETOPO:
+                spans = self.panel.smart_v if modifiers & QtCore.Qt.ShiftModifier else self.panel.smart_u
+                spans.setValue(spans.value() + direction)
+            else:
+                self.panel.ring_segments = max(3, min(64, self.panel.ring_segments + direction))
+                cmds.optionVar(intValue=("ModelPack_RetopRingSegments", self.panel.ring_segments))
         elif modifiers & (QtCore.Qt.AltModifier | QtCore.Qt.ControlModifier):
             draft.cancel_drag()
             self.restore_cursor()
@@ -2324,6 +2415,13 @@ class Viewport(QtCore.QObject):
                         QtCore.QEvent.MouseButtonRelease, QtCore.QEvent.Wheel,
                         QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease):
             return False
+        if (self.mode == SMART_RETOPO and self.strokes is not None
+                and isinstance(watched, QtGui.QWindow) and self.widget is not None and isValid(self.widget)
+                and watched is self.widget.window().windowHandle()
+                and kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)):
+            focus = QtWidgets.QApplication.focusWidget()
+            if focus is not None:
+                return self.stroke_key(focus, event)
         if not isinstance(watched, QtWidgets.QWidget):
             return False
         try:
@@ -2340,7 +2438,7 @@ class Viewport(QtCore.QObject):
                 return False
             if kind == QtCore.QEvent.KeyRelease:
                 return False
-            if self.mode == "Штрихи" and self.strokes is not None:
+            if self.mode in STROKE_MODES and self.strokes is not None:
                 if kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
                     return self.stroke_key(watched, event)
                 if not self.attach(point, watched):
@@ -2800,6 +2898,47 @@ class Panel(QtWidgets.QGroupBox):
         stroke_row.addWidget(self.density_value)
         stroke_row.addWidget(smooth)
         fields.addWidget(self.stroke_settings, 3, 0, 1, 3)
+        self.smart_settings = QtWidgets.QWidget(settings)
+        smart_layout = QtWidgets.QGridLayout(self.smart_settings)
+        smart_layout.setContentsMargins(2, 0, 0, 0)
+        smart_layout.setSpacing(4)
+        self.smart_mode = QtWidgets.QComboBox(self.smart_settings)
+        self.smart_mode.setAccessibleName("Smart Retopo mode")
+        self.smart_mode.addItems(SMART_MODES)
+        key = "ModelPack_RetopSmartMode"
+        saved = cmds.optionVar(q=key) if cmds.optionVar(exists=key) else "Loft"
+        self.smart_mode.setCurrentText(saved if saved in SMART_MODES else "Loft")
+        smart_layout.addWidget(self.smart_mode, 0, 0, 1, 2)
+        self.smart_apply = QtWidgets.QPushButton("Apply", self.smart_settings)
+        self.smart_apply.setToolTip("Enter в окне проекции выполняет то же действие.")
+        self.smart_apply.clicked.connect(lambda: self.viewport.queue_edit(self.viewport.apply_strokes))
+        smart_layout.addWidget(self.smart_apply, 0, 3, 1, 3)
+        for column, (attr, title, maximum, default, tip) in enumerate((
+            ("smart_u", "U", 64, 12, "Число квадов вдоль направляющих или первой пары сторон."),
+            ("smart_v", "V", 64, 4, "Число квадов поперёк. В Loft между каждой парой профилей есть хотя бы один ряд."),
+            ("smart_width", "Width", 100, 25, "Полная ширина полосы в процентах от длины штриха."),
+        )):
+            label = QtWidgets.QLabel(title, self.smart_settings)
+            field = QtWidgets.QSpinBox(self.smart_settings)
+            field.setRange(1, maximum)
+            field.setKeyboardTracking(False)
+            field.setAccessibleName(f"Smart Retopo {title}")
+            field.setToolTip(tip)
+            key = "ModelPack_RetopSmart" + title
+            field.setValue(cmds.optionVar(q=key) if cmds.optionVar(exists=key) else default)
+            field.valueChanged.connect(lambda value, key=key: self.change_smart_value(key, value))
+            label.setBuddy(field)
+            smart_layout.addWidget(label, 1, 2*column)
+            smart_layout.addWidget(field, 1, 2*column+1)
+            setattr(self, attr, field)
+            if attr == "smart_width":
+                self.smart_width_label = label
+                field.setSuffix("%")
+        self.smart_hint = QtWidgets.QLabel(self.smart_settings)
+        self.smart_hint.setWordWrap(True)
+        smart_layout.addWidget(self.smart_hint, 2, 0, 1, 6)
+        self.smart_mode.currentTextChanged.connect(lambda mode: self.run(self.change_smart_mode, mode))
+        fields.addWidget(self.smart_settings, 4, 0, 1, 3)
         snap_button = QtWidgets.QPushButton(self.tool_strip)
         snap_button.setAccessibleName("Snap LP")
         snap_button.setIcon(icon("Retop Snap LP"))
@@ -2893,6 +3032,29 @@ class Panel(QtWidgets.QGroupBox):
         if self.viewport.strokes is not None:
             self.viewport.strokes.update_density(self.stroke_spacing())
             self.viewport.refresh()
+
+    def stroke_draft(self, smart_mode=None):
+        drafts = getattr(self.toolbox, "_retop_stroke_drafts", None)
+        if drafts is None:
+            drafts = self.toolbox._retop_stroke_drafts = {}
+        key = surface_key(self.session.references)
+        if smart_mode is not None:
+            key = (key, smart_mode)
+        if key not in drafts:
+            drafts[key] = StrokeDraft(join_guides=smart_mode in (None, "Quadrangulation"),
+                                      snap_guides=smart_mode in (None, "Loft"))
+        return drafts[key]
+
+    def change_smart_mode(self, mode):
+        cmds.optionVar(stringValue=("ModelPack_RetopSmartMode", mode))
+        self.smart_width.setVisible(mode == "Strip")
+        self.smart_width_label.setVisible(mode == "Strip")
+        if self.viewport.mode == SMART_RETOPO:
+            self.activate(SMART_RETOPO)
+
+    def change_smart_value(self, key, value):
+        cmds.optionVar(intValue=(key, value))
+        self.viewport.refresh()
 
     def stroke_spacing(self):
         lengths = []
@@ -3025,6 +3187,9 @@ class Panel(QtWidgets.QGroupBox):
         previous = self.session.target
         target = self.resolve_lp_target()
         self.viewport.update_polygon_chain(None)
+        if self.viewport.mode == SMART_RETOPO:
+            self.viewport.smart_inputs = None
+            self.viewport.refresh()
         if self.viewport.mode is not None and self.session.context and cmds.currentCtx() != self.session.context:
             self.session.start(native=not self.z_offset.isChecked())
         if target != previous and self.viewport.mode is not None:
@@ -3107,7 +3272,10 @@ class Panel(QtWidgets.QGroupBox):
 
     def sync_buttons(self):
         from model_pack_tool_icons import icon
-        self.stroke_settings.setVisible(self.viewport.mode == "Штрихи")
+        self.stroke_settings.setVisible(self.viewport.mode in STROKE_MODES)
+        self.smart_settings.setVisible(self.viewport.mode == SMART_RETOPO)
+        self.smart_width.setVisible(self.smart_mode.currentText() == "Strip")
+        self.smart_width_label.setVisible(self.smart_mode.currentText() == "Strip")
         for label, button in self.tool_buttons.items():
             button.setChecked(self.viewport.holes_visible() if label == "Отверстия" else label == self.viewport.mode)
         polygon = self.tool_buttons["Полигоны"]
@@ -3192,20 +3360,15 @@ class Panel(QtWidgets.QGroupBox):
         self.viewport.enable(mode)
         try:
             self.session.start(native=not self.z_offset.isChecked())
-            if mode == "Штрихи":
-                drafts = getattr(self.toolbox, "_retop_stroke_drafts", None)
-                if drafts is None:
-                    drafts = self.toolbox._retop_stroke_drafts = {}
-                key = surface_key(self.session.references)
-                if key not in drafts:
-                    drafts[key] = StrokeDraft()
-                self.viewport.strokes = drafts[key]
+            if mode in STROKE_MODES:
+                smart_mode = self.smart_mode.currentText() if mode == SMART_RETOPO else None
+                self.viewport.strokes = self.stroke_draft(smart_mode)
             if self.session.context is not None:
                 self.sync_snap_context()
             self.sync_native_display()
             if mode == "Отверстия":
                 self.show_holes = True
-            if self.show_holes or mode in ("Штрихи", "Узлы"):
+            if self.show_holes or mode in (*STROKE_MODES, "Узлы"):
                 self.viewport.bind_active_view()
             if not self.save_callbacks and not cmds.about(batch=True):
                 self.save_callbacks = [
