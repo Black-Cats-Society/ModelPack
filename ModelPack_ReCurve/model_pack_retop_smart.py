@@ -1,12 +1,12 @@
 """Quad patches from the editable guides used by Retop Strokes."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 
 import numpy as np
 from maya.api import OpenMaya as om
 
 from model_pack_nonplanar_hp import world_mesh
-from model_pack_retop_strokes import LPBorder, check_stitch, distances, resample, xyz
+from model_pack_retop_strokes import LPBorder, check_stitch, crossings, distances, resample, xyz
 
 
 MODES = ("Strip", "Loft", "Quadrangulation")
@@ -94,13 +94,98 @@ def loft(guides, u, v):
     gaps = np.linalg.norm(np.diff(order, axis=0), axis=2).mean(axis=1)
     if np.any(gaps <= 1e-10):
         raise ValueError("Разведите совпадающие профили Loft.")
-    spans = np.ones(len(gaps), dtype=int)
-    for _ in range(max(0, v-len(gaps))):
-        spans[np.argmax(gaps/spans)] += 1
-    rows = [a + (b-a)*t for a, b, steps in zip(order, order[1:], spans)
-            for t in np.arange(steps)/steps]
-    rows.append(order[-1])
-    return np.concatenate(rows), grid_faces(len(rows), columns, closed)
+    # Interpolate corresponding U samples across the profiles. Centripetal
+    # knots limit overshoot where two strokes are much closer than the rest.
+    profiles = np.asarray(order)
+    knots = np.r_[0., np.cumsum(np.sqrt(gaps))]
+    tangents = np.gradient(profiles, knots, axis=0)
+    t = np.linspace(0, 1, 25)[:-1, None, None]
+    curve = []
+    for i, span in enumerate(np.diff(knots)):
+        a, b = profiles[i:i+2]
+        da, db = tangents[i:i+2] * span
+        curve.append((1-t)*a + t*b + t*(1-t)*((1-t)*(da-b+a) + t*(b-a-db)))
+    dense = np.concatenate((*curve, profiles[-1:]))
+    # Share the V parameter across columns so each row is continuous and
+    # evenly spaced by mean arc length, irrespective of the guide positions.
+    arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(dense, axis=0), axis=2).mean(axis=1))]
+    rows = resample(dense.reshape(len(dense), -1), np.linspace(0, arc[-1], v+1), arc)
+    return rows.reshape(-1, 3), grid_faces(v+1, columns, closed)
+
+
+def stroke_contour(guides):
+    """Return the sides of a single loop, trimming stroke tails at junctions."""
+    if len(guides) == 1 and guides[0].closed:
+        return [guides[0].points]
+    error = "Замкните один контур: нарисуйте петлю или пересеките штрихи в углах."
+    if len(guides) < 2 or any(guide.closed or guide.source != guides[0].source for guide in guides):
+        raise ValueError(error)
+    paths = [guide.points for guide in guides]
+    arcs = [distances(points) for points in paths]
+    tolerance = max(1e-8, np.linalg.norm(np.ptp(np.concatenate(paths), axis=0)) * .0035)
+    positions = []
+
+    def junction(point):
+        for i, other in enumerate(positions):
+            if np.linalg.norm(point-other) <= tolerance:
+                return i
+        positions.append(point)
+        return len(positions)-1
+
+    hits = [[(0., junction(points[0])), (arc[-1], junction(points[-1]))]
+            for points, arc in zip(paths, arcs)]
+    for i, points in enumerate(paths):
+        for j, other in enumerate(paths[:i]):
+            for s, t, point in crossings(points, other, tolerance):
+                node = junction(point)
+                hits[i].append((s, node))
+                hits[j].append((t, node))
+
+    edges, adjacency = [], defaultdict(set)
+    for points, arc, cuts in zip(paths, arcs, hits):
+        # A crossing near a stroke endpoint can reuse the same junction.
+        ordered = []
+        for phase, node in sorted(cuts):
+            if not ordered or node != ordered[-1][1]:
+                ordered.append((phase, node))
+        for (start, a), (end, b) in zip(ordered, ordered[1:]):
+            if end-start <= tolerance:
+                continue
+            side = np.vstack((positions[a], points[(arc > start) & (arc < end)], positions[b]))
+            edge = len(edges)
+            edges.append((a, b, side))
+            adjacency[a].add(edge)
+            adjacency[b].add(edge)
+
+    tails = deque(node for node, links in adjacency.items() if len(links) == 1)
+    while tails:
+        node = tails.popleft()
+        if not adjacency[node]:
+            continue
+        edge = adjacency[node].pop()
+        a, b, _ = edges[edge]
+        other = b if a == node else a
+        adjacency[other].remove(edge)
+        if len(adjacency[other]) == 1:
+            tails.append(other)
+    contour = {edge for links in adjacency.values() for edge in links}
+    if not contour:
+        raise ValueError(error)
+    ambiguous = "Оставьте один замкнутый контур без пересекающихся петель."
+    if any(len(links) > 2 for links in adjacency.values()):
+        raise ValueError(ambiguous)
+    edge = min(contour)
+    start = node = edges[edge][0]
+    sides = []
+    while edge in contour:
+        a, b, side = edges[edge]
+        sides.append(side if a == node else side[::-1])
+        node = b if a == node else a
+        contour.remove(edge)
+        edge, = adjacency[node] - {edge}
+    if node != start or contour:
+        raise ValueError(ambiguous)
+    return sides
 
 
 def cross2(a, b):
@@ -166,16 +251,20 @@ def triangulate(outline, epsilon):
     return triangles + [tuple(ring)]
 
 
-def contour_patch(points, u, v):
+def contour_patch(sides, u, v):
+    points = np.concatenate([*(side[:-1] for side in sides), sides[-1][-1:]])
     centered = points-points.mean(axis=0)
     _, _, axes = np.linalg.svd(centered, full_matrices=False)
     outline = centered @ axes[:2].T
-    corners = contour_corners(outline)
-    if len(corners) < 3:
-        raise ValueError("Нарисуйте контур, который охватывает участок поверхности.")
-    points = np.concatenate((points[corners[0]:-1], points[:corners[0]+1]))
-    cuts = [i-corners[0] for i in corners] + [len(points)-1]
-    sides = [points[a:b+1] for a, b in zip(cuts, cuts[1:])]
+    if len(sides) in (3, 4):
+        cuts = np.r_[0, np.cumsum([len(side)-1 for side in sides])]
+    else:
+        corners = contour_corners(outline)
+        if len(corners) < 3:
+            raise ValueError("Нарисуйте контур, который охватывает участок поверхности.")
+        points = np.concatenate((points[corners[0]:-1], points[:corners[0]+1]))
+        cuts = [i-corners[0] for i in corners] + [len(points)-1]
+        sides = [points[a:b+1] for a, b in zip(cuts, cuts[1:])]
     planar = (points-points[0]) @ axes[:2].T
     size = np.linalg.norm(np.ptp(planar, axis=0))
     eps = size**2 * 1e-10
@@ -283,8 +372,6 @@ def build(mode, guides, references, u, v, width, target=None):
         raise ValueError("Нарисуйте минимум два параллельных штриха для Loft.")
     if mode == "Strip" and len(guides) != 1:
         raise ValueError("Для Strip нужен один центральный штрих.")
-    if mode == "Quadrangulation" and (len(guides) != 1 or not guides[0].closed):
-        raise ValueError("Для Quadrangulation замкните один контур на HP.")
     guide = guides[0]
     path = next((p for p in references if p.isValid() and p.fullPathName() == guide.source), None)
     if path is None or any(other.source != guide.source for other in guides):
@@ -295,7 +382,7 @@ def build(mode, guides, references, u, v, width, target=None):
     elif mode == "Loft":
         points, faces = loft(guides, u, v)
     else:
-        points, faces = contour_patch(guide.points, u, v)
+        points, faces = contour_patch(stroke_contour(guides), u, v)
     points = np.asarray([surface.project(point) for point in points])
     polygons = points[np.asarray(faces)]
     a, b, c, d = polygons.transpose(1, 0, 2)

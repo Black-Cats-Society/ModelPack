@@ -14,7 +14,7 @@ from model_pack_linear_shift.overlay import Canvas, Projection
 from model_pack_retop_depth import DepthDisplay
 from model_pack_retop_edit import commit as commit_stroke, update_points
 from model_pack_retop_strokes import Draft as StrokeDraft, append_faces, draft_mesh
-from model_pack_retop_smart import MODES as SMART_MODES, boundary_edges, build as smart_mesh
+from model_pack_retop_smart import MODES as SMART_MODES, boundary_edges, build as smart_mesh, stroke_contour
 
 
 KIND = "retop"
@@ -2265,14 +2265,19 @@ class Viewport(QtCore.QObject):
         hint = {
             "Strip": "Нарисуйте один центральный штрих.",
             "Loft": "Нарисуйте два или больше параллельных штрихов.",
-            "Quadrangulation": "Замкните контур и нажмите Enter для превью.",
+            "Quadrangulation": "Нарисуйте петлю или пересеките штрихи в углах.",
         }[mode]
         if not guides or (mode == "Loft" and len(guides) < 2):
             panel.smart_hint.setText(hint)
             return
         if mode == "Quadrangulation" and not self.smart_ready:
-            panel.smart_hint.setText(hint)
-            panel.smart_apply.setEnabled(len(guides) == 1 and guides[0].closed)
+            try:
+                stroke_contour(guides)
+            except ValueError as error:
+                panel.smart_hint.setText(str(error))
+            else:
+                panel.smart_hint.setText("Контур замкнут. Enter — показать превью.")
+                panel.smart_apply.setEnabled(True)
             return
         try:
             points, faces, bindings = self.build_smart_patch()
@@ -2915,7 +2920,7 @@ class Panel(QtWidgets.QGroupBox):
         smart_layout.addWidget(self.smart_apply, 0, 3, 1, 3)
         for column, (attr, title, maximum, default, tip) in enumerate((
             ("smart_u", "U", 64, 12, "Число квадов вдоль направляющих или первой пары сторон."),
-            ("smart_v", "V", 64, 4, "Число квадов поперёк. В Loft между каждой парой профилей есть хотя бы один ряд."),
+            ("smart_v", "V", 64, 4, "Число квадов поперёк. В Loft ряды распределяются по всей длине."),
             ("smart_width", "Width", 100, 25, "Полная ширина полосы в процентах от длины штриха."),
         )):
             label = QtWidgets.QLabel(title, self.smart_settings)
