@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.168-recurve-fastdraft",
+  "tag_name": "v0.1.169-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-02T10:44:23Z",
-  "body": "Retop improvements and fixes\r\n\r\n- Fixed Points polygon detection at different camera angles and zoom levels, quad preview and point reuse.\r\n- Improved polygon continuation, Escape and double-click completion, Cut, Undo and stroke spacing.\r\n- Updated Retop and Select palette icons and sizing.\r\n- Preserved merged ReCurve and Fast Draft changes.\r\n\r\nVerified in Autodesk Maya 2027 with isolated scenes. ExtrudeX requires its separately installed third-party package.\r\n",
+  "published_at": "2026-12-02T17:18:13Z",
+  "body": "## «Смарт ретопо» в Retop\n\n- **Loft** строит сетку между двумя и более параллельными штрихами. Профили можно рисовать в разном порядке и направлении. Каждый профиль задаёт ряд сетки, U и V управляют плотностью.\n- **Strip** строит полосу квадов по обе стороны центрального штриха. Доступны U, V и ширина полосы.\n- **Quadrangulation** заполняет замкнутый контур квадами. Первый Enter показывает сетку, затем можно поправить контур и U/V. Второй Enter добавляет сетку в LP.\n- Совпадающие открытые рёбра LP с подходящим шагом сшиваются автоматически. Сшиваемый край виден зелёным на превью. Применение можно отменить через Undo.\n\nПроверено в Autodesk Maya 2027 на Windows. Для установки распакуйте ZIP целиком и запустите `install_model_pack.py` в Maya.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.168-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.168-recurve-fastdraft/ModelPack_0.1.168-recurve-fastdraft.zip",
-      "size": 1049008,
-      "digest": "sha256:336693b312c62c3839829c33519fd8cd71f41d88f12066e9c2a2ee18fcedaedd"
+      "name": "ModelPack_0.1.169-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.169-recurve-fastdraft/ModelPack_0.1.169-recurve-fastdraft.zip",
+      "size": 1058080,
+      "digest": "sha256:d06499f0cf518029757f6ea6029caf5d149dca1eb858b317fb32db302f4354be"
     }
   ]
 }
