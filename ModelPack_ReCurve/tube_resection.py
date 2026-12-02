@@ -1046,10 +1046,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             return
         # Topology commands can replace input history without creating a shape.
         if destination.node().hasFn(om.MFn.kMesh) and destination.partialName(useLongNames=True) == 'inMesh':
-            self._queue_scene_reset(sys._getframe(1))
+            self._queue_scene_reset(sys._getframe().f_back)
 
     def _scene_structure_changed(self, *_):
-        self._queue_scene_reset(sys._getframe(1))
+        self._queue_scene_reset(sys._getframe().f_back)
 
     def _queue_scene_reset(self, frame):
         if self._active_tool is None or self._changing_tool or getattr(self, '_model_pack_closed', False):
@@ -1447,10 +1447,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             button = QtWidgets.QPushButton(self.selection_panel)
             button.setAccessibleName(label)
             button.setIcon(selection_icon(label))
-            button.setIconSize(QtCore.QSize(24, 24))
-            button.setFixedSize(38, 38)
-            button.setStyleSheet("QPushButton { min-height: 36px; max-height: 36px; padding: 0; }")
-            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            from model_pack_tool_icons import style_palette_button
+            style_palette_button(button)
             button.clicked.connect(command)
             self.selection_actions[label] = button
         self.selection_actions['Region'].setCheckable(True)
@@ -2090,7 +2088,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.destroyed.connect(host.hide)
         self.destroyed.connect(host.deleteLater)
         self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
-        self.selection_skip.setFixedWidth(44)
+        from model_pack_tool_icons import PALETTE_BUTTON_SIZE
+        self.selection_skip.setFixedWidth(PALETTE_BUTTON_SIZE)
         self._layout_selection_actions(docked=True)
 
     def _position_selection_palette(self):
@@ -2803,7 +2802,7 @@ def launch_toolbox():
     linear_shift_ui.shutdown()
     for name in ("model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session","model_pack_bevel.unbevel_regions","model_pack_bevel.unbevel_triangles","model_pack_bevel.unbevel_faces","model_pack_bevel.search_cache","model_pack_bevel.unbevel","model_pack_bevel.bevel_detection","model_pack_bevel.seeded_detection",
                  "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
-                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
+                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop_strokes","model_pack_retop","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
                  "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):

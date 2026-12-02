@@ -138,12 +138,12 @@ def surface_frame(hit, angle=0.0):
     return Frame.make(hit.point, hit.normal, tangent, angle)
 
 
-def raycast(origin, direction, candidates):
+def raycast(origin, direction, candidates, *, hidden_target=None):
     """Pick the nearest visible mesh from an explicit viewport candidate list."""
     direction = om.MVector(direction).normal()
     nearest = None
     for path in candidates:
-        if not path.isValid() or not path.isVisible():
+        if not path.isValid() or (not path.isVisible() and path != hidden_target):
             continue
         mesh = om.MFnMesh(path)
         if mesh.isIntermediateObject:
