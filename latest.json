@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.169-recurve-fastdraft",
+  "tag_name": "v0.1.170-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-02T17:18:13Z",
-  "body": "## «Смарт ретопо» в Retop\n\n- **Loft** строит сетку между двумя и более параллельными штрихами. Профили можно рисовать в разном порядке и направлении. Каждый профиль задаёт ряд сетки, U и V управляют плотностью.\n- **Strip** строит полосу квадов по обе стороны центрального штриха. Доступны U, V и ширина полосы.\n- **Quadrangulation** заполняет замкнутый контур квадами. Первый Enter показывает сетку, затем можно поправить контур и U/V. Второй Enter добавляет сетку в LP.\n- Совпадающие открытые рёбра LP с подходящим шагом сшиваются автоматически. Сшиваемый край виден зелёным на превью. Применение можно отменить через Undo.\n\nПроверено в Autodesk Maya 2027 на Windows. Для установки распакуйте ZIP целиком и запустите `install_model_pack.py` в Maya.\r\n",
+  "published_at": "2026-12-02T17:34:51Z",
+  "body": "## «Смарт ретопо» в Retop\n\n- **Loft** строит плавные сплайны через профили. Крайние штрихи задают границы, средние управляют формой. V задаёт точное число рядов, которые распределяются по длине независимо от положения промежуточных штрихов.\n- **Quadrangulation** принимает один замкнутый штрих или контур из пересекающихся штрихов. Хвосты за пересечениями отсекаются. Первый Enter показывает сетку, второй добавляет её в LP.\n\nПроверено в Autodesk Maya 2027 на Windows.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.169-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.169-recurve-fastdraft/ModelPack_0.1.169-recurve-fastdraft.zip",
-      "size": 1058080,
-      "digest": "sha256:d06499f0cf518029757f6ea6029caf5d149dca1eb858b317fb32db302f4354be"
+      "name": "ModelPack_0.1.170-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.170-recurve-fastdraft/ModelPack_0.1.170-recurve-fastdraft.zip",
+      "size": 1059224,
+      "digest": "sha256:e0243e069174e9b5f364a8d4ed0021103a75045e66e430f52ddbcdc4cc695ff2"
     }
   ]
 }
