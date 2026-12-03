@@ -2381,6 +2381,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             panel.run(panel.rescan_after_undo)
 
     def closeEvent(self, event):
+        if not hasattr(self, 'selection_panel'):
+            event.accept()
+            return
         if getattr(self, '_model_pack_closed', False):
             event.accept()
             return

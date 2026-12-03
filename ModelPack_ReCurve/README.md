@@ -1,6 +1,6 @@
 # Model Pack + ReCurve + Fast Draft
 
-**0.1.166-recurve-fastdraft** · объединение Model Pack с релизами 0.1.157–0.1.165
+**0.1.199-recurve-fastdraft** · обновление Retop — заполнение, Узлы, выделение и Smart Retopo
 
 В этом рабочем пространстве Maya загружает сборку из `ModelPack_ReCurve/`
 через существующий мост обновлений; ручная переустановка не требуется. Меню
@@ -10,7 +10,7 @@
 
 Ниже — справка и ссылка на оригинальный релиз GitHub.
 
-[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.166-recurve-fastdraft)
+[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.199-recurve-fastdraft)
 
 Распакуйте весь ZIP в постоянную папку с латинским путём. Выберите полку в Maya,
 перетащите `install_model_pack.py` в окно 3D-вида и сохраните полку через

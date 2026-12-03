@@ -166,6 +166,97 @@ def uninitializePlugin(plugin):
     om.MFnPlugin(plugin).deregisterNode(NODE_ID)
 
 
+AUTO_ISOLATE_RETOP = False
+
+
+class RetopIsolation(QtCore.QObject):
+    """Temporarily own model-panel isolate sets without changing DAG visibility."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.panel = panel
+        self.saved = {}
+        self.locked = set()
+        self.timer = QtCore.QTimer(self)
+        self.timer.setInterval(250)
+        self.timer.timeout.connect(self.sync)
+
+    def start(self):
+        if AUTO_ISOLATE_RETOP and not cmds.about(batch=True):
+            self.timer.start()
+            self.sync()
+
+    def sync(self):
+        if not self.timer.isActive():
+            return
+        paths = list(self.panel.session.references)
+        if self.panel.session.target is not None:
+            paths.append(self.panel.session.target)
+        members = {path.fullPathName() for path in paths if path.isValid()}
+        proxy = self.panel.depth_display.transform
+        if proxy and cmds.objExists(proxy):
+            members.add(proxy)
+        with without_undo():
+            for panel in cmds.getPanel(type="modelPanel") or []:
+                try:
+                    editor = cmds.modelPanel(panel, query=True, modelEditor=True)
+                    group = cmds.isolateSelect(panel, query=True, viewObjects=True)
+                    if panel not in self.saved:
+                        self.saved[panel] = (
+                            bool(cmds.isolateSelect(panel, query=True, state=True)),
+                            list(cmds.sets(group, query=True) or []) if group else [],
+                            bool(cmds.modelEditor(editor, query=True, viewSelected=True)),
+                        )
+                    if not group and panel not in self.locked:
+                        cmds.editor(editor, edit=True, lockMainConnection=True, mainListConnection="activeList")
+                        self.locked.add(panel)
+                        cmds.modelEditor(editor, edit=True, viewSelected=True)
+                    if not cmds.isolateSelect(panel, query=True, state=True):
+                        cmds.isolateSelect(panel, state=True)
+                    group = cmds.isolateSelect(panel, query=True, viewObjects=True)
+                    if not group:
+                        continue
+                    entries = cmds.sets(group, query=True) or []
+                    current = set(cmds.ls(entries, long=True) or []) if entries else set()
+                    if current != members:
+                        cmds.sets(clear=group)
+                        for member in sorted(members):
+                            cmds.isolateSelect(panel, addDagObject=member)
+                        cmds.isolateSelect(panel, update=True)
+                        omui.M3dView.scheduleRefreshAllViews()
+                except (RuntimeError, ValueError):
+                    # A model panel can disappear while a workspace is rebuilt.
+                    continue
+
+    def stop(self):
+        self.timer.stop()
+        saved, self.saved = self.saved, {}
+        locked, self.locked = self.locked, set()
+        if not saved:
+            return
+        panels = set(cmds.getPanel(type="modelPanel") or [])
+        with without_undo():
+            for panel, (enabled, members, view_selected) in saved.items():
+                if panel not in panels:
+                    continue
+                try:
+                    cmds.isolateSelect(panel, state=True)
+                    group = cmds.isolateSelect(panel, query=True, viewObjects=True)
+                    if group:
+                        cmds.sets(clear=group)
+                        surviving = [member for member in members if cmds.objExists(member)]
+                        if surviving:
+                            cmds.sets(surviving, addElement=group)
+                        cmds.isolateSelect(panel, update=True)
+                    cmds.isolateSelect(panel, state=enabled)
+                    editor = cmds.modelPanel(panel, query=True, modelEditor=True)
+                    cmds.modelEditor(editor, edit=True, viewSelected=view_selected)
+                    if panel in locked:
+                        cmds.editor(editor, edit=True, unlockMainConnection=True)
+                except (RuntimeError, ValueError):
+                    continue
+
+
 class DepthDisplay(QtCore.QObject):
     def __init__(self, panel):
         super().__init__(panel)
@@ -217,6 +308,11 @@ class DepthDisplay(QtCore.QObject):
 
     def hides(self, path):
         return path is not None and self.hidden_source is not None and path == self.hidden_source
+
+    def selection_bias(self):
+        if _snapshot is None or _snapshot.shape != self.shape:
+            return 0.
+        return _snapshot.bias * (1 + 2 * _snapshot.amount / 100.)
 
     def hide_source(self, path):
         if self.hides(path):
@@ -290,7 +386,10 @@ class DepthDisplay(QtCore.QObject):
             self.dirty = True
         key = om.MDagPath(target), tuple(target.inclusiveMatrix())
         now = monotonic()
-        if now >= self.next_panel_check or key != self.target_key:
+        isolation = getattr(self.panel, "isolation", None)
+        if isolation is not None and isolation.timer.isActive():
+            self.isolate_panels.clear()
+        elif now >= self.next_panel_check or key != self.target_key:
             self.sync_isolate(target)
             self.next_panel_check = now + .25
         if self.dirty or key != self.target_key:
@@ -333,3 +432,10 @@ class DepthDisplay(QtCore.QObject):
                 cmds.delete(self.transform)
             omui.M3dView.scheduleRefreshAllViews()
         self.shape = self.transform = None
+
+    def suspend_for_save(self):
+        global _snapshot
+        self.timer.stop()
+        _snapshot = None
+        self.dirty = True
+        self.restore_source()

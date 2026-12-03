@@ -11,10 +11,20 @@ from model_pack_bevel.session import without_undo
 from model_pack_nonplanar_hp import selected_meshes, world_mesh, world_surface
 from model_pack_draft.core import intersect_plane, path_for, raycast, ui_distance
 from model_pack_linear_shift.overlay import Canvas, Projection
-from model_pack_retop_depth import DepthDisplay
+from model_pack_retop_depth import DepthDisplay, RetopIsolation
 from model_pack_retop_edit import commit as commit_stroke, update_points
 from model_pack_retop_strokes import Draft as StrokeDraft, append_faces, draft_mesh
-from model_pack_retop_smart import MODES as SMART_MODES, boundary_edges, build as smart_mesh, stroke_contour
+from model_pack_retop_smart import MODES as SMART_MODES, boundary_edges, build as smart_mesh, quad_outline
+from model_pack_retop_fill import build_fill
+
+TRIPO_RETOPO_VISIBLE = False
+
+
+def settings_separator(parent):
+    line = QtWidgets.QFrame(parent)
+    line.setFixedHeight(1)
+    line.setStyleSheet("background-color: #505456;")
+    return line
 
 
 KIND = "retop"
@@ -30,9 +40,13 @@ GUIDES = {
                      "ПКМ выбирает штрих, ЛКМ двигает его точки. Ctrl + колесо меняет U, "
                      "Ctrl + Shift + колесо меняет V. Enter применяет, Esc очищает черновик."),
     "Полигоны": ("ЛКМ по открытому ребру начинает соседнюю грань. ЛКМ рядом с вершиной края "
-                 "подхватывает одну вершину. Ctrl+Z убирает последний угол, Esc отменяет набросок."),
+                 "подхватывает одну вершину. Удерживайте ЛКМ и тяните любую вершину LP. "
+                 "Ctrl+Z убирает последний угол, Esc отменяет набросок."),
     "Двигать пером": "ЛКМ двигает область внутри круга. Shift сглаживает, колесо меняет радиус.",
     "Отверстия": "ЛКМ на кнопке включает или выключает подсветку во всех инструментах. ПКМ включает закрытие отверстий кликом по контуру.",
+    "Заполнить": ("Наведите на открытое ребро LP для превью, ЛКМ добавляет сетку. "
+                  "Край сохраняется. На нечётном контуре остаётся один треугольник. "
+                  "Auto Snap притягивает новые вершины к HP."),
     "Коллапс": "ЛКМ схлопывает одно ребро LP. Shift + ЛКМ схлопывает кольцо.",
     "Удалить": ("Наведите на вершину, ребро или грань LP. ЛКМ удаляет подсвеченный компонент. "
                 "Удерживайте Shift при наведении на ребро, чтобы удалить луп."),
@@ -45,10 +59,10 @@ PRECISE_EDGE_MODES = ("Разрезать", "Скользить", "Сдвину�
 EDGE_CURSOR_MODES = (*PRECISE_EDGE_MODES, "Полигоны", "Коллапс", "Удалить")
 EDGE_CURSOR_RADIUS = 28
 VERTEX_SNAP_RADIUS = 12
-EDGE_MODES = ("Отверстия", "Коллапс", *PRECISE_EDGE_MODES)
+EDGE_MODES = ("Отверстия", "Заполнить", "Коллапс", *PRECISE_EDGE_MODES)
 SMART_RETOPO = "Смарт ретопо"
 STROKE_MODES = ("Штрихи", SMART_RETOPO)
-CUSTOM_MODES = ("Полигоны", *STROKE_MODES, "Двигать пером", "Удалить", *EDGE_MODES)
+CUSTOM_MODES = ("Выделить", "Полигоны", *STROKE_MODES, "Двигать пером", "Удалить", *EDGE_MODES)
 POLYGON_MODES = ("Quad Draw", "Треугольники", "N-gon")
 POLYGON_COLORS = dict(zip(POLYGON_MODES, ("#00a8ed", "#f0a456", "#b68af1")))
 POLYGON_ICONS = dict(zip(POLYGON_MODES, ("Retop Полигоны", "Retop Triangle", "Retop N-gon")))
@@ -309,6 +323,14 @@ class RetopCanvas(Canvas):
                 painter.drawPolyline(path)
             for point in path:
                 painter.drawEllipse(point, 2, 2)
+        if tool.mode == "Заполнить":
+            painter.setBrush(QtGui.QColor(80, 175, 231, 53))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#79cbea"), 1.4))
+            for path in tool.fill_frame:
+                painter.drawPolygon(path)
+            if tool.fill_error and tool.cursor is not None:
+                painter.setPen(QtGui.QColor("#ffbc99"))
+                painter.drawText(QtCore.QPointF(tool.cursor) + QtCore.QPointF(12, -9), tool.fill_error)
         if tool.custom_points_active():
             painter.setBrush(QtGui.QColor("#f5d147"))
             painter.setPen(QtGui.QPen(QtGui.QColor("#2b2416"), 1.))
@@ -334,6 +356,10 @@ class RetopCanvas(Canvas):
             elif kind == "loop":
                 for segment in shape:
                     painter.drawLine(*segment)
+            elif kind == "shell":
+                painter.setBrush(QtGui.QColor(255, 80, 72, 65))
+                for polygon in shape:
+                    painter.drawPolygon(polygon)
             else:
                 painter.setBrush(QtGui.QColor(255, 80, 72, 65))
                 painter.drawPolygon(QtGui.QPolygonF(shape))
@@ -343,7 +369,7 @@ class RetopCanvas(Canvas):
             for point in tool.knife_markers:
                 painter.drawEllipse(point, 3, 3)
         if tool.cut_frame:
-            painter.setPen(QtGui.QPen(QtGui.QColor("#f2c599"), 2.5))
+            painter.setPen(QtGui.QPen(QtGui.QColor("#ffe14b" if tool.mode == "Скользить" else "#f2c599"), 2.5))
             for line in tool.cut_frame:
                 painter.drawLine(*line)
         if tool.mode in STROKE_MODES:
@@ -357,7 +383,17 @@ class RetopCanvas(Canvas):
                 point, vertex = tool.snap_marker
                 painter.setPen(QtGui.QPen(QtGui.QColor("#ff6660" if vertex else "#62e4ed"), 1.4))
                 painter.drawEllipse(point, 5 if vertex else 3, 5 if vertex else 3)
-        if tool.mode == "Двигать пером" and tool.cursor is not None:
+        painter.setPen(QtGui.QPen(QtGui.QColor("#ffe34d"), 3.2))
+        painter.setBrush(QtGui.QColor(255, 215, 30, 75))
+        for polygon in tool.selection_faces:
+            painter.drawPolygon(polygon)
+        for line in tool.selection_lines:
+            painter.drawLine(*line)
+        painter.setPen(QtGui.QPen(QtGui.QColor("#3d3000"), 1.5))
+        painter.setBrush(QtGui.QColor("#ffe34d"))
+        for point in tool.selection_points:
+            painter.drawEllipse(point, 5, 5)
+        if tool.mode in ("Двигать пером", "Выделить") and tool.cursor is not None:
             radius = tool.brush.get("radius", tool.panel.radius) if tool.brush else tool.panel.radius
             painter.setPen(QtGui.QPen(QtGui.QColor("#f2c599"), 1.5))
             painter.setBrush(QtCore.Qt.NoBrush)
@@ -379,6 +415,10 @@ class Viewport(QtCore.QObject):
         self.points_hover = None
         self.hover = None
         self.brush = None
+        self.selection_stroke = None
+        self.selection_points = []
+        self.selection_lines = []
+        self.selection_faces = []
         self.brush_reference = None
         self.brush_surface = None
         self.brush_surface_callbacks = []
@@ -397,6 +437,10 @@ class Viewport(QtCore.QObject):
         self.border_target = None
         self.border_geometry = None
         self.border_callbacks = []
+        self.fill_cache = {}
+        self.fill_preview = None
+        self.fill_frame = []
+        self.fill_error = ""
         self.edge_pick = None
         self.edge_ring_hover = []
         self.detail = self.delete_pick = None
@@ -417,7 +461,6 @@ class Viewport(QtCore.QObject):
         self.stroke_projection_key = None
         self.stroke_projected = {}
         self.stroke_live = None
-        self.smart_ready = False
         self.smart_inputs = None
         self.smart_wire = ()
         self.smart_projected = None
@@ -433,6 +476,7 @@ class Viewport(QtCore.QObject):
         QtWidgets.QApplication.instance().installEventFilter(self)
 
     def close(self):
+        self.selection_finish()
         self.brush_finish()
         self.finish_polygon_press(cancel=True)
         if self.strokes is not None:
@@ -448,6 +492,9 @@ class Viewport(QtCore.QObject):
         self.clear_border_geometry()
         self.generation += 1
         self.frame.clear()
+        self.selection_points.clear()
+        self.selection_lines.clear()
+        self.selection_faces.clear()
         self.frame_pending = self.edit_pending = False
         self.camera_timer.stop()
         self.camera_state = None
@@ -510,7 +557,8 @@ class Viewport(QtCore.QObject):
     def sync_canvas(self):
         if self.widget is None or not isValid(self.widget):
             return
-        needed = self.holes_visible() or self.mode in CUSTOM_MODES or self.custom_points_active()
+        needed = (self.holes_visible() or self.mode in CUSTOM_MODES or self.custom_points_active()
+                  or any(getattr(self.panel, "selection_mask", {}).values()))
         if needed and self.canvas is None:
             self.canvas = RetopCanvas(self.widget, self)
             self.camera_timer.start()
@@ -611,6 +659,7 @@ class Viewport(QtCore.QObject):
         height = self.widget.height()
         try:
             self.camera_state = self.camera_key()
+            self.update_selection_frame(projection, height)
             if self.strokes is not None:
                 self.update_stroke_frame(projection, height)
             self.frame = [
@@ -618,6 +667,13 @@ class Viewport(QtCore.QObject):
                                 for x, y in projection.polygon(points)])
                 for points in self.draft_faces()
             ]
+            self.fill_frame = []
+            if self.mode == "Заполнить" and self.fill_preview is not None:
+                patch = self.fill_preview
+                vertices = [om.MPoint(*point) for point in patch.points]
+                self.fill_frame = [QtGui.QPolygonF([QtCore.QPointF(x, height-1-y) for x, y in
+                                                    projection.polygon([vertices[i] for i in face])])
+                                   for face in patch.faces]
             line = projection.line(*(point for point, _ in self.edge)) if self.edge else None
             self.edge_frame = tuple(QtCore.QPointF(x, height - 1 - y) for x, y in line) if line else None
             self.snap_marker = None
@@ -669,8 +725,18 @@ class Viewport(QtCore.QObject):
                     self.cut_frame.append(tuple(QtCore.QPointF(x, height - 1 - y) for x, y in line))
             self.delete_frame = None
             if self.delete_pick:
-                _, kind, _, points = self.delete_pick
-                if kind == "loop":
+                target, kind, indices, points = self.delete_pick
+                if kind == "shell":
+                    mesh = om.MFnMesh(target)
+                    world = mesh.getPoints(om.MSpace.kWorld)
+                    polygons = []
+                    for face in indices:
+                        shape = projection.polygon([world[v] for v in mesh.getPolygonVertices(face)])
+                        if shape:
+                            polygons.append(QtGui.QPolygonF([QtCore.QPointF(x, height-1-y) for x, y in shape]))
+                    if polygons:
+                        self.delete_frame = kind, polygons
+                elif kind == "loop":
                     lines = [tuple(QtCore.QPointF(x, height-1-y) for x, y in line)
                              for a, b in points if (line := projection.line(a, b))]
                     if lines:
@@ -695,6 +761,7 @@ class Viewport(QtCore.QObject):
                                 ))
         except (RuntimeError, ValueError):
             self.frame = []
+            self.fill_frame = []
             self.delete_frame = None
             self.edge_frame = self.snap_marker = None
             self.knife_markers = []
@@ -862,10 +929,35 @@ class Viewport(QtCore.QObject):
         self.border_callbacks.clear()
         self.border_target = None
         self.border_geometry = None
+        self.clear_fill_preview()
 
     def invalidate_border_geometry(self, *_):
         self.border_geometry = None
+        self.clear_fill_preview()
         self.refresh()
+
+    def clear_fill_preview(self):
+        self.fill_cache.clear()
+        self.fill_preview = None
+        self.fill_error = ""
+
+    def update_fill_preview(self, pick):
+        self.fill_preview, self.fill_error = None, ""
+        if pick is None:
+            return
+        geometry = self.visible_border_geometry()
+        if geometry is None:
+            return
+        loop = tuple(self.border_loop(geometry[1], pick[0]))
+        snap = self.panel.snap_enabled.isChecked()
+        key = loop, snap
+        if key not in self.fill_cache:
+            try:
+                patch = build_fill(self.panel.session.target, loop, self.panel.session.references, snap)
+                self.fill_cache[key] = patch, ""
+            except (RuntimeError, ValueError) as error:
+                self.fill_cache[key] = None, str(error)
+        self.fill_preview, self.fill_error = self.fill_cache[key]
 
     def border_attribute_changed(self, message, *_):
         if message & (om.MNodeMessage.kAttributeSet | om.MNodeMessage.kConnectionMade |
@@ -939,7 +1031,7 @@ class Viewport(QtCore.QObject):
                     if boundary_only else range(len(points)))
         screen = {i: (QtCore.QPointF(x, height - 1 - y), visible)
                   for i in vertices for x, y, visible in [projection.point(points[i])]}
-        precise = self.mode in EDGE_CURSOR_MODES or boundary_only
+        precise = self.mode in EDGE_CURSOR_MODES or self.mode == "Выделить" or boundary_only
         candidates = []
         for index, (a, b, border) in enumerate(edges):
             if (self.mode == "Отверстия" or boundary_only) and not border:
@@ -954,7 +1046,7 @@ class Viewport(QtCore.QObject):
                 continue
             phase = max(0., min(1., QtCore.QPointF.dotProduct(QtCore.QPointF(cursor)-start, delta) / length))
             distance = QtCore.QLineF(QtCore.QPointF(cursor), start + delta * phase).length()
-            if distance <= (self.panel.edge_radius if precise else 10):
+            if distance <= (self.panel.edge_radius if precise and self.mode != "Выделить" else 10):
                 candidates.append((distance, index, phase, a, b))
         if candidates and precise:
             target = self.panel.session.target
@@ -1118,6 +1210,14 @@ class Viewport(QtCore.QObject):
             if len(edges) != len(set(edges)):
                 raise ValueError("Разрез повторно проходит через то же ребро.")
         if path or ring is not None:
+            if ring is None:
+                cut_edges = [index for index, *coords in path if len(coords) == 1]
+                cut_faces = [index for index, *coords in path if len(coords) != 1]
+            else:
+                _, geometry = self.edge_geometry()
+                cut_edges = self.split_ring(target, geometry, ring[0])
+                cut_faces = []
+            self.require_edit_mask(target, faces=cut_faces, edges=cut_edges, adjacent=True)
             surfaces = self.edit_snap_surfaces()
             before = om.MFnMesh(target).numVertices
             changed = False
@@ -1147,6 +1247,8 @@ class Viewport(QtCore.QObject):
             else:
                 cmds.undoInfo(closeChunk=True)
             self.knife.clear()
+            with without_undo():
+                self.panel.clear_lp_selection()
             self.knife_steps.clear()
             self.knife_ring.clear()
             self.knife_bridge = None
@@ -1179,12 +1281,198 @@ class Viewport(QtCore.QObject):
                     pending.append(across[0])
         return visited
 
+    def update_slide_hover(self, loop):
+        self.edge_ring_hover = []
+        if self.detail or not loop or self.cursor is None:
+            return
+        self.edge_pick = self.pick_edit_edge(self.cursor)
+        self.edge = self.edge_pick[2] if self.edge_pick else None
+        if self.edge_pick:
+            loop = sorted(self.slide_loop(self.panel.session.target, self.edge_pick[0]))
+            if getattr(self.panel, "selection_allows", lambda *_: True)("e", loop):
+                self.edge_ring_hover = loop
+
+    def update_selection_frame(self, projection, height):
+        self.selection_points, self.selection_lines, self.selection_faces = [], [], []
+        mask = getattr(self.panel, "selection_mask", {})
+        target = self.panel.session.target
+        if not any(mask.values()) or target is None or not target.isValid():
+            return
+        mesh = om.MFnMesh(target)
+        points = mesh.getPoints(om.MSpace.kWorld)
+        for i in mask["vtx"]:
+            if i < len(points):
+                x, y, visible = projection.point(points[i])
+                if visible:
+                    self.selection_points.append(QtCore.QPointF(x, height-1-y))
+        for i in mask["e"]:
+            if i < mesh.numEdges:
+                a, b = mesh.getEdgeVertices(i)
+                line = projection.line(points[a], points[b])
+                if line:
+                    self.selection_lines.append(tuple(QtCore.QPointF(x, height-1-y) for x, y in line))
+        for i in mask["f"]:
+            if i < mesh.numPolygons:
+                polygon = projection.polygon([points[v] for v in mesh.getPolygonVertices(i)])
+                if polygon:
+                    self.selection_faces.append(QtGui.QPolygonF([QtCore.QPointF(x, height-1-y) for x, y in polygon]))
+
+    def selection_visibility(self, target, mesh):
+        camera = om.MFnCamera(self.view.getCamera())
+        eye = camera.eyePoint(om.MSpace.kWorld)
+        forward = camera.viewDirection(om.MSpace.kWorld).normal()
+        near = camera.nearClippingPlane
+        ortho = camera.isOrtho()
+        bias = self.panel.depth_display.selection_bias()
+        accel = om.MFnMesh.autoUniformGridParams()
+        occluders = [(mesh, 0.)]
+        occluders.extend((om.MFnMesh(p), bias) for p in self.panel.session.references
+                         if p != target and p.isValid() and p.isVisible())
+
+        def visible(point):
+            if ortho:
+                direction = forward
+                length = (point-eye)*forward - near
+                origin = point - direction*length
+            else:
+                delta = point-eye
+                direction = delta.normal()
+                near_ray = near / max(direction*forward, 1e-8)
+                origin = eye + direction*near_ray
+                length = delta.length() - near_ray
+            tolerance = max(1e-6, length*2e-6)
+            source, ray = om.MFloatPoint(origin), om.MFloatVector(direction)
+            for other, offset in occluders:
+                limit = length - tolerance - min(offset, max(length*.05, 0.))
+                if limit > 0 and other.closestIntersection(source, ray, om.MSpace.kWorld, limit, False,
+                                                             accelParams=accel, tolerance=1e-7):
+                    return False
+            return length > 0
+
+        return visible
+
+    def selection_candidates(self, cursor):
+        target = self.panel.session.target
+        if target is None or not target.isValid():
+            return []
+        mesh = om.MFnMesh(target)
+        stroke = self.selection_stroke
+        projection_data = stroke.get("projection_data") if stroke is not None else None
+        if projection_data is None:
+            points = mesh.getPoints(om.MSpace.kWorld)
+            projection = Projection(self.view, self.widget.width(), self.widget.height())
+            pixels = {}
+            for index, point in enumerate(points):
+                x, y, visible = projection.point(point)
+                if visible:
+                    pixels[index] = QtCore.QPointF(x, self.widget.height() - 1 - y)
+            projection_data = points, pixels, self.selection_visibility(target, mesh)
+            if stroke is not None:
+                stroke["projection_data"] = projection_data
+        points, pixels, visible = projection_data
+        cursor = QtCore.QPointF(cursor)
+        radius = self.panel.radius
+        kind = self.panel.selection_kind
+        indices = []
+        if kind == "vtx":
+            indices = [i for i, pixel in pixels.items()
+                       if QtCore.QLineF(pixel, cursor).length() <= radius and visible(points[i])]
+        elif kind == "e":
+            edge = om.MItMeshEdge(target)
+            while not edge.isDone():
+                a, b = edge.vertexId(0), edge.vertexId(1)
+                if a in pixels and b in pixels:
+                    start, end = pixels[a], pixels[b]
+                    delta = end - start
+                    length = QtCore.QPointF.dotProduct(delta, delta)
+                    phase = max(0., min(1., QtCore.QPointF.dotProduct(cursor-start, delta) / length)) if length else 0.
+                    if any(QtCore.QLineF(start + t*delta, cursor).length() <= radius
+                           and visible(points[a] + (points[b]-points[a])*t) for t in (phase, 0., .5, 1.)):
+                        indices.append(edge.index())
+                edge.next()
+        else:
+            for i in range(mesh.numPolygons):
+                vertices = mesh.getPolygonVertices(i)
+                if all(v in pixels for v in vertices):
+                    center = sum((pixels[v] for v in vertices), QtCore.QPointF()) / len(vertices)
+                    if QtCore.QLineF(center, cursor).length() <= radius:
+                        anchor = points[vertices[0]]
+                        sample = anchor + sum((points[v]-anchor for v in vertices), om.MVector()) / len(vertices)
+                        if visible(sample):
+                            indices.append(i)
+        return [f"{target.fullPathName()}.{kind}[{i}]" for i in indices]
+
+    def selection_start(self, cursor, modifiers):
+        self.selection_finish()
+        target = self.panel.session.target
+        if target is None or not target.isValid():
+            return
+        cmds.undoInfo(openChunk=True, chunkName="Retop Select Brush")
+        self.selection_stroke = {"remove": bool(modifiers & QtCore.Qt.ControlModifier), "seen": set()}
+        try:
+            retained = self.panel.selection_components() if hasattr(self.panel, "selection_components") else []
+            if not modifiers & (QtCore.Qt.ShiftModifier | QtCore.Qt.ControlModifier):
+                cmds.select(clear=True)
+                if hasattr(self.panel, "selection_mask"):
+                    self.panel.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
+            elif retained:
+                cmds.select(retained, replace=True)
+            cmds.hilite(target.fullPathName())
+            self.selection_move(cursor)
+        except Exception:
+            self.selection_finish()
+            raise
+
+    def selection_move(self, cursor):
+        stroke = self.selection_stroke
+        if stroke is None:
+            return
+        components = set(self.selection_candidates(cursor)) - stroke["seen"]
+        stroke["seen"].update(components)
+        if components:
+            if stroke["remove"]:
+                cmds.select(sorted(components), deselect=True)
+            else:
+                cmds.select(sorted(components), add=True)
+        if hasattr(self.panel, "sync_selection_mask"):
+            self.panel.sync_selection_mask(force=True)
+
+    def selection_finish(self):
+        if self.selection_stroke is not None:
+            self.selection_stroke = None
+            cmds.undoInfo(closeChunk=True)
+
+    def require_edit_mask(self, target, vertices=(), edges=(), faces=(), adjacent=False):
+        """Reject a complete operation before Maya can change protected LP geometry."""
+        selected = getattr(self.panel, "selected_vertices", lambda: None)()
+        if selected is None:
+            return
+        touched = set(vertices)
+        affected_faces = set(faces)
+        edge = om.MItMeshEdge(target)
+        for index in edges:
+            edge.setIndex(index)
+            touched.update((edge.vertexId(0), edge.vertexId(1)))
+            if adjacent:
+                affected_faces.update(edge.getConnectedFaces())
+        if adjacent:
+            vertex = om.MItMeshVertex(target)
+            for index in tuple(touched):
+                vertex.setIndex(index)
+                affected_faces.update(vertex.getConnectedFaces())
+        mesh = om.MFnMesh(target)
+        for index in affected_faces:
+            touched.update(mesh.getPolygonVertices(index))
+        if not touched.issubset(selected):
+            raise ValueError("Операция затрагивает LP вне выделенной области.")
+
     def start_detail(self, target, pick, loop=False):
         points, edges = self.edge_geometry()
         edge, _, endpoints = pick
         vertex = None if loop else self.close_vertex(self.cursor, endpoints)
         selected_edges = (self.slide_loop(target, edge) if loop else {edge}) if vertex is None else set()
         vertices = {v for i in selected_edges for v in edges[i][:2]} if vertex is None else {vertex}
+        self.require_edit_mask(target, vertices=vertices)
         mesh_vertex = om.MItMeshVertex(target)
         rails = {}
         for index in vertices:
@@ -1198,6 +1486,7 @@ class Viewport(QtCore.QObject):
         vertex = self.close_vertex(self.cursor, pick[2])
         if vertex is None:
             return
+        self.require_edit_mask(target, vertices=(vertex,))
         points = om.MFnMesh(target).getPoints(om.MSpace.kWorld)
         iterator = om.MItMeshVertex(target)
         iterator.setIndex(vertex)
@@ -1232,7 +1521,10 @@ class Viewport(QtCore.QObject):
         points = gesture["points"]
         vertex = gesture["vertex"]
         candidates = []
+        selected = getattr(self.panel, "selected_vertices", lambda: None)()
         for i, neighbor in enumerate(points):
+            if selected is not None and i not in selected:
+                continue
             if i != vertex and (neighbor - point).length() <= reach:
                 pixels = QtCore.QLineF(self.screen(neighbor), cursor).length()
                 if pixels <= VERTEX_SNAP_RADIUS:
@@ -1304,8 +1596,15 @@ class Viewport(QtCore.QObject):
                 positions = gesture.get("positions")
                 if positions:
                     if "vertex" in gesture:
+                        destination = gesture.get("destination")
+                        self.require_edit_mask(target, vertices=set(positions) | (
+                            {destination} if destination is not None else set()), adjacent=destination is not None)
                         self.finish_vertex_move(target, positions, gesture.get("destination"))
+                        if destination is not None:
+                            with without_undo():
+                                self.panel.clear_lp_selection()
                     else:
+                        self.require_edit_mask(target, vertices=positions)
                         move_vertices(target, self.snap_edit_positions(positions, self.edit_snap_surfaces()), "Retop Slide")
 
     def ring_graph(self, target, edges, index):
@@ -1347,15 +1646,25 @@ class Viewport(QtCore.QObject):
             raise ValueError("Топология LP изменилась. Выберите ребро заново.")
         name = target.fullPathName()
         component = f"{name}.e[{index}]"
+        affected = (self.border_loop(edges, index) if mode in ("Отверстия", "Заполнить") else
+                    self.split_ring(target, edges, index) if ring_collapse else [index])
+        self.require_edit_mask(target, edges=affected, adjacent=mode == "Коллапс")
         if mode == "Отверстия":
             if not self.border_loop(edges, index):
                 raise ValueError("Нужен простой замкнутый контур LP.")
             cmds.polyCloseBorder(component, constructionHistory=False)
+        elif mode == "Заполнить":
+            patch = build_fill(target, self.border_loop(edges, index), self.panel.session.references,
+                               self.panel.snap_enabled.isChecked())
+            self.commit_patch("Retop Fill", patch.points, patch.faces, patch.bindings)
+            self.clear_fill_preview()
         elif mode == "Коллапс":
             components = ([f"{name}.e[{edge}]" for edge in self.split_ring(target, edges, index)]
                           if ring_collapse else component)
             cmds.polyCollapseEdge(components, constructionHistory=False)
         self.edge_pick = self.edge = None
+        with without_undo():
+            self.panel.clear_lp_selection()
         self.edge_ring_hover = []
 
     def pick_delete_component(self, cursor, loop=False):
@@ -1363,6 +1672,12 @@ class Viewport(QtCore.QObject):
         if target is None or not target.isValid():
             return None
         if loop:
+            component = self.pick_delete_component(cursor, loop=False)
+            if component is not None and component[1] == "f":
+                faces = self.face_island(target, component[2])
+                mesh = om.MFnMesh(target)
+                vertices = {vertex for face in faces for vertex in mesh.getPolygonVertices(face)}
+                return target, "shell", sorted(faces), [mesh.getPoint(i, om.MSpace.kWorld) for i in sorted(vertices)]
             pick = self.pick_edit_edge(cursor)
             if pick is None:
                 return None
@@ -1405,11 +1720,34 @@ class Viewport(QtCore.QObject):
                 return target, "e", index, [edge.point(i, om.MSpace.kWorld) for i in (0, 1)]
         return target, "f", hit.face, [om.MPoint(point) for point in points]
 
+    @staticmethod
+    def face_island(target, seed):
+        """Faces connected through edges, excluding vertex-only contacts."""
+        face = om.MItMeshPolygon(target)
+        selected, pending = {seed}, [seed]
+        while pending:
+            face.setIndex(pending.pop())
+            for other in face.getConnectedFaces():
+                if other not in selected:
+                    selected.add(other)
+                    pending.append(other)
+        return selected
+
     def delete_component(self, pick):
         target, kind, index, _ = pick
         if not target.isValid() or target != self.panel.session.target:
             return
         name = target.fullPathName()
+        self.require_edit_mask(target, vertices=[index] if kind == "vtx" else (),
+                               edges=index if kind == "loop" else [index] if kind == "e" else (),
+                               faces=index if kind == "shell" else [index] if kind == "f" else (),
+                               adjacent=kind not in ("f", "shell"))
+        if kind == "shell":
+            cmds.delete([f"{name}.f[{face}]" for face in index])
+            self.delete_pick = None
+            with without_undo():
+                self.panel.clear_lp_selection()
+            return
         if kind == "loop":
             iterator = om.MItMeshEdge(target)
             iterator.setIndex(index[0])
@@ -1423,6 +1761,8 @@ class Viewport(QtCore.QObject):
                 cmds.polyDelEdge([f"{name}.e[{edge}]" for edge in index],
                                  cleanVertices=True, constructionHistory=False)
             self.delete_pick = None
+            with without_undo():
+                self.panel.clear_lp_selection()
             return
         component = f"{name}.{kind}[{index}]"
         if kind == "f":
@@ -1448,6 +1788,8 @@ class Viewport(QtCore.QObject):
                 cmds.polyDelEdge([f"{name}.e[{i}]" for i in edges],
                                  cleanVertices=True, constructionHistory=False)
         self.delete_pick = None
+        with without_undo():
+            self.panel.clear_lp_selection()
 
     def add_free_point(self, cursor):
         vertex = None
@@ -1469,7 +1811,7 @@ class Viewport(QtCore.QObject):
         if point is not None and all((point - other).length() > 1e-8 for other, _ in self.free_points):
             self.free_points.append((om.MPoint(point), vertex))
 
-    def create_face(self, corners=None):
+    def create_face(self, corners=None, bridge_edges=()):
         chain = (corners is None and self.mode == "Полигоны" and self.panel.polygon_mode == "Quad Draw"
                  and not self.finish_polygon_chain)
         self.finish_polygon_chain = False
@@ -1486,12 +1828,19 @@ class Viewport(QtCore.QObject):
         if not self.seeded and normal * facing > 0:
             corners = list(reversed(corners))
         target = self.panel.resolve_lp_target()
+        if target is not None:
+            anchors = [index for _, index in corners if index is not None]
+            if not anchors and self.panel.selected_vertices() is not None:
+                raise ValueError("Добавляйте сетку от выделенной области LP.")
+            self.require_edit_mask(target, vertices=anchors)
         matrix = target.inclusiveMatrixInverse() if target is not None and target.isValid() else om.MMatrix()
         values = [(index,) if index is not None else tuple(ui_distance(v) for v in tuple(point*matrix)[:3])
                   for point, index in corners]
         cmds.undoInfo(openChunk=True, chunkName="Retop Polygon")
         try:
-            if target is not None:
+            if bridge_edges:
+                cmds.polyBridgeEdge(*bridge_edges, divisions=0, constructionHistory=False)
+            elif target is not None:
                 cmds.select(target.fullPathName(), replace=True)
                 cmds.polyAppendVertex(append=values, constructionHistory=False)
             else:
@@ -1502,6 +1851,8 @@ class Viewport(QtCore.QObject):
         finally:
             cmds.undoInfo(closeChunk=True)
         self.corners.clear()
+        with without_undo():
+            self.panel.clear_lp_selection()
         self.seeded = False
         self.edge = self.hover = None
         if chain:
@@ -1531,6 +1882,8 @@ class Viewport(QtCore.QObject):
         if press is None or QtCore.QLineF(press["cursor"], QtCore.QPointF(self.cursor)).length() < 4 and not press.get("moved"):
             return
         target, (before, vertex) = press["target"], press["corner"]
+        if vertex is not None and lp_in_scene(target):
+            self.require_edit_mask(target, vertices=[vertex])
         if self.panel.snap_enabled.isChecked():
             hit = self.hit(self.cursor)
             after = hit.point if hit else None
@@ -1553,10 +1906,11 @@ class Viewport(QtCore.QObject):
         if after is not None and vertex is not None and lp_in_scene(target):
             update_points(target, {vertex: before})
             if not cancel:
+                self.require_edit_mask(target, vertices=[vertex])
                 move_vertices(target, {vertex: after}, "Retop Move Polygon Vertex")
                 self.polygon_chain = None
             return
-        if not cancel:
+        if not cancel and not press.get("drag_only"):
             self.add_polygon_corner((after, vertex) if after is not None else press["corner"], press["boundary"])
 
     def add_polygon_corner(self, corner, boundary):
@@ -1628,6 +1982,7 @@ class Viewport(QtCore.QObject):
                         om.MPoint(item[1].getClosestPoint(hit.point).point) - hit.point).length())
         radius = self.panel.radius
         points = om.MFnMesh(target).getPoints(om.MSpace.kWorld)
+        allowed = getattr(self.panel, "selected_vertices", lambda: None)()
         camera = om.MFnCamera(self.view.getCamera())
         normal = camera.viewDirection(om.MSpace.kWorld)
         cursor = QtCore.QPointF(cursor)
@@ -1647,12 +2002,16 @@ class Viewport(QtCore.QObject):
                               radius=radius, surface=surface, projection_gaps={}, tiles={}, pixels={},
                               neighbors={}, border={}, snap=snap, anchor=hit.point)
             for index, point in enumerate(points):
+                if allowed is not None and index not in allowed:
+                    continue
                 self.index_relax_point(self.brush, index, point)
             return
         reach_squared = reach * reach
         radius_squared = radius * radius
         candidates = {}
         for index, point in enumerate(points):
+            if allowed is not None and index not in allowed:
+                continue
             offset = point - hit.point
             depth = offset * normal
             spatial_squared = offset * offset
@@ -1947,7 +2306,7 @@ class Viewport(QtCore.QObject):
         QtCore.QTimer.singleShot(0, self, apply)
 
     def resize_cursor(self, wheel_delta):
-        if self.mode == "Двигать пером":
+        if self.mode in ("Двигать пером", "Выделить"):
             field, limit = "radius", 350
         elif self.mode in EDGE_CURSOR_MODES:
             field, limit = "edge_radius", 160
@@ -1996,7 +2355,11 @@ class Viewport(QtCore.QObject):
 
     def close_points_opening(self, target, edge):
         if target.isValid() and self.panel.session.target == target:
+            _, edges = self.edge_geometry()
+            self.require_edit_mask(target, edges=self.border_loop(edges, edge))
             cmds.polyCloseBorder(f"{target.fullPathName()}.e[{edge}]", constructionHistory=False)
+            with without_undo():
+                self.panel.clear_lp_selection()
 
     def open_points_edges(self, point):
         geometry = self.visible_border_geometry()
@@ -2056,8 +2419,50 @@ class Viewport(QtCore.QObject):
         origin, direction = self.view_ray(cursor)
         edge = om.MItMeshEdge(target) if edges else None
         mesh = om.MFnMesh(target) if edges else None
+        vertex_it = om.MItMeshVertex(target) if edges else None
+        incident_faces = {}
 
-        def consider(corners, indices):
+        def overlaps_lp(corners, normal, sides):
+            if vertex_it is None:
+                return False
+            nearby = {lp_hit.face} if lp_hit else set()
+            for _, vertex in corners:
+                if vertex is not None:
+                    if vertex not in incident_faces:
+                        vertex_it.setIndex(vertex)
+                        incident_faces[vertex] = tuple(vertex_it.getConnectedFaces())
+                    nearby.update(incident_faces[vertex])
+            if not nearby:
+                return False
+            scale = min(side.length() for side in sides)
+            if scale <= 1e-10:
+                return True
+            origin = corners[0][0]
+            axis = sides[0].normal()
+            normal = normal.normal()
+            vertical = normal ^ axis
+
+            def path(vertices):
+                result = QtGui.QPainterPath()
+                result.addPolygon(QtGui.QPolygonF([
+                    QtCore.QPointF((point-origin)*axis/scale, (point-origin)*vertical/scale)
+                    for point in vertices]))
+                result.closeSubpath()
+                return result
+
+            candidate = path([point for point, _ in corners])
+            for face in nearby:
+                polygon = [points[i] for i in mesh.getPolygonVertices(face)]
+                if max(abs((point-origin)*normal) for point in polygon) > .12*scale:
+                    continue
+                for overlap in candidate.intersected(path(polygon)).toFillPolygons():
+                    ring = list(overlap)
+                    area = sum(a.x()*b.y()-a.y()*b.x() for a, b in zip(ring, ring[1:]+ring[:1]))
+                    if abs(area) > 2e-5:
+                        return True
+            return False
+
+        def consider(corners, indices, split_flat=False):
             nonlocal best
             vertices = [vertex for _, vertex in corners if vertex is not None]
             if len(set(vertices)) != len(vertices):
@@ -2075,11 +2480,25 @@ class Viewport(QtCore.QObject):
             normal = sum(turns, om.MVector())
             if normal.length() < 1e-10 or any(turn * normal < -1e-8 for turn in turns):
                 return
+            if len(corners) == 4:
+                flat = [(i+1) % 4 for i, (a, b) in enumerate(zip(sides, sides[1:]+sides[:1]))
+                        if turns[i].length() <= 1e-5*a.length()*b.length()]
+                if flat:
+                    if len(flat) == 1:
+                        a = flat[0]
+                        for offsets in ((0, 1, 2), (0, 2, 3)):
+                            triangle = [corners[(a+i) % 4] for i in offsets]
+                            used = tuple(i for i in indices
+                                         if any(self.free_points[i][0] == point for point, _ in triangle))
+                            consider(triangle, used, split_flat=True)
+                    return
             triangles = [(0, 1, 2)] if len(polygon) == 3 else [(0, 1, 2), (0, 2, 3)]
             covered = [ids for ids in triangles
                        if QtGui.QPolygonF([polygon[i] for i in ids]).containsPoint(cursor, QtCore.Qt.OddEvenFill)]
             if (not covered and min(StrokeDraft.point_on_line(cursor, a, b)
                                     for a, b in zip(polygon, polygon[1:] + polygon[:1])) > 5.):
+                return
+            if overlaps_lp(corners, normal, sides):
                 return
             if lp_hit:
                 if len(vertices) == len(world) and set(vertices) <= set(mesh.getPolygonVertices(lp_hit.face)):
@@ -2097,6 +2516,9 @@ class Viewport(QtCore.QObject):
             # Prefer a local quad over its triangle, but don't reach much
             # farther just to gain a corner or reuse another LP edge.
             reach = max(distances) * (.9 if len(polygon) == 4 else 1.)
+            if split_flat and covered:
+                # The triangle preserves the rim vertex that a wider quad skips.
+                reach *= .8
             score = reach, sum(distances) / len(distances), -joins.count(True)
             if best is None or score < best[0]:
                 best = score, indices, corners
@@ -2148,6 +2570,45 @@ class Viewport(QtCore.QObject):
                     center = sum((visible[i] for i in group), QtCore.QPointF()) / count
                     ordered = sorted(group, key=lambda i: atan2(visible[i].y()-center.y(), visible[i].x()-center.x()))
                     consider([dots[i] for i in ordered], ordered)
+        if by_vertex:
+            local_edges = []
+            seen = set()
+            for a, adjacent in by_vertex.items():
+                start = screen(points[a])
+                if start is None:
+                    continue
+                for index, b in adjacent:
+                    if index in seen:
+                        continue
+                    seen.add(index)
+                    end = screen(points[b])
+                    if end is None:
+                        continue
+                    span = QtCore.QLineF(start, end).length()
+                    distance = StrokeDraft.point_on_line(cursor, start, end)
+                    if distance > max(18., 3.*span):
+                        continue
+                    edge.setIndex(index)
+                    face = mesh.getPolygonVertices(edge.getConnectedFaces()[0])
+                    i = list(face).index(a)
+                    directed = (b, a) if face[(i+1) % len(face)] == b else (a, b)
+                    local_edges.append((distance, directed))
+            local_edges = sorted(local_edges)[:16]
+            for i, (_, (a, b)) in enumerate(local_edges):
+                for _, (c, d) in local_edges[i+1:]:
+                    if len({a, b, c, d}) != 4:
+                        continue
+                    first, second = points[b]-points[a], points[c]-points[d]
+                    span = max(first.length(), second.length())
+                    gap = max((points[b]-points[c]).length(), (points[d]-points[a]).length())
+                    across = (points[d]+om.MVector(points[c]-points[d])*.5) - (
+                        points[a]+first*.5)
+                    axis = (first+second).normal()
+                    if gap > 5*span or (gap > 2.5*span
+                                         and (first*second <= 0 or abs(across*axis) > .65*span)):
+                        continue
+                    consider([(points[j], j) for j in (a, b, c, d)], ())
+
         if best is None and by_vertex:
             def follow(chain):
                 last = chain[-1]
@@ -2222,7 +2683,17 @@ class Viewport(QtCore.QObject):
 
     def finish_open_points_face(self, indices, corners):
         used = [point for point, _ in corners]
-        self.create_face(corners)
+        bridge_edges = ()
+        target = self.panel.session.target
+        if target is not None and len(corners) == 4 and all(i is not None for _, i in corners):
+            _, edges = self.visible_border_geometry()
+            vertices = [i for _, i in corners]
+            rim = {frozenset((a, b)): i for i, (a, b, boundary) in enumerate(edges) if boundary}
+            joins = [rim.get(frozenset((a, b))) for a, b in zip(vertices, vertices[1:]+vertices[:1])]
+            attached = [i for i, edge in enumerate(joins) if edge is not None]
+            if attached in ([0, 2], [1, 3]):
+                bridge_edges = tuple(f"{target.fullPathName()}.e[{joins[i]}]" for i in attached)
+        self.create_face(corners, bridge_edges=bridge_edges)
         self.point_face = None
         self.free_points[:] = [(point, vertex) for i, (point, vertex) in enumerate(self.free_points)
                                if i not in indices and all((point-other).length() > 1e-8 for other in used)]
@@ -2236,7 +2707,6 @@ class Viewport(QtCore.QObject):
             self.refresh()
 
     def reset_smart_preview(self):
-        self.smart_ready = False
         self.smart_inputs = None
         self.smart_wire = ()
         self.smart_projected = None
@@ -2250,17 +2720,17 @@ class Viewport(QtCore.QObject):
     def update_smart_preview(self):
         panel = self.panel
         mode = panel.smart_mode.currentText()
+        panel.sync_smart_density()
         if self.strokes.drag is not None:
             return
         guides = tuple(self.strokes.guides)
-        inputs = (mode, panel.smart_u.value(), panel.smart_v.value(), panel.smart_width.value(),
-                  self.smart_ready, panel.session.target, tuple(map(id, guides)))
+        inputs = (mode, panel.manual_smart_u(), panel.smart_v.value(), panel.smart_width.value(),
+                  panel.session.target, tuple(map(id, guides)))
         if self.smart_inputs is not None and self.smart_inputs[0] == inputs:
             return
         self.smart_inputs = inputs, guides
         self.smart_wire = ()
         self.smart_projected = None
-        panel.smart_apply.setText("Preview" if mode == "Quadrangulation" and not self.smart_ready else "Apply")
         panel.smart_apply.setEnabled(False)
         hint = {
             "Strip": "Нарисуйте один центральный штрих.",
@@ -2268,17 +2738,18 @@ class Viewport(QtCore.QObject):
             "Quadrangulation": "Нарисуйте петлю или пересеките штрихи в углах.",
         }[mode]
         if not guides or (mode == "Loft" and len(guides) < 2):
+            panel.set_smart_seam(None)
             panel.smart_hint.setText(hint)
             return
-        if mode == "Quadrangulation" and not self.smart_ready:
+        seams = ()
+        if mode == "Quadrangulation":
             try:
-                stroke_contour(guides)
-            except ValueError as error:
+                _, seams = quad_outline(guides, panel.session.target)
+            except (RuntimeError, ValueError) as error:
+                panel.set_smart_seam(None)
                 panel.smart_hint.setText(str(error))
-            else:
-                panel.smart_hint.setText("Контур замкнут. Enter — показать превью.")
-                panel.smart_apply.setEnabled(True)
-            return
+                return
+        panel.set_smart_seam(*(len(seam)-1 for seam in seams))
         try:
             points, faces, bindings = self.build_smart_patch()
         except (RuntimeError, ValueError) as error:
@@ -2291,7 +2762,10 @@ class Viewport(QtCore.QObject):
                            for group in (edges-border, border-welded, welded)]
         panel.smart_apply.setEnabled(True)
         if mode == "Quadrangulation":
-            panel.smart_hint.setText(f"Квадов: {len(faces)}. Правьте контур и U/V. Enter — применить.")
+            hint = {0: "Правьте контур и U/V.",
+                    1: "Шаг вдоль шва задан LP. Настройте V.",
+                    2: "U и V заданы краями LP."}[len(seams)]
+            panel.smart_hint.setText(f"Квадов: {len(faces)}. {hint} Enter — применить.")
         else:
             panel.smart_hint.setText(f"Квадов: {len(faces)}. Enter — применить.")
 
@@ -2302,15 +2776,26 @@ class Viewport(QtCore.QObject):
         smart = self.mode == SMART_RETOPO
         if smart:
             points, faces, bindings = self.build_smart_patch()
-            if self.panel.smart_mode.currentText() == "Quadrangulation" and not self.smart_ready:
-                self.smart_ready = True
-                return
         else:
             points, faces, bindings = draft_mesh(self.strokes.guides, session.references,
                                                  self.panel.ring_segments, session.target)
             if not faces:
                 raise ValueError("Штрихи не образуют замкнутые ячейки или кольца с продольным штрихом.")
-        name = "Smart Retopo" if smart else "Retop Strokes"
+        self.commit_patch("Smart Retopo" if smart else "Retop Strokes", points, faces, bindings)
+        self.strokes.clear()
+        self.reset_smart_preview()
+
+    def commit_patch(self, name, points, faces, bindings):
+        session = self.panel.session
+        if session.target is not None:
+            if not bindings and self.panel.selected_vertices() is not None:
+                raise ValueError("Добавляйте сетку от выделенной области LP.")
+            self.require_edit_mask(session.target, vertices=bindings.values())
+        if not cmds.undoInfo(query=True, state=True):
+            raise ValueError("Включите Undo в настройках Maya перед добавлением сетки.")
+        # A failed first command must never undo a previous patch.
+        if cmds.undoInfo(query=True, undoName=True) == name:
+            name = f"{name} ({len(faces)})"
         cmds.undoInfo(openChunk=True, chunkName=name)
         try:
             try:
@@ -2320,13 +2805,13 @@ class Viewport(QtCore.QObject):
                 cmds.select(target.fullPathName(), replace=True)
             finally:
                 cmds.undoInfo(closeChunk=True)
-        except RuntimeError:
+        except (RuntimeError, ValueError):
             if cmds.undoInfo(query=True, undoName=True) == name:
                 cmds.undo()
             raise
-        self.strokes.clear()
-        self.reset_smart_preview()
         self.panel.update_lp_label()
+        with without_undo():
+            self.panel.clear_lp_selection()
         self.panel.sync_native_display()
 
     def stroke_key(self, watched, event):
@@ -2367,7 +2852,8 @@ class Viewport(QtCore.QObject):
             direction = 1 if delta > 0 else -1
             if self.mode == SMART_RETOPO:
                 spans = self.panel.smart_v if modifiers & QtCore.Qt.ShiftModifier else self.panel.smart_u
-                spans.setValue(spans.value() + direction)
+                if spans.isEnabled():
+                    spans.setValue(spans.value() + direction)
             else:
                 self.panel.ring_segments = max(3, min(64, self.panel.ring_segments + direction))
                 cmds.optionVar(intValue=("ModelPack_RetopRingSegments", self.panel.ring_segments))
@@ -2427,18 +2913,39 @@ class Viewport(QtCore.QObject):
             focus = QtWidgets.QApplication.focusWidget()
             if focus is not None:
                 return self.stroke_key(focus, event)
+        if (self.mode == "Разрезать" and self.knife
+                and kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease)
+                and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)
+                and self.widget is not None and isValid(self.widget)):
+            window = self.widget.window()
+            focus = QtWidgets.QApplication.focusWidget()
+            text_editors = (QtWidgets.QLineEdit, QtWidgets.QTextEdit,
+                            QtWidgets.QPlainTextEdit, QtWidgets.QAbstractSpinBox)
+            if ((isinstance(watched, QtWidgets.QWidget) and watched.window() is window
+                 and not isinstance(watched, text_editors))
+                    or (isinstance(watched, QtGui.QWindow) and watched is window.windowHandle()
+                        and not isinstance(focus, text_editors))):
+                event.accept()
+                if not event.isAutoRepeat():
+                    # The deferred edit also deduplicates events from one key stroke.
+                    self.queue_edit(self.finish_knife)
+                return True
         if not isinstance(watched, QtWidgets.QWidget):
             return False
         try:
             point = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else QtGui.QCursor.pos()
             if kind in (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease) and event.key() == QtCore.Qt.Key_Shift:
-                if (self.mode == "Удалить" and self.widget is not None and isValid(self.widget)
+                if (self.mode in ("Удалить", "Скользить") and self.widget is not None and isValid(self.widget)
                         and watched.window() is self.widget.window()
                         and self.widget.rect().contains(self.widget.mapFromGlobal(point))):
                     self.cursor = self.widget.mapFromGlobal(point)
                     held = kind == QtCore.QEvent.KeyPress
-                    self.delete_pick = self.pick_delete_component(self.cursor, loop=held)
-                    self.set_work_cursor(self.delete_pick is not None)
+                    if self.mode == "Скользить":
+                        self.update_slide_hover(held)
+                        self.set_work_cursor(self.edge_pick is not None)
+                    else:
+                        self.delete_pick = self.pick_delete_component(self.cursor, loop=held)
+                        self.set_work_cursor(self.delete_pick is not None)
                     self.refresh()
                 return False
             if kind == QtCore.QEvent.KeyRelease:
@@ -2477,18 +2984,6 @@ class Viewport(QtCore.QObject):
                     self.refresh()
                 return True
             if (kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
-                    and self.mode == "Разрезать" and self.knife
-                    and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)
-                    and self.widget is not None and isValid(self.widget)
-                    and watched.window() is self.widget.window()
-                    and not isinstance(watched, (QtWidgets.QLineEdit, QtWidgets.QTextEdit,
-                                                 QtWidgets.QPlainTextEdit, QtWidgets.QAbstractSpinBox))):
-                # Claim the shortcut before Maya's Quad Draw consumes Enter.
-                event.accept()
-                if kind == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
-                    self.queue_edit(self.finish_knife)
-                return True
-            if (kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
                     and ((self.mode == "Полигоны" and self.corners) or (self.mode == "Разрезать" and self.knife)
                          or (self.custom_points_active() and self.free_points and self.free_points[-1][1] is None))
                     and not isinstance(watched, (QtWidgets.QLineEdit, QtWidgets.QTextEdit,
@@ -2518,6 +3013,7 @@ class Viewport(QtCore.QObject):
                 return False
             if not self.attach(point, watched):
                 if kind == QtCore.QEvent.MouseButtonRelease and event.button() == QtCore.Qt.LeftButton:
+                    self.selection_finish()
                     self.finish_polygon_press(cancel=True)
                     if self.brush:
                         self.queue_edit(self.brush_finish)
@@ -2527,6 +3023,7 @@ class Viewport(QtCore.QObject):
             self.cursor = self.widget.mapFromGlobal(point)
             if kind == QtCore.QEvent.KeyPress:
                 if event.key() == QtCore.Qt.Key_Escape:
+                    self.selection_finish()
                     self.finish_polygon_press(cancel=True)
                     self.last_polygon = self.polygon_chain = None
                     self.free_points.clear()
@@ -2547,21 +3044,30 @@ class Viewport(QtCore.QObject):
                 else:
                     return False
             elif (event.modifiers() & QtCore.Qt.AltModifier or
-                  self.mode != "Разрезать" and event.modifiers() & QtCore.Qt.ControlModifier):
+                  self.mode not in ("Разрезать", "Выделить") and event.modifiers() & QtCore.Qt.ControlModifier):
+                self.selection_finish()
                 if kind == QtCore.QEvent.MouseMove:
+                    self.selection_finish()
                     self.restore_cursor()
                     self.hover = self.edge = None
                     self.point_face = None
                     self.edge_pick = None
+                    self.edge_ring_hover = []
+                    if self.mode == "Заполнить":
+                        self.update_fill_preview(None)
                     self.delete_pick = None
                     self.knife_hover = None
                     self.refresh()
                 return False
             elif kind == QtCore.QEvent.Wheel:
+                self.selection_finish()
                 if not self.resize_cursor(event.angleDelta().y()):
                     return False
             elif kind == QtCore.QEvent.MouseMove:
-                if self.custom_points_active():
+                if self.mode == "Выделить":
+                    self.selection_move(self.cursor)
+                    self.set_work_cursor(self.panel.session.target is not None)
+                elif self.custom_points_active():
                     self.set_work_cursor(True)
                     self.update_points_preview(self.cursor)
                 elif self.mode == "Полигоны":
@@ -2591,19 +3097,25 @@ class Viewport(QtCore.QObject):
                     if self.detail:
                         self.move_detail(self.cursor)
                     else:
-                        self.edge_pick = self.pick_edit_edge(self.cursor)
+                        self.edge_pick = self.pick_edit_edge(self.cursor, boundary_only=self.mode == "Заполнить")
+                        if self.mode == "Заполнить":
+                            self.update_fill_preview(self.edge_pick)
                         if self.mode == "Сдвинуть" and self.edge_pick and self.close_vertex(
                                 self.cursor, self.edge_pick[2]) is None:
                             self.edge_pick = None
                         self.edge = (self.edge_pick[2] if self.edge_pick and
                                      self.mode != "Отверстия" else None)
                         self.edge_ring_hover = []
+                        if self.mode == "Скользить":
+                            self.update_slide_hover(bool(event.modifiers() & QtCore.Qt.ShiftModifier))
                         if (self.edge_pick and self.mode == "Коллапс" and
                                 event.modifiers() & QtCore.Qt.ShiftModifier):
                             _, edges = self.edge_geometry()
                             self.edge_ring_hover = self.split_ring(
                                 self.panel.session.target, edges, self.edge_pick[0])
-                    self.set_work_cursor(self.detail is not None or self.edge_pick is not None)
+                    available = self.fill_preview is not None if self.mode == "Заполнить" else (
+                        self.detail is not None or self.edge_pick is not None)
+                    self.set_work_cursor(available)
                 elif self.brush:
                     self.brush_move(self.cursor)
                     self.set_work_cursor(True)
@@ -2642,7 +3154,9 @@ class Viewport(QtCore.QObject):
             elif kind == QtCore.QEvent.MouseButtonPress:
                 if self.edit_pending:
                     return True
-                if self.custom_points_active():
+                if self.mode == "Выделить":
+                    self.selection_start(self.cursor, event.modifiers())
+                elif self.custom_points_active():
                     self.add_free_point(self.cursor)
                     self.update_points_preview(self.cursor)
                 elif self.mode == "Полигоны":
@@ -2650,9 +3164,19 @@ class Viewport(QtCore.QObject):
                     corner = self.placement_at(self.cursor, boundary)
                     if not self.corners:
                         self.update_polygon_chain(boundary)
+                    drag_only = False
+                    if corner is None or corner[1] is None:
+                        pick = self.pick_edit_edge(self.cursor)
+                        if pick:
+                            endpoints = pick[2]
+                            vertex = self.close_vertex(self.cursor, endpoints)
+                            if vertex is not None:
+                                corner = next(item for item in endpoints if item[1] == vertex)
+                                drag_only = True
                     if corner and corner[1] is not None:
                         self.polygon_press = {"target": self.panel.session.target, "corner": corner,
-                                              "cursor": QtCore.QPointF(self.cursor), "boundary": boundary}
+                                              "cursor": QtCore.QPointF(self.cursor), "boundary": boundary,
+                                              "drag_only": drag_only}
                     else:
                         self.add_polygon_corner(corner, boundary)
                 elif self.mode == "Разрезать":
@@ -2674,7 +3198,7 @@ class Viewport(QtCore.QObject):
                     if pick:
                         self.queue_edit(lambda: self.delete_component(pick))
                 elif self.mode in EDGE_MODES:
-                    pick = self.pick_edit_edge(self.cursor)
+                    pick = self.pick_edit_edge(self.cursor, boundary_only=self.mode == "Заполнить")
                     if pick:
                         target, mode = self.panel.session.target, self.mode
                         if mode == "Сдвинуть":
@@ -2688,6 +3212,9 @@ class Viewport(QtCore.QObject):
                         cmds.warning("Set or create an LP mesh before editing its edges.")
                 else:
                     self.brush_start(self.cursor, bool(event.modifiers() & QtCore.Qt.ShiftModifier))
+            elif self.mode == "Выделить":
+                self.selection_move(self.cursor)
+                self.selection_finish()
             elif self.polygon_press:
                 self.move_polygon_press()
                 self.queue_edit(self.finish_polygon_press)
@@ -2701,6 +3228,7 @@ class Viewport(QtCore.QObject):
             self.refresh()
             return True
         except (RuntimeError, ValueError, TypeError) as error:
+            self.selection_finish()
             self.corners.clear()
             if self.brush:
                 self.queue_edit(lambda: self.brush_finish(commit=False))
@@ -2724,6 +3252,8 @@ class Panel(QtWidgets.QGroupBox):
         super().__init__("Retop", toolbox)
         self.toolbox = toolbox
         self.session = Session()
+        self.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
+        self._selection_syncing = False
         self.viewport = Viewport(self)
         self.radius = getattr(toolbox, "_retop_radius", 55)
         self.edge_radius = getattr(toolbox, "_retop_edge_radius", EDGE_CURSOR_RADIUS)
@@ -2742,6 +3272,7 @@ class Panel(QtWidgets.QGroupBox):
         self.save_refresh_late.setSingleShot(True)
         self.save_refresh_late.timeout.connect(self.restore_display_after_save)
         self.depth_display = DepthDisplay(self)
+        self.isolation = RetopIsolation(self)
         self.depth_ready = False
         self.pending_draft = None
         layout = QtWidgets.QGridLayout(self)
@@ -2752,6 +3283,7 @@ class Panel(QtWidgets.QGroupBox):
         settings.setStyleSheet("""
             QWidget#retopSettings QWidget { font-size: 12px; }
             QWidget#retopSettings QPushButton { min-height: 28px; padding: 0 5px; }
+            QWidget#retopSettings QPushButton[meshAssigned="true"] { border: 1px solid #c6a066; }
             QWidget#retopSettings QSpinBox { min-height: 18px; padding: 0 3px; }
             QWidget#retopSettings QCheckBox { spacing: 5px; }
             QWidget#retopSettings QSlider::groove:horizontal { height:4px; background:#444e53; border-radius:2px; }
@@ -2768,7 +3300,10 @@ class Panel(QtWidgets.QGroupBox):
         layout.addWidget(settings, 0, 0, 1, 2)
         self.labels = {}
         self.bind_buttons = {}
-        for column, role in enumerate(("HP", "LP")):
+        mesh_row = QtWidgets.QHBoxLayout()
+        mesh_row.setSpacing(7)
+        fields.addLayout(mesh_row, 0, 0, 1, 3)
+        for role in ("HP", "LP"):
             button = QtWidgets.QPushButton(role, settings)
             button.setFixedWidth(32)
             button.setToolTip("Назначить выбранную опорную сетку" if role == "HP" else "Назначить выбранную LP-сетку")
@@ -2780,7 +3315,7 @@ class Panel(QtWidgets.QGroupBox):
             row.setSpacing(4)
             row.addWidget(button)
             row.addWidget(label, 1)
-            fields.addLayout(row, 0, column)
+            mesh_row.addLayout(row, 1)
             self.labels[role] = label
             self.bind_buttons[role] = button
         from model_pack_tool_icons import icon, style_palette_button
@@ -2794,6 +3329,8 @@ class Panel(QtWidgets.QGroupBox):
         strip.setContentsMargins(0, 0, 0, 0)
         strip.setSpacing(5)
         self.tool_buttons = {}
+        self.brush_mode = "Двигать пером"
+        self.selection_kind = "vtx"
         for index, label in enumerate(TOOLS):
             button = QtWidgets.QPushButton(self.tool_strip)
             button.setAccessibleName(TOOL_NAMES[label])
@@ -2807,6 +3344,10 @@ class Panel(QtWidgets.QGroupBox):
                 button.clicked.connect(lambda: self.run(self.activate, "Полигоны"))
                 button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 button.customContextMenuRequested.connect(lambda _: self.run(self.cycle_polygon_mode))
+            elif label == "Двигать пером":
+                button.clicked.connect(lambda: self.run(self.activate, self.brush_mode))
+                button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+                button.customContextMenuRequested.connect(lambda _: self.run(self.cycle_brush_mode))
             elif label == "Отверстия":
                 button.clicked.connect(lambda: self.run(self.toggle_holes))
                 button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
@@ -2816,21 +3357,23 @@ class Panel(QtWidgets.QGroupBox):
             strip.addWidget(button, index // 2, index % 2)
             self.tool_buttons[label] = button
         layout.addWidget(self.tool_strip, 2, 0, 1, 2, QtCore.Qt.AlignLeft)
-        self.new_mesh = QtWidgets.QPushButton("Reset", settings)
-        self.new_mesh.setFixedWidth(62)
-        self.new_mesh.setToolTip("Сбросить назначение LP и начать новую ретопологию")
+        self.new_mesh = QtWidgets.QPushButton(settings)
+        self.new_mesh.setIcon(icon("Retop Clear Selection"))
+        self.new_mesh.setIconSize(QtCore.QSize(26, 26))
+        self.new_mesh.setFixedWidth(30)
+        self.new_mesh.setStyleSheet("padding: 0;")
+        self.new_mesh.setAccessibleName("Сбросить HP и LP")
+        self.new_mesh.setToolTip("Сбросить назначения HP и LP")
         self.new_mesh.clicked.connect(lambda: self.run(self.clear_target))
-        fields.addWidget(self.new_mesh, 0, 2, QtCore.Qt.AlignRight)
+        mesh_row.addWidget(self.new_mesh)
         self.pause = QtWidgets.QPushButton(self.tool_strip)
         style_palette_button(self.pause)
         self.pause.clicked.connect(lambda: self.run(self.toggle_pause))
         strip.addWidget(self.pause, len(TOOLS) // 2, len(TOOLS) % 2)
-        self.opacity = QtWidgets.QSpinBox(settings)
+        self.opacity = QtWidgets.QSlider(QtCore.Qt.Horizontal, settings)
         self.opacity.setRange(0, 100)
-        self.opacity.setSuffix("%")
+        self.opacity.setAccessibleName("Opacity")
         self.opacity.setToolTip("Непрозрачность заливки LP. При 0% остаётся только контур.")
-        self.opacity.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
-        self.opacity.setFixedWidth(43)
         alpha_option = "ModelPack_RetopTransparency"
         previous = cmds.optionVar(q=alpha_option) if cmds.optionVar(exists=alpha_option) else 0
         self.opacity.setValue(round(100 - previous))
@@ -2862,11 +3405,16 @@ class Panel(QtWidgets.QGroupBox):
         display = QtWidgets.QHBoxLayout()
         label = QtWidgets.QLabel("Opacity", settings)
         label.setBuddy(self.opacity)
-        display.setContentsMargins(0, 0, 2, 0)
+        display.setContentsMargins(2, 0, 0, 0)
         display.setSpacing(4)
-        display.addWidget(self.opacity)
+        opacity_value = QtWidgets.QLabel(f"{self.opacity.value()}%", settings)
+        opacity_value.setMinimumWidth(opacity_value.fontMetrics().horizontalAdvance("100%"))
+        opacity_value.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.opacity.valueChanged.connect(lambda value: opacity_value.setText(f"{value}%"))
         display.addWidget(label)
-        fields.addLayout(display, 2, 2, QtCore.Qt.AlignRight)
+        display.addWidget(self.opacity, 1)
+        display.addWidget(opacity_value)
+        fields.addLayout(display, 2, 0, 1, 3)
         self.snap_enabled = QtWidgets.QCheckBox("Auto Snap", settings)
         self.snap_enabled.setToolTip("Автоматически притягивать новые и перемещаемые вершины к HP.")
         setting = "ModelPack_RetopSnapToHP"
@@ -2902,7 +3450,9 @@ class Panel(QtWidgets.QGroupBox):
         stroke_row.addWidget(self.stroke_density, 1)
         stroke_row.addWidget(self.density_value)
         stroke_row.addWidget(smooth)
-        fields.addWidget(self.stroke_settings, 3, 0, 1, 3)
+        self.stroke_separator = settings_separator(settings)
+        fields.addWidget(self.stroke_separator, 3, 0, 1, 3)
+        fields.addWidget(self.stroke_settings, 4, 0, 1, 3)
         self.smart_settings = QtWidgets.QWidget(settings)
         smart_layout = QtWidgets.QGridLayout(self.smart_settings)
         smart_layout.setContentsMargins(2, 0, 0, 0)
@@ -2913,7 +3463,7 @@ class Panel(QtWidgets.QGroupBox):
         key = "ModelPack_RetopSmartMode"
         saved = cmds.optionVar(q=key) if cmds.optionVar(exists=key) else "Loft"
         self.smart_mode.setCurrentText(saved if saved in SMART_MODES else "Loft")
-        smart_layout.addWidget(self.smart_mode, 0, 0, 1, 2)
+        smart_layout.addWidget(self.smart_mode, 0, 0, 1, 3)
         self.smart_apply = QtWidgets.QPushButton("Apply", self.smart_settings)
         self.smart_apply.setToolTip("Enter в окне проекции выполняет то же действие.")
         self.smart_apply.clicked.connect(lambda: self.viewport.queue_edit(self.viewport.apply_strokes))
@@ -2924,6 +3474,8 @@ class Panel(QtWidgets.QGroupBox):
             ("smart_width", "Width", 100, 25, "Полная ширина полосы в процентах от длины штриха."),
         )):
             label = QtWidgets.QLabel(title, self.smart_settings)
+            if attr == "smart_v":
+                label.setContentsMargins(12, 0, 0, 0)
             field = QtWidgets.QSpinBox(self.smart_settings)
             field.setRange(1, maximum)
             field.setKeyboardTracking(False)
@@ -2939,11 +3491,17 @@ class Panel(QtWidgets.QGroupBox):
             if attr == "smart_width":
                 self.smart_width_label = label
                 field.setSuffix("%")
+        self._smart_u_before_seam = None
+        self._smart_v_before_seam = None
+        self._smart_u_maximum = self.smart_u.maximum()
+        self._smart_u_tooltip = self.smart_u.toolTip()
+        self._smart_v_maximum = self.smart_v.maximum()
+        self._smart_v_tooltip = self.smart_v.toolTip()
         self.smart_hint = QtWidgets.QLabel(self.smart_settings)
         self.smart_hint.setWordWrap(True)
         smart_layout.addWidget(self.smart_hint, 2, 0, 1, 6)
         self.smart_mode.currentTextChanged.connect(lambda mode: self.run(self.change_smart_mode, mode))
-        fields.addWidget(self.smart_settings, 4, 0, 1, 3)
+        fields.addWidget(self.smart_settings, 5, 0, 1, 3)
         snap_button = QtWidgets.QPushButton(self.tool_strip)
         snap_button.setAccessibleName("Snap LP")
         snap_button.setIcon(icon("Retop Snap LP"))
@@ -2952,10 +3510,54 @@ class Panel(QtWidgets.QGroupBox):
         snap_button.clicked.connect(lambda: self.run(self.snap_lp))
         index = len(TOOLS) + 1
         strip.addWidget(snap_button, index // 2, index % 2)
+        selection_row = self.selection_row = QtWidgets.QWidget(settings)
+        selection_group = QtWidgets.QVBoxLayout(selection_row)
+        selection_group.setContentsMargins(0, 0, 0, 0)
+        selection_group.setSpacing(6)
+        selection_group.addWidget(settings_separator(selection_row))
+        selection_layout = QtWidgets.QHBoxLayout()
+        selection_group.addLayout(selection_layout)
+        selection_layout.setContentsMargins(0, 0, 0, 0)
+        selection_layout.setSpacing(8)
+        self.selection_buttons = {}
+        for title, kind, glyph in (("Вертексы", "vtx", "Vertices"), ("Полигоны", "f", "Faces"),
+                                   ("Рёбра", "e", "Edges")):
+            button = QtWidgets.QPushButton(selection_row)
+            button.setIcon(icon("Retop Select " + glyph))
+            button.setIconSize(QtCore.QSize(32, 32))
+            button.setAccessibleName(title)
+            button.setToolTip(title)
+            button.setCheckable(True)
+            button.setChecked(kind == self.selection_kind)
+            button.setMinimumWidth(32)
+            button.setStyleSheet("min-height: 40px; max-height: 40px; padding: 0;")
+            button.clicked.connect(lambda checked=False, kind=kind: self.run(self.set_selection_kind, kind))
+            selection_layout.addWidget(button, 1)
+            self.selection_buttons[kind] = button
+        clear = QtWidgets.QPushButton(selection_row)
+        clear.setIcon(icon("Retop Reset"))
+        clear.setIconSize(QtCore.QSize(32, 32))
+        clear.setMinimumWidth(32)
+        clear.setStyleSheet("min-height: 40px; max-height: 40px; padding: 0;")
+        clear.setAccessibleName("Снять выделение LP")
+        clear.setToolTip("Снять выделение LP")
+        clear.clicked.connect(lambda: self.run(self.clear_lp_selection))
+        selection_layout.addWidget(clear, 1)
+        fields.addWidget(selection_row, 6, 0, 1, 3)
+        if TRIPO_RETOPO_VISIBLE:
+            from model_pack_retop_tripo import TripoPanel
+
+            fields.addWidget(TripoPanel(self, settings), 7, 0, 1, 3)
+        if not cmds.about(batch=True):
+            selection_callback = om.MEventMessage.addEventCallback("SelectionChanged", self.sync_selection_mask)
+            self.destroyed.connect(lambda: om.MMessage.removeCallback(selection_callback))
         self.sync_buttons()
 
     def set_snap_enabled(self, enabled):
         cmds.optionVar(intValue=("ModelPack_RetopSnapToHP", int(enabled)))
+        if self.viewport.mode == "Заполнить":
+            self.viewport.update_fill_preview(self.viewport.edge_pick)
+            self.viewport.refresh()
         if self.session.context is not None:
             self.viewport.brush_finish()
             self.sync_snap_context()
@@ -2974,11 +3576,15 @@ class Panel(QtWidgets.QGroupBox):
         self.viewport.refresh()
 
     def before_scene_save(self, *_):
+        self.scene_saving = True
+        self.isolation.stop()
+        self.save_refresh.stop()
+        self.save_refresh_late.stop()
         self.resolve_lp_target()
-        # Maya records a plug-in requirement if the transient locator exists
-        # at save time, even when the locator has doNotWrite set.
+        # Keep the VP2 draw node alive across serialization. Both preview
+        # nodes have doNotWrite set, and the real LP must be visible in the file.
         if self.z_offset.isChecked():
-            self.depth_display.stop()
+            self.depth_display.suspend_for_save()
         if self.depth_ready:
             self.depth_ready = False
             plug = "hardwareRenderingGlobals.quadDrawOverrideTransparency"
@@ -2993,8 +3599,10 @@ class Panel(QtWidgets.QGroupBox):
         self.save_refresh_late.start(120)
 
     def restore_display_after_save(self):
+        self.scene_saving = False
         if self.viewport.mode is not None and self.viewport.generation == self.save_refresh_generation:
             self.run(self.refresh_native_display, True)
+            self.isolation.start()
 
     def snap_lp(self):
         self.resolve_lp_target()
@@ -3003,7 +3611,11 @@ class Panel(QtWidgets.QGroupBox):
         if target is None:
             raise ValueError("Назначьте LP перед прилипанием.")
         self.viewport.brush_finish()
-        move_vertices(target, snap_positions(target, self.session.references), "Retop Snap LP")
+        positions = snap_positions(target, self.session.references)
+        selected = self.selected_vertices()
+        if selected is not None:
+            positions = {index: point for index, point in positions.items() if index in selected}
+        move_vertices(target, positions, "Retop Snap LP")
         self.viewport.refresh()
 
     def change_display(self, key, value):
@@ -3047,18 +3659,79 @@ class Panel(QtWidgets.QGroupBox):
             key = (key, smart_mode)
         if key not in drafts:
             drafts[key] = StrokeDraft(join_guides=smart_mode in (None, "Quadrangulation"),
-                                      snap_guides=smart_mode in (None, "Loft"))
+                                      snap_guides=smart_mode in (None, "Loft", "Quadrangulation"))
         return drafts[key]
 
     def change_smart_mode(self, mode):
+        self.set_smart_seam(None)
+        self.sync_smart_density()
         cmds.optionVar(stringValue=("ModelPack_RetopSmartMode", mode))
         self.smart_width.setVisible(mode == "Strip")
         self.smart_width_label.setVisible(mode == "Strip")
         if self.viewport.mode == SMART_RETOPO:
             self.activate(SMART_RETOPO)
 
+    def manual_smart_u(self):
+        if self._smart_u_before_seam is not None:
+            return self._smart_u_before_seam
+        return self.smart_u.value()
+
+    def sync_smart_density(self):
+        quad = self.smart_mode.currentText() == "Quadrangulation"
+        minimum = 2 if quad else 1
+        with QtCore.QSignalBlocker(self.smart_u), QtCore.QSignalBlocker(self.smart_v):
+            if self._smart_u_before_seam is None:
+                self.smart_u.setMinimum(minimum)
+            if self.smart_v.isEnabled():
+                self.smart_v.setMinimum(minimum)
+        self.smart_apply.setHidden(quad)
+
+    def set_smart_seam(self, spans=None, cross_spans=None):
+        field = self.smart_u
+        across = self.smart_v
+        minimum = 2 if self.smart_mode.currentText() == "Quadrangulation" else 1
+        was_cross_locked = not across.isEnabled()
+        if spans is None and self._smart_u_before_seam is None:
+            return
+        with QtCore.QSignalBlocker(field), QtCore.QSignalBlocker(self.smart_v):
+            if spans is None:
+                field.setMinimum(minimum)
+                field.setMaximum(self._smart_u_maximum)
+                field.setValue(self._smart_u_before_seam)
+                field.setToolTip(self._smart_u_tooltip)
+                field.setEnabled(True)
+                across.setMinimum(minimum)
+                across.setMaximum(self._smart_v_maximum)
+                across.setValue(self._smart_v_before_seam)
+                self._smart_u_before_seam = None
+                self._smart_v_before_seam = None
+            else:
+                if self._smart_u_before_seam is None:
+                    self._smart_u_before_seam = field.value()
+                    self._smart_v_before_seam = self.smart_v.value()
+                    across.setValue(minimum)
+                field.setEnabled(False)
+                field.setMinimum(min(minimum, spans))
+                field.setMaximum(max(self._smart_u_maximum, spans))
+                field.setValue(spans)
+                field.setToolTip("Число рёбер вдоль шва задано краем LP.")
+            if cross_spans is not None:
+                across.setMinimum(min(minimum, cross_spans))
+                across.setMaximum(max(self._smart_v_maximum, cross_spans))
+                across.setValue(cross_spans)
+                across.setToolTip("Число рёбер вдоль второго шва задано краем LP.")
+                across.setEnabled(False)
+            elif was_cross_locked:
+                across.setMinimum(minimum)
+                across.setMaximum(self._smart_v_maximum)
+                if spans is not None:
+                    across.setValue(minimum)
+                across.setToolTip(self._smart_v_tooltip)
+                across.setEnabled(True)
+
     def change_smart_value(self, key, value):
-        cmds.optionVar(intValue=(key, value))
+        if key != "ModelPack_RetopSmartV" or self._smart_u_before_seam is None:
+            cmds.optionVar(intValue=(key, value))
         self.viewport.refresh()
 
     def stroke_spacing(self):
@@ -3076,30 +3749,39 @@ class Panel(QtWidgets.QGroupBox):
         if draft is not None and draft.drag is None:
             self.viewport.queue_edit(lambda: draft.smooth(self.session.references))
 
+    def native_context_enabled(self, depth=None):
+        if depth is None:
+            depth = self.z_offset.isChecked()
+        return self.viewport.mode != "Выделить" and not depth
+
     def switch_depth_context(self, enabled):
         if self.viewport.mode is None:
             return
+        self.viewport.selection_finish()
         self.viewport.brush_finish()
         if not enabled:
             self.depth_display.stop()
             self.depth_ready = False
-        self.session.start(native=not enabled)
+        self.start_session(native=self.native_context_enabled(enabled))
         self.sync_snap_context()
         self.viewport.sync_canvas()
 
     def sync_depth_display(self):
+        if getattr(self, "scene_saving", False):
+            return
         if self.refresh_depth_snapshot():
             self.apply_native_display()
 
     def refresh_depth_snapshot(self):
         ready = self.depth_display.update(self.z_offset.isChecked(), self.session.target,
                                           self.opacity.value() / 100., self.depth_amount.value())
+        self.isolation.sync()
         changed = self.depth_ready != ready
         self.depth_ready = ready
         return changed
 
     def sync_native_display(self, invalidate_opacity=False):
-        if self.viewport.mode is None:
+        if self.viewport.mode is None or getattr(self, "scene_saving", False):
             return
         self.refresh_depth_snapshot()
         self.apply_native_display(invalidate_opacity)
@@ -3116,7 +3798,7 @@ class Panel(QtWidgets.QGroupBox):
                     if plug not in self.session.native_display:
                         self.session.native_display[plug] = cmds.getAttr(plug)
                     if invalidate_opacity and attr == "quadDrawOverrideTransparency":
-                        cmds.setAttr(plug, -1.)
+                        cmds.setAttr(plug, 1. if value < .5 else 0.)
                     cmds.setAttr(plug, value)
 
     def toggle_pause(self):
@@ -3156,9 +3838,14 @@ class Panel(QtWidgets.QGroupBox):
         names = [path.partialPathName() for path in references]
         self.labels["HP"].setText((names[0] if len(names) == 1 else f"Мешей: {len(names)}") if names else "—")
         self.labels["HP"].setToolTip("\n".join(names))
+        self.update_mesh_button("HP", bool(names))
 
     def assign_lp_target(self, target, link=True):
+        if ((target is None) != (self.session.target is None)
+                or target is not None and target != self.session.target):
+            self.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
         self.session.target = target
+        self.isolation.sync()
         self.lp_identity = om.MObjectHandle(target.node()) if target is not None else None
         self.viewport.invalidate_border_geometry()
         self.update_lp_label()
@@ -3183,6 +3870,7 @@ class Panel(QtWidgets.QGroupBox):
         return None
 
     def schedule_lp_sync(self, *_):
+        self.sync_selection_mask(force=self.viewport.mode == "Выделить")
         reset = getattr(self.toolbox, "_scene_reset_timer", None)
         if reset is not None and isValid(reset):
             reset.stop()
@@ -3195,13 +3883,24 @@ class Panel(QtWidgets.QGroupBox):
         if self.viewport.mode == SMART_RETOPO:
             self.viewport.smart_inputs = None
             self.viewport.refresh()
+        elif self.viewport.mode == "Заполнить":
+            self.viewport.invalidate_border_geometry()
         if self.viewport.mode is not None and self.session.context and cmds.currentCtx() != self.session.context:
-            self.session.start(native=not self.z_offset.isChecked())
+            self.start_session(native=self.native_context_enabled())
         if target != previous and self.viewport.mode is not None:
             self.sync_native_display()
 
+    def update_mesh_button(self, role, assigned):
+        button = self.bind_buttons[role]
+        if button.property("meshAssigned") != assigned:
+            button.setProperty("meshAssigned", assigned)
+            button.style().unpolish(button)
+            button.style().polish(button)
+            button.update()
+
     def update_lp_label(self):
         target = self.session.target
+        self.update_mesh_button("LP", lp_in_scene(target))
         label = self.labels["LP"]
         if not any(path.isValid() for path in self.session.references):
             label.setText("—")
@@ -3277,12 +3976,23 @@ class Panel(QtWidgets.QGroupBox):
 
     def sync_buttons(self):
         from model_pack_tool_icons import icon
+        self.sync_selection_row()
+        self.stroke_separator.setVisible(self.viewport.mode in STROKE_MODES)
         self.stroke_settings.setVisible(self.viewport.mode in STROKE_MODES)
         self.smart_settings.setVisible(self.viewport.mode == SMART_RETOPO)
+        if self.viewport.mode != SMART_RETOPO:
+            self.set_smart_seam(None)
+        self.sync_smart_density()
         self.smart_width.setVisible(self.smart_mode.currentText() == "Strip")
         self.smart_width_label.setVisible(self.smart_mode.currentText() == "Strip")
         for label, button in self.tool_buttons.items():
             button.setChecked(self.viewport.holes_visible() if label == "Отверстия" else label == self.viewport.mode)
+        brush = self.tool_buttons["Двигать пером"]
+        brush.setChecked(self.viewport.mode == self.brush_mode)
+        brush.setIcon(icon("Select" if self.brush_mode == "Выделить" else "Retop Двигать пером"))
+        brush.setAccessibleName("Select" if self.brush_mode == "Выделить" else "Move Brush")
+        guide = "ЛКМ рисует выделение LP внутри круга. Shift добавляет, Ctrl убирает. Колесо меняет радиус." if self.brush_mode == "Выделить" else GUIDES[self.brush_mode]
+        brush.setToolTip(f"{self.brush_mode}\n{guide}\nПКМ — сменить инструмент.")
         polygon = self.tool_buttons["Полигоны"]
         polygon.setIcon(icon(POLYGON_ICONS[self.polygon_mode]))
         mode = "N-угольники" if self.polygon_mode == "N-gon" else self.polygon_mode
@@ -3323,9 +4033,21 @@ class Panel(QtWidgets.QGroupBox):
             if cmds.objExists(plug) and cmds.getAttr(plug) == surface_key(self.session.references):
                 with without_undo():
                     cmds.setAttr(plug, "", type="string")
+        key = surface_key(self.session.references)
+        getattr(self.toolbox, "_retop_drafts", {}).pop(key, None)
+        strokes = getattr(self.toolbox, "_retop_stroke_drafts", {})
+        for draft_key in list(strokes):
+            if draft_key == key or isinstance(draft_key, tuple) and draft_key[0] == key:
+                strokes.pop(draft_key)
+        self.toolbox._retop_last_hp = None
         self.pending_draft = None
+        self.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
+        self.session.references = []
         self.assign_lp_target(None, link=False)
-        self.save_draft()
+        self.labels["HP"].setText("—")
+        self.labels["HP"].setToolTip("")
+        self.update_mesh_button("HP", False)
+        self.sync_buttons()
 
     def stop(self):
         self.resolve_lp_target()
@@ -3336,6 +4058,7 @@ class Panel(QtWidgets.QGroupBox):
             om.MMessage.removeCallback(callback)
         self.save_callbacks.clear()
         self.depth_display.stop()
+        self.isolation.stop()
         self.depth_ready = False
         if self.viewport.mode is not None:
             self.pending_draft = self.current_draft()
@@ -3362,18 +4085,25 @@ class Panel(QtWidgets.QGroupBox):
 
     def activate(self, mode):
         self.resolve_lp_target()
+        self.sync_selection_mask()
         self.viewport.enable(mode)
         try:
-            self.session.start(native=not self.z_offset.isChecked())
+            self.start_session(native=self.native_context_enabled())
+            self.isolation.start()
             if mode in STROKE_MODES:
                 smart_mode = self.smart_mode.currentText() if mode == SMART_RETOPO else None
                 self.viewport.strokes = self.stroke_draft(smart_mode)
             if self.session.context is not None:
                 self.sync_snap_context()
+            if self.z_offset.isChecked():
+                self.depth_display.invalidate()
             self.sync_native_display()
+            if self.depth_ready:
+                omui.M3dView.scheduleRefreshAllViews()
             if mode == "Отверстия":
                 self.show_holes = True
-            if self.show_holes or mode in (*STROKE_MODES, "Узлы"):
+            if (self.show_holes or any(self.selection_mask.values())
+                    or mode in (*STROKE_MODES, "Узлы", "Заполнить", "Выделить")):
                 self.viewport.bind_active_view()
             if not self.save_callbacks and not cmds.about(batch=True):
                 self.save_callbacks = [
@@ -3384,6 +4114,7 @@ class Panel(QtWidgets.QGroupBox):
                 ]
         except Exception:
             self.depth_display.stop()
+            self.isolation.stop()
             self.depth_ready = False
             self.viewport.close()
             self.session.stop()
@@ -3399,6 +4130,110 @@ class Panel(QtWidgets.QGroupBox):
             self.pending_draft = None
         for button in self.bind_buttons.values():
             button.setEnabled(False)
+
+    def start_session(self, native):
+        self._selection_syncing = True
+        try:
+            self.session.start(native=native)
+        finally:
+            self._selection_syncing = False
+
+    def selection_components(self):
+        target = self.session.target
+        if target is None or not target.isValid():
+            return []
+        return [f"{target.fullPathName()}.{kind}[{i}]"
+                for kind, indices in self.selection_mask.items() for i in sorted(indices)]
+
+    def selected_vertices(self):
+        mask = self.selection_mask
+        if not any(mask.values()):
+            return None
+        target = self.session.target
+        if target is None or not target.isValid():
+            return set()
+        mesh = om.MFnMesh(target)
+        vertices = {i for i in mask["vtx"] if i < mesh.numVertices}
+        edge = om.MItMeshEdge(target)
+        for i in mask["e"]:
+            if i < mesh.numEdges:
+                edge.setIndex(i)
+                vertices.update((edge.vertexId(0), edge.vertexId(1)))
+        for i in mask["f"]:
+            if i < mesh.numPolygons:
+                vertices.update(mesh.getPolygonVertices(i))
+        return vertices
+
+    def selection_allows(self, kind, indices):
+        selected = self.selected_vertices()
+        if selected is None:
+            return True
+        mesh = om.MFnMesh(self.session.target)
+        required = set()
+        for i in indices:
+            if kind == "vtx":
+                required.add(i)
+            elif kind == "e":
+                required.update(mesh.getEdgeVertices(i))
+            else:
+                required.update(mesh.getPolygonVertices(i))
+        return required <= selected
+
+    def sync_selection_row(self):
+        self.selection_row.setVisible(self.viewport.mode == "Выделить" or any(self.selection_mask.values()))
+
+    def selection_changed(self):
+        self.sync_selection_row()
+        if self.viewport.mode is not None and any(self.selection_mask.values()):
+            self.viewport.bind_active_view()
+        self.viewport.refresh()
+
+    def sync_selection_mask(self, *_, force=False):
+        if self._selection_syncing:
+            return
+        target = self.session.target
+        if target is None or not target.isValid():
+            return
+        names = {target.fullPathName(), om.MFnDagNode(target.transform()).fullPathName()}
+        mask = {kind: set() for kind in ("vtx", "e", "f")}
+        for item in cmds.ls(selection=True, long=True, flatten=True) or []:
+            name, dot, component = item.partition(".")
+            if dot and name in names:
+                kind, bracket, index = component.partition("[")
+                if kind in mask and bracket:
+                    try:
+                        mask[kind].add(int(index.rstrip("]")))
+                    except ValueError:
+                        pass
+        if force or any(mask.values()) or self.viewport.mode == "Выделить":
+            self.selection_mask = mask
+            self.selection_changed()
+
+    def clear_lp_selection(self):
+        self.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
+        if hasattr(self, "selection_changed"):
+            self.selection_changed()
+        target = self.session.target
+        if target is None or not target.isValid():
+            return
+        names = {target.fullPathName(), om.MFnDagNode(target.transform()).fullPathName()}
+        selected = cmds.ls(selection=True, long=True) or []
+        components = [item for item in selected if item.split(".", 1)[0] in names]
+        if components:
+            cmds.select(components, deselect=True)
+
+    def set_selection_kind(self, kind):
+        self.selection_kind = kind
+        for key, button in self.selection_buttons.items():
+            button.setChecked(key == kind)
+        self.brush_mode = "Выделить"
+        self.activate("Выделить")
+
+    def cycle_brush_mode(self):
+        self.brush_mode = "Выделить" if self.brush_mode == "Двигать пером" else "Двигать пером"
+        self.sync_buttons()
+        if self.viewport.mode in ("Двигать пером", "Выделить"):
+            self.activate(self.brush_mode)
 
     def cycle_polygon_mode(self):
         if self.viewport.corners:

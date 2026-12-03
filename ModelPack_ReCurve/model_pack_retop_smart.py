@@ -113,12 +113,68 @@ def loft(guides, u, v):
     return rows.reshape(-1, 3), grid_faces(v+1, columns, closed)
 
 
-def stroke_contour(guides):
+def lp_closure(border, guides, positions, adjacency, tolerance):
+    ends = {node: point for node, point in enumerate(positions) if len(adjacency[node]) == 1}
+    matches = {}
+    ids = list(border.neighbors)
+    if not ids:
+        return None
+    rim = np.asarray([xyz(border.points[i]) for i in ids])
+    for node, point in ends.items():
+        attached = [anchor for guide in guides for sample, anchor in zip(guide.points[[0, -1]], guide.anchors)
+                    if anchor is not None and np.linalg.norm(sample-point) <= tolerance]
+        if attached:
+            anchor = attached[0]
+            border.resolve(anchor, point)
+            matches[node] = anchor.vertex
+            continue
+        gaps = np.linalg.norm(rim-point, axis=1)
+        nearest = np.argmin(gaps)
+        if gaps[nearest] <= tolerance:
+            matches[node] = ids[nearest]
+    if len(matches) != 2 or len(set(matches.values())) != 2:
+        return None
+    a, b = matches
+    start, end = matches[a], matches[b]
+    paths = []
+    for first in border.neighbors[start]:
+        chain = [start, first]
+        while chain[-1] != end and len(chain) <= len(ids):
+            options = [i for i in border.neighbors[chain[-1]] if i != chain[-2]]
+            if len(options) != 1 or options[0] == start:
+                break
+            chain.append(options[0])
+        if chain[-1] == end:
+            points = np.asarray([xyz(border.points[i]) for i in chain])
+            paths.append((distances(points)[-1], chain, points))
+    if not paths:
+        return None
+    _, chain, points = min(paths, key=lambda path: path[0])
+    return a, b, points, chain
+
+
+def side_corner(points):
+    """Find a distinct turn that can serve as the junction of two sides."""
+    if len(points) < 3:
+        return None
+    chord = points[-1] - points[0]
+    segments = np.diff(points, axis=0)
+    lengths = np.linalg.norm(segments, axis=1)
+    offsets = points[1:-1] - points[0]
+    gaps = np.linalg.norm(np.cross(offsets, chord), axis=1) / max(np.linalg.norm(chord), 1e-12)
+    cosine = np.einsum("ij,ij->i", segments[:-1], segments[1:]) / np.maximum(
+        lengths[:-1] * lengths[1:], 1e-24)
+    scores = np.where((cosine < .8) & (gaps > .06 * lengths.sum()), gaps * (1 - cosine), 0.)
+    best = int(np.argmax(scores))
+    return best + 1 if scores[best] > 0 else None
+
+
+def stroke_contour(guides, border=None):
     """Return the sides of a single loop, trimming stroke tails at junctions."""
     if len(guides) == 1 and guides[0].closed:
-        return [guides[0].points]
-    error = "Замкните один контур: нарисуйте петлю или пересеките штрихи в углах."
-    if len(guides) < 2 or any(guide.closed or guide.source != guides[0].source for guide in guides):
+        return [guides[0].points], ()
+    error = "Замкните один контур штрихами или доведите оба конца до открытых вершин LP."
+    if not guides or any(guide.closed or guide.source != guides[0].source for guide in guides):
         raise ValueError(error)
     paths = [guide.points for guide in guides]
     arcs = [distances(points) for points in paths]
@@ -157,6 +213,14 @@ def stroke_contour(guides):
             adjacency[a].add(edge)
             adjacency[b].add(edge)
 
+    seam_edge, seam = None, None
+    closure = lp_closure(border, guides, positions, adjacency, tolerance) if border is not None else None
+    if closure is not None:
+        a, b, points, seam = closure
+        seam_edge = len(edges)
+        edges.append((a, b, points))
+        adjacency[a].add(seam_edge)
+        adjacency[b].add(seam_edge)
     tails = deque(node for node, links in adjacency.items() if len(links) == 1)
     while tails:
         node = tails.popleft()
@@ -174,7 +238,7 @@ def stroke_contour(guides):
     ambiguous = "Оставьте один замкнутый контур без пересекающихся петель."
     if any(len(links) > 2 for links in adjacency.values()):
         raise ValueError(ambiguous)
-    edge = min(contour)
+    edge = seam_edge if seam_edge in contour else min(contour)
     start = node = edges[edge][0]
     sides = []
     while edge in contour:
@@ -185,7 +249,27 @@ def stroke_contour(guides):
         edge, = adjacency[node] - {edge}
     if node != start or contour:
         raise ValueError(ambiguous)
-    return sides
+    if seam_edge is None or edge != seam_edge:
+        return sides, ()
+    if len(sides) in (2, 3):
+        corner = side_corner(sides[0])
+        free = sides[1:]
+        if corner is not None and len(free) == 1:
+            turn = side_corner(free[0])
+            if turn is not None:
+                free = [free[0][:turn+1], free[0][turn:]]
+        if corner is not None and len(free) == 2:
+            return [sides[0][:corner+1], sides[0][corner:], *free], (seam[:corner+1], seam[corner:])
+    return sides, (seam,)
+
+
+def quad_outline(guides, target):
+    try:
+        return stroke_contour(guides)
+    except ValueError:
+        if target is None:
+            raise
+    return stroke_contour(guides, LPBorder(target))
 
 
 def cross2(a, b):
@@ -217,12 +301,14 @@ def contour_corners(outline):
             if abs(cross2(outline[b]-outline[a], outline[c]-outline[b])) > tolerance**2]
 
 
-def coons(boundaries, u, v):
+def coons(boundaries, u, v, *, fixed_boundary=False):
     bottom, right, top, left = boundaries
     s = np.linspace(0, 1, u+1)[None, :, None]
     t = np.linspace(0, 1, v+1)[:, None, None]
-    a, b = sample(bottom, u+1), sample(top[::-1], u+1)
-    c, d = sample(left[::-1], v+1), sample(right, v+1)
+    a, b, c, d = bottom, top[::-1], left[::-1], right
+    if not fixed_boundary:
+        a, b = sample(a, u+1), sample(b, u+1)
+        c, d = sample(c, v+1), sample(d, v+1)
     bilinear = (1-t)*((1-s)*a[0]+s*a[-1]) + t*((1-s)*b[0]+s*b[-1])
     return ((1-t)*a + t*b + (1-s)*c[:, None] + s*d[:, None] - bilinear).reshape(-1, 3)
 
@@ -251,12 +337,19 @@ def triangulate(outline, epsilon):
     return triangles + [tuple(ring)]
 
 
-def contour_patch(sides, u, v):
+def contour_patch(sides, u, v, *, seams=()):
     points = np.concatenate([*(side[:-1] for side in sides), sides[-1][-1:]])
     centered = points-points.mean(axis=0)
     _, _, axes = np.linalg.svd(centered, full_matrices=False)
     outline = centered @ axes[:2].T
-    if len(sides) in (3, 4):
+    if seams and len(sides) != 4:
+        seam_end = len(sides[0])-1
+        corners = [i for i in contour_corners(outline) if i > seam_end]
+        if len(corners) != 2:
+            raise ValueError("Обозначьте три свободные стороны или две, если край LP образует угол.")
+        cuts = [0, seam_end, *corners, len(points)-1]
+        sides = [points[a:b+1] for a, b in zip(cuts, cuts[1:])]
+    elif len(sides) in (3, 4):
         cuts = np.r_[0, np.cumsum([len(side)-1 for side in sides])]
     else:
         corners = contour_corners(outline)
@@ -278,13 +371,29 @@ def contour_patch(sides, u, v):
     if np.any(opposite & opposite.T):
         raise ValueError("Уберите самопересечение контура.")
     if len(sides) == 4:
-        grid = coons(sides, u, v)
+        if seams:
+            counts = [len(seam)-1 for seam in seams]
+            u = counts[0]
+            if len(seams) == 2:
+                v = counts[1]
+            boundaries = [side if i < len(seams) else sample(side, count+1)
+                          for i, (side, count) in enumerate(zip(sides, (u, v, u, v)))]
+            boundaries[-1][-1] = boundaries[0][0]
+            boundaries[len(seams)][0] = boundaries[len(seams)-1][-1]
+            grid = coons(boundaries, u, v, fixed_boundary=True)
+            grid[:u+1] = boundaries[0]
+            if len(seams) == 2:
+                grid[u::u+1] = boundaries[1]
+        else:
+            grid = coons(sides, u, v)
         faces = grid_faces(v+1, u+1)
         xy = grid[np.asarray(faces)] @ axes[:2].T
         edges = np.roll(xy, -1, axis=1)-xy
         turns = cross2(edges, np.roll(edges, -1, axis=1))
         if np.all(turns > eps) or np.all(turns < -eps):
             return grid, faces
+        if seams:
+            raise ValueError("Сетка вдоль края LP складывается. Поправьте свободные стороны.")
 
     # Split each ear into three quads using shared edge midpoints. Sample the
     # outline more densely along the two parameter axes as U and V increase.
@@ -377,13 +486,22 @@ def build(mode, guides, references, u, v, width, target=None):
     if path is None or any(other.source != guide.source for other in guides):
         raise ValueError("Штрихи должны лежать на одном меше HP.")
     surface = Surface(path, guides)
+    seams = ()
+    binding = {}
     if mode == "Strip":
         points, faces = strip(guide.points, guide.closed, u, v, width, surface)
     elif mode == "Loft":
         points, faces = loft(guides, u, v)
     else:
-        points, faces = contour_patch(stroke_contour(guides), u, v)
-    points = np.asarray([surface.project(point) for point in points])
+        sides, seams = quad_outline(guides, target)
+        points, faces = contour_patch(sides, u, v, seams=seams)
+        if seams:
+            binding = dict(enumerate(seams[0]))
+            if len(seams) == 2:
+                u = len(seams[0])-1
+                binding.update((u + row*(u+1), vertex) for row, vertex in enumerate(seams[1]))
+    points = np.asarray([point if i in binding else surface.project(point)
+                         for i, point in enumerate(points)])
     polygons = points[np.asarray(faces)]
     a, b, c, d = polygons.transpose(1, 0, 2)
     first = np.cross(b-a, c-a)
@@ -396,5 +514,13 @@ def build(mode, guides, references, u, v, width, target=None):
         raise ValueError("Сетка складывается на HP. Поправьте штрихи, ширину или плотность.")
     if areas[0] < 0:
         faces = [face[::-1] for face in faces]
+    if seams:
+        border = LPBorder(target)
+        directions = ((binding[a], binding[b]) for a, b in boundary_edges(faces)
+                      if a in binding and b in binding)
+        if any(border.edges.get(frozenset(direction), ())[:2] != direction for direction in directions):
+            raise ValueError("Контур должен примыкать к краю LP со свободной стороны.")
+        check_stitch(target, faces, binding)
+        return points, faces, binding
     faces, bindings = stitch(target, points, faces) if target is not None else (faces, {})
     return points, faces, bindings
