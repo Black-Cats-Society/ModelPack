@@ -42,7 +42,7 @@ GUIDES = {
     "Полигоны": ("ЛКМ по открытому ребру начинает соседнюю грань. ЛКМ рядом с вершиной края "
                  "подхватывает одну вершину. Удерживайте ЛКМ и тяните любую вершину LP. "
                  "Ctrl+Z убирает последний угол, Esc отменяет набросок."),
-    "Двигать пером": "ЛКМ двигает область внутри круга. Shift сглаживает, колесо меняет радиус.",
+    "Перо": "ЛКМ двигает область внутри круга. Shift сглаживает, колесо меняет радиус.",
     "Отверстия": "ЛКМ на кнопке включает или выключает подсветку во всех инструментах. ПКМ включает закрытие отверстий кликом по контуру.",
     "Заполнить": ("Наведите на открытое ребро LP для превью, ЛКМ добавляет сетку. "
                   "Край сохраняется. На нечётном контуре остаётся один треугольник. "
@@ -50,25 +50,25 @@ GUIDES = {
     "Коллапс": "ЛКМ схлопывает одно ребро LP. Shift + ЛКМ схлопывает кольцо.",
     "Удалить": ("Наведите на вершину, ребро или грань LP. ЛКМ удаляет подсвеченный компонент. "
                 "Удерживайте Shift при наведении на ребро, чтобы удалить луп."),
-    "Разрезать": ("ЛКМ добавляет точки цепочки, Enter применяет разрез. Shift привязывает к шагу 10%, "
+    "Нож": ("ЛКМ добавляет точки цепочки, Enter применяет разрез. Shift привязывает к шагу 10%, "
                   "Ctrl + ЛКМ на ребре вставляет луп. Ctrl+Z убирает последний шаг черновика."),
     "Сдвинуть": "Перетащите вершину LP. Отпустите у другой вершины, чтобы сшить их.",
     "Скользить": "ЛКМ перетаскивает вершину или ребро. Shift + ЛКМ на ребре сдвигает луп.",
 }
-PRECISE_EDGE_MODES = ("Разрезать", "Скользить", "Сдвинуть")
+PRECISE_EDGE_MODES = ("Нож", "Скользить", "Сдвинуть")
 EDGE_CURSOR_MODES = (*PRECISE_EDGE_MODES, "Полигоны", "Коллапс", "Удалить")
 EDGE_CURSOR_RADIUS = 28
 VERTEX_SNAP_RADIUS = 12
 EDGE_MODES = ("Отверстия", "Заполнить", "Коллапс", *PRECISE_EDGE_MODES)
 SMART_RETOPO = "Смарт ретопо"
 STROKE_MODES = ("Штрихи", SMART_RETOPO)
-CUSTOM_MODES = ("Выделить", "Полигоны", *STROKE_MODES, "Двигать пером", "Удалить", *EDGE_MODES)
+CUSTOM_MODES = ("Выделить", "Полигоны", *STROKE_MODES, "Перо", "Удалить", *EDGE_MODES)
 POLYGON_MODES = ("Quad Draw", "Треугольники", "N-gon")
 POLYGON_COLORS = dict(zip(POLYGON_MODES, ("#00a8ed", "#f0a456", "#b68af1")))
 POLYGON_ICONS = dict(zip(POLYGON_MODES, ("Retop Полигоны", "Retop Triangle", "Retop N-gon")))
 TOOL_NAMES = dict(zip(
-    ("Полигоны", "Узлы", "Штрихи", "Заполнить", "Разрезать", "Смарт ретопо",
-     "Двигать пером", "Коллапс", "Удалить", "Скользить", "Отверстия", "Сдвинуть"),
+    ("Полигоны", "Узлы", "Штрихи", "Заполнить", "Нож", "Смарт ретопо",
+     "Перо", "Коллапс", "Удалить", "Скользить", "Отверстия", "Сдвинуть"),
     ("Polygons", "Points", "Strokes", "Fill", "Cut", "Smart Retopo",
      "Move Brush", "Collapse", "Delete", "Slide", "Holes", "Move Vertex"),
 ))
@@ -76,10 +76,10 @@ HP_LINK = "modelPackRetopHP"
 
 TOOLS = (
     "Полигоны", "Узлы",
-    "Двигать пером", "Сдвинуть",
+    "Перо", "Сдвинуть",
     "Штрихи", "Смарт ретопо",
     "Заполнить", "Коллапс",
-    "Разрезать", "Удалить",
+    "Нож", "Удалить",
     "Отверстия", "Скользить",
 )
 
@@ -363,12 +363,7 @@ class RetopCanvas(Canvas):
             else:
                 painter.setBrush(QtGui.QColor(255, 80, 72, 65))
                 painter.drawPolygon(QtGui.QPolygonF(shape))
-        if tool.knife_markers:
-            painter.setBrush(QtGui.QColor("#f2c599"))
-            painter.setPen(QtCore.Qt.NoPen)
-            for point in tool.knife_markers:
-                painter.drawEllipse(point, 3, 3)
-        if tool.cut_frame:
+        if tool.cut_frame and tool.mode != "Нож":
             painter.setPen(QtGui.QPen(QtGui.QColor("#ffe14b" if tool.mode == "Скользить" else "#f2c599"), 2.5))
             for line in tool.cut_frame:
                 painter.drawLine(*line)
@@ -393,7 +388,18 @@ class RetopCanvas(Canvas):
         painter.setBrush(QtGui.QColor("#ffe34d"))
         for point in tool.selection_points:
             painter.drawEllipse(point, 5, 5)
-        if tool.mode in ("Двигать пером", "Выделить") and tool.cursor is not None:
+        if tool.mode == "Нож":
+            red = QtGui.QColor("#ff4545")
+            painter.setPen(QtGui.QPen(red, 3.5))
+            for line in tool.cut_frame:
+                painter.drawLine(*line)
+            if tool.edge_frame and tool.knife_hover:
+                painter.drawLine(*tool.edge_frame)
+            painter.setBrush(red)
+            painter.setPen(QtCore.Qt.NoPen)
+            for point in tool.knife_markers:
+                painter.drawEllipse(point, 4, 4)
+        if tool.mode in ("Перо", "Выделить") and tool.cursor is not None:
             radius = tool.brush.get("radius", tool.panel.radius) if tool.brush else tool.panel.radius
             painter.setPen(QtGui.QPen(QtGui.QColor("#f2c599"), 1.5))
             painter.setBrush(QtCore.Qt.NoBrush)
@@ -678,7 +684,7 @@ class Viewport(QtCore.QObject):
             self.edge_frame = tuple(QtCore.QPointF(x, height - 1 - y) for x, y in line) if line else None
             self.snap_marker = None
             if (self.mode in EDGE_CURSOR_MODES and self.edge_pick and self.cursor is not None
-                    and (self.mode != "Разрезать" or self.knife_hover)):
+                    and (self.mode != "Нож" or self.knife_hover)):
                 _, phase, endpoints = self.edge_pick
                 (a, va), (b, vb) = endpoints
                 vertex = self.close_vertex(self.cursor, endpoints)
@@ -1032,8 +1038,11 @@ class Viewport(QtCore.QObject):
         screen = {i: (QtCore.QPointF(x, height - 1 - y), visible)
                   for i in vertices for x, y, visible in [projection.point(points[i])]}
         precise = self.mode in EDGE_CURSOR_MODES or self.mode == "Выделить" or boundary_only
+        allowed = self.knife_edge_mask(self.panel.session.target) if self.mode == "Нож" else None
         candidates = []
         for index, (a, b, border) in enumerate(edges):
+            if allowed is not None and index not in allowed:
+                continue
             if (self.mode == "Отверстия" or boundary_only) and not border:
                 continue
             start, va = screen[a]
@@ -1087,6 +1096,16 @@ class Viewport(QtCore.QObject):
                                for point, index in endpoints)
         return vertex if distance <= VERTEX_SNAP_RADIUS else None
 
+    def knife_edge_mask(self, target):
+        mask = getattr(self.panel, "selection_mask", {})
+        if mask.get("e") and not (mask.get("vtx") or mask.get("f")):
+            return mask["e"]
+        selected = self.panel.selected_vertices()
+        if selected is None:
+            return None
+        mesh = om.MFnMesh(target)
+        return {i for i in range(mesh.numEdges) if set(mesh.getEdgeVertices(i)) <= selected}
+
     def knife_point(self, pick, cursor, stepped=False):
         index, phase, endpoints = pick
         (a, va), (b, vb) = endpoints
@@ -1097,7 +1116,10 @@ class Viewport(QtCore.QObject):
         if vertex is not None:
             vtx = om.MItMeshVertex(target)
             vtx.setIndex(vertex)
+            allowed = self.knife_edge_mask(target)
             for edge in vtx.getConnectedEdges():
+                if allowed is not None and edge not in allowed:
+                    continue
                 iterator.setIndex(edge)
                 choices[edge] = (float(iterator.vertexId(1) == vertex), set(iterator.getConnectedFaces()))
             point = a if vertex == va else b
@@ -1154,10 +1176,13 @@ class Viewport(QtCore.QObject):
         faces_a = set().union(*(faces for _, faces in first[1].values()))
         faces_b = set().union(*(faces for _, faces in last[1].values()))
         polygon, edge = om.MItMeshPolygon(target), om.MItMeshEdge(target)
+        allowed = self.knife_edge_mask(target)
         guide = QtCore.QLineF(self.screen(first[0]), self.screen(last[0]))
         for face in faces_a:
             polygon.setIndex(face)
             for index in polygon.getEdges():
+                if allowed is not None and index not in allowed:
+                    continue
                 edge.setIndex(index)
                 faces = set(edge.getConnectedFaces())
                 if not faces & faces_b or index in first[1] or index in last[1]:
@@ -1175,7 +1200,8 @@ class Viewport(QtCore.QObject):
             return []
         seed, phase, _ = pick
         points, edges = self.visible_border_geometry()
-        flips, links = self.ring_graph(self.panel.session.target, edges, seed)
+        target = self.panel.session.target
+        flips, links = self.ring_graph(target, edges, seed, self.knife_edge_mask(target))
         positions = {}
         for index, flipped in flips.items():
             a, b, _ = edges[index]
@@ -1215,9 +1241,14 @@ class Viewport(QtCore.QObject):
                 cut_faces = [index for index, *coords in path if len(coords) != 1]
             else:
                 _, geometry = self.edge_geometry()
-                cut_edges = self.split_ring(target, geometry, ring[0])
+                cut_edges = sorted(self.ring_graph(target, geometry, ring[0], self.knife_edge_mask(target))[0])
                 cut_faces = []
-            self.require_edit_mask(target, faces=cut_faces, edges=cut_edges, adjacent=True)
+            allowed = self.knife_edge_mask(target)
+            if allowed is not None and not set(cut_edges) <= allowed:
+                raise ValueError("Разрез пересекает ребро вне выделенной области.")
+            mask = self.panel.selection_mask
+            if not mask.get("e") or mask.get("f") or mask.get("vtx"):
+                self.require_edit_mask(target, faces=cut_faces, edges=cut_edges)
             surfaces = self.edit_snap_surfaces()
             before = om.MFnMesh(target).numVertices
             changed = False
@@ -1227,8 +1258,7 @@ class Viewport(QtCore.QObject):
                     cmds.polySplit(target.fullPathName(), insertpoint=path, constructionHistory=False)
                 else:
                     seed, phase, _ = ring
-                    _, geometry = self.edge_geometry()
-                    indices = self.split_ring(target, geometry, seed)
+                    indices = cut_edges
                     if len(indices) < 2:
                         raise ValueError("Для лупа нужна цепочка соседних квадов.")
                     components = [f"{target.fullPathName()}.e[{index}]" for index in indices]
@@ -1444,6 +1474,9 @@ class Viewport(QtCore.QObject):
 
     def require_edit_mask(self, target, vertices=(), edges=(), faces=(), adjacent=False):
         """Reject a complete operation before Maya can change protected LP geometry."""
+        mask = getattr(self.panel, "selection_mask", {})
+        if mask.get("e") and not (mask.get("vtx") or mask.get("f")) and not set(edges) <= mask["e"]:
+            raise ValueError("Операция затрагивает ребро вне выделенной области.")
         selected = getattr(self.panel, "selected_vertices", lambda: None)()
         if selected is None:
             return
@@ -1472,7 +1505,7 @@ class Viewport(QtCore.QObject):
         vertex = None if loop else self.close_vertex(self.cursor, endpoints)
         selected_edges = (self.slide_loop(target, edge) if loop else {edge}) if vertex is None else set()
         vertices = {v for i in selected_edges for v in edges[i][:2]} if vertex is None else {vertex}
-        self.require_edit_mask(target, vertices=vertices)
+        self.require_edit_mask(target, vertices=vertices, edges=selected_edges)
         mesh_vertex = om.MItMeshVertex(target)
         rails = {}
         for index in vertices:
@@ -1607,7 +1640,7 @@ class Viewport(QtCore.QObject):
                         self.require_edit_mask(target, vertices=positions)
                         move_vertices(target, self.snap_edit_positions(positions, self.edit_snap_surfaces()), "Retop Slide")
 
-    def ring_graph(self, target, edges, index):
+    def ring_graph(self, target, edges, index, allowed=None):
         counts, ids = om.MFnMesh(target).getVertices()
         by_vertices = {tuple(sorted((a,b))): i for i, (a,b,_) in enumerate(edges)}
         adjacent = {}
@@ -1623,11 +1656,13 @@ class Viewport(QtCore.QObject):
                 reverse = ((edges[a][0] == face[k]) == (edges[b][0] == face[k+2]))
                 adjacent.setdefault(a, {})[b] = reverse
                 adjacent.setdefault(b, {})[a] = reverse
+        if allowed is not None and index not in allowed:
+            return {}, adjacent
         orientation, todo = {index: False}, [index]
         while todo:
             edge = todo.pop()
             for other, flip in adjacent.get(edge, {}).items():
-                if other not in orientation:
+                if other not in orientation and (allowed is None or other in allowed):
                     orientation[other] = orientation[edge] ^ flip
                     todo.append(other)
         return orientation, adjacent
@@ -1648,7 +1683,7 @@ class Viewport(QtCore.QObject):
         component = f"{name}.e[{index}]"
         affected = (self.border_loop(edges, index) if mode in ("Отверстия", "Заполнить") else
                     self.split_ring(target, edges, index) if ring_collapse else [index])
-        self.require_edit_mask(target, edges=affected, adjacent=mode == "Коллапс")
+        self.require_edit_mask(target, edges=affected)
         if mode == "Отверстия":
             if not self.border_loop(edges, index):
                 raise ValueError("Нужен простой замкнутый контур LP.")
@@ -1740,8 +1775,7 @@ class Viewport(QtCore.QObject):
         name = target.fullPathName()
         self.require_edit_mask(target, vertices=[index] if kind == "vtx" else (),
                                edges=index if kind == "loop" else [index] if kind == "e" else (),
-                               faces=index if kind == "shell" else [index] if kind == "f" else (),
-                               adjacent=kind not in ("f", "shell"))
+                               faces=index if kind == "shell" else [index] if kind == "f" else ())
         if kind == "shell":
             cmds.delete([f"{name}.f[{face}]" for face in index])
             self.delete_pick = None
@@ -1836,12 +1870,14 @@ class Viewport(QtCore.QObject):
         matrix = target.inclusiveMatrixInverse() if target is not None and target.isValid() else om.MMatrix()
         values = [(index,) if index is not None else tuple(ui_distance(v) for v in tuple(point*matrix)[:3])
                   for point, index in corners]
+        if target is not None:
+            with without_undo():
+                cmds.select(target.fullPathName(), replace=True)
         cmds.undoInfo(openChunk=True, chunkName="Retop Polygon")
         try:
             if bridge_edges:
                 cmds.polyBridgeEdge(*bridge_edges, divisions=0, constructionHistory=False)
             elif target is not None:
-                cmds.select(target.fullPathName(), replace=True)
                 cmds.polyAppendVertex(append=values, constructionHistory=False)
             else:
                 mesh = cmds.polyCreateFacet(point=values, constructionHistory=False, name="LP_new")[0]
@@ -2306,7 +2342,7 @@ class Viewport(QtCore.QObject):
         QtCore.QTimer.singleShot(0, self, apply)
 
     def resize_cursor(self, wheel_delta):
-        if self.mode in ("Двигать пером", "Выделить"):
+        if self.mode in ("Перо", "Выделить"):
             field, limit = "radius", 350
         elif self.mode in EDGE_CURSOR_MODES:
             field, limit = "edge_radius", 160
@@ -2913,7 +2949,7 @@ class Viewport(QtCore.QObject):
             focus = QtWidgets.QApplication.focusWidget()
             if focus is not None:
                 return self.stroke_key(focus, event)
-        if (self.mode == "Разрезать" and self.knife
+        if (self.mode == "Нож" and self.knife
                 and kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease)
                 and event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)
                 and self.widget is not None and isValid(self.widget)):
@@ -2984,7 +3020,7 @@ class Viewport(QtCore.QObject):
                     self.refresh()
                 return True
             if (kind in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress)
-                    and ((self.mode == "Полигоны" and self.corners) or (self.mode == "Разрезать" and self.knife)
+                    and ((self.mode == "Полигоны" and self.corners) or (self.mode == "Нож" and self.knife)
                          or (self.custom_points_active() and self.free_points and self.free_points[-1][1] is None))
                     and not isinstance(watched, (QtWidgets.QLineEdit, QtWidgets.QTextEdit,
                                                  QtWidgets.QPlainTextEdit, QtWidgets.QAbstractSpinBox))
@@ -2996,7 +3032,7 @@ class Viewport(QtCore.QObject):
                     if self.custom_points_active():
                         self.free_points.pop()
                         self.point_face = None
-                    elif self.mode == "Разрезать":
+                    elif self.mode == "Нож":
                         count = self.knife_steps.pop() if self.knife_steps else 1
                         del self.knife[-count:]
                         self.knife_hover = None
@@ -3044,7 +3080,7 @@ class Viewport(QtCore.QObject):
                 else:
                     return False
             elif (event.modifiers() & QtCore.Qt.AltModifier or
-                  self.mode not in ("Разрезать", "Выделить") and event.modifiers() & QtCore.Qt.ControlModifier):
+                  self.mode not in ("Нож", "Выделить") and event.modifiers() & QtCore.Qt.ControlModifier):
                 self.selection_finish()
                 if kind == QtCore.QEvent.MouseMove:
                     self.selection_finish()
@@ -3085,7 +3121,7 @@ class Viewport(QtCore.QObject):
                     self.delete_pick = self.pick_delete_component(
                         self.cursor, loop=bool(event.modifiers() & QtCore.Qt.ShiftModifier))
                     self.set_work_cursor(self.delete_pick is not None)
-                elif self.mode == "Разрезать":
+                elif self.mode == "Нож":
                     self.edge_pick = self.pick_edit_edge(self.cursor)
                     ring = not self.knife and bool(event.modifiers() & QtCore.Qt.ControlModifier)
                     self.knife_ring = self.preview_knife_ring(self.edge_pick) if ring else []
@@ -3179,7 +3215,7 @@ class Viewport(QtCore.QObject):
                                               "drag_only": drag_only}
                     else:
                         self.add_polygon_corner(corner, boundary)
-                elif self.mode == "Разрезать":
+                elif self.mode == "Нож":
                     pick = self.pick_edit_edge(self.cursor)
                     if pick and not self.knife and event.modifiers() & QtCore.Qt.ControlModifier:
                         self.queue_edit(lambda: self.finish_knife(ring=pick))
@@ -3329,12 +3365,12 @@ class Panel(QtWidgets.QGroupBox):
         strip.setContentsMargins(0, 0, 0, 0)
         strip.setSpacing(5)
         self.tool_buttons = {}
-        self.brush_mode = "Двигать пером"
+        self.brush_mode = "Перо"
         self.selection_kind = "vtx"
         for index, label in enumerate(TOOLS):
             button = QtWidgets.QPushButton(self.tool_strip)
             button.setAccessibleName(TOOL_NAMES[label])
-            button.setIcon(icon("Retop " + label))
+            button.setIcon(icon("Retop " + {"Перо": "Двигать пером", "Нож": "Разрезать"}.get(label, label)))
             style_palette_button(button)
             button.setCheckable(True)
             guide = GUIDES.get(label)
@@ -3344,7 +3380,7 @@ class Panel(QtWidgets.QGroupBox):
                 button.clicked.connect(lambda: self.run(self.activate, "Полигоны"))
                 button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 button.customContextMenuRequested.connect(lambda _: self.run(self.cycle_polygon_mode))
-            elif label == "Двигать пером":
+            elif label == "Перо":
                 button.clicked.connect(lambda: self.run(self.activate, self.brush_mode))
                 button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
                 button.customContextMenuRequested.connect(lambda _: self.run(self.cycle_brush_mode))
@@ -3987,7 +4023,7 @@ class Panel(QtWidgets.QGroupBox):
         self.smart_width_label.setVisible(self.smart_mode.currentText() == "Strip")
         for label, button in self.tool_buttons.items():
             button.setChecked(self.viewport.holes_visible() if label == "Отверстия" else label == self.viewport.mode)
-        brush = self.tool_buttons["Двигать пером"]
+        brush = self.tool_buttons["Перо"]
         brush.setChecked(self.viewport.mode == self.brush_mode)
         brush.setIcon(icon("Select" if self.brush_mode == "Выделить" else "Retop Двигать пером"))
         brush.setAccessibleName("Select" if self.brush_mode == "Выделить" else "Move Brush")
@@ -4165,6 +4201,9 @@ class Panel(QtWidgets.QGroupBox):
         return vertices
 
     def selection_allows(self, kind, indices):
+        mask = self.selection_mask
+        if kind == "e" and mask["e"] and not (mask["vtx"] or mask["f"]):
+            return set(indices) <= mask["e"]
         selected = self.selected_vertices()
         if selected is None:
             return True
@@ -4230,9 +4269,9 @@ class Panel(QtWidgets.QGroupBox):
         self.activate("Выделить")
 
     def cycle_brush_mode(self):
-        self.brush_mode = "Выделить" if self.brush_mode == "Двигать пером" else "Двигать пером"
+        self.brush_mode = "Выделить" if self.brush_mode == "Перо" else "Перо"
         self.sync_buttons()
-        if self.viewport.mode in ("Двигать пером", "Выделить"):
+        if self.viewport.mode in ("Перо", "Выделить"):
             self.activate(self.brush_mode)
 
     def cycle_polygon_mode(self):
