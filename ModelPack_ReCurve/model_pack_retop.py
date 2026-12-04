@@ -869,8 +869,8 @@ class Viewport(QtCore.QObject):
         self.view.viewToWorld(x, y, origin, direction)
         return origin, direction
 
-    def hit(self, point, paths=None):
-        origin, direction = self.view_ray(point)
+    def hit(self, point, paths=None, *, ray=None):
+        origin, direction = ray if ray is not None else self.view_ray(point)
         target = self.panel.session.target
         hidden = target if self.panel.depth_display.hides(target) else None
         return raycast(origin, direction, paths or self.panel.session.references, hidden_target=hidden)
@@ -2016,7 +2016,7 @@ class Viewport(QtCore.QObject):
         if point is not None and all((point - other).length() > 1e-8 for other, _ in self.free_points):
             self.free_points.append((om.MPoint(point), vertex))
 
-    def create_face(self, corners=None, bridge_edges=()):
+    def create_face(self, corners=None, bridge_edges=(), preserve_winding=False):
         chain = (corners is None and self.mode == "Полигоны" and self.panel.polygon_mode == "Quad Draw"
                  and not self.finish_polygon_chain)
         self.finish_polygon_chain = False
@@ -2029,9 +2029,10 @@ class Viewport(QtCore.QObject):
         normal = sum(((a-origin) ^ (b-origin) for a,b in zip(points, points[1:]+points[:1])), om.MVector())
         if normal.length() < 1e-8 or any((a-b).length() < 1e-8 for i,a in enumerate(points) for b in points[i+1:]):
             raise ValueError("Углы совпадают или грань вырождена.")
-        facing = om.MFnCamera(self.view.getCamera()).viewDirection(om.MSpace.kWorld)
-        if not self.seeded and normal * facing > 0:
-            corners = list(reversed(corners))
+        if not self.seeded and not preserve_winding:
+            facing = om.MFnCamera(self.view.getCamera()).viewDirection(om.MSpace.kWorld)
+            if normal*facing > 0:
+                corners = list(reversed(corners))
         target = self.panel.resolve_lp_target()
         if target is not None:
             anchors = [index for _, index in corners if index is not None]
@@ -2524,7 +2525,72 @@ class Viewport(QtCore.QObject):
         setattr(self.panel.toolbox, "_retop_" + field, radius)
         return True
 
-    def triangular_opening_at(self, cursor):
+    @staticmethod
+    def points_face_hit(origin, direction, world, triangles):
+        hits = []
+        for indices in triangles:
+            a, b, c = (world[i] for i in indices)
+            ab, ac = b-a, c-a
+            normal = ab ^ ac
+            area = normal*normal
+            if area <= 1e-24:
+                continue
+            point = intersect_plane(origin, direction, a, normal.normal())
+            if point is None or (point-origin)*direction < 0:
+                continue
+            u = ((point-a) ^ ac)*normal/area
+            v = (ab ^ (point-a))*normal/area
+            if min(u, v, 1-u-v) >= -1e-6:
+                hits.append(((point-origin).length(), indices, point))
+        return min(hits, key=lambda hit: hit[:2], default=None)
+
+    @staticmethod
+    def points_face_triangles(world, diagonal=None):
+        if len(world) == 3:
+            return ((0, 1, 2),)
+        if diagonal is None:
+            diagonal = min((0, 1), key=lambda i: (
+                (world[i]-world[i+2]).length(),
+                tuple(sorted((tuple(world[i])[:3], tuple(world[i+2])[:3])))))
+        return tuple(tuple((diagonal+i) % 4 for i in triangle)
+                     for triangle in ((0, 1, 2), (0, 2, 3)))
+
+    @staticmethod
+    def points_face_pick(origin, direction, world, triangles, pixels, cursor):
+        hit = Viewport.points_face_hit(origin, direction, world, triangles)
+        if hit:
+            return 0., *hit
+        nearby = []
+        for i, start in enumerate(pixels):
+            j = (i+1) % len(pixels)
+            end = pixels[j]
+            if start is None or end is None:
+                continue
+            delta = end-start
+            length = QtCore.QPointF.dotProduct(delta, delta)
+            phase = max(0., min(1., QtCore.QPointF.dotProduct(cursor-start, delta)/length)) if length else .5
+            distance = QtCore.QLineF(cursor, start+delta*phase).length()
+            if distance <= 8.:
+                point = world[i]+(world[j]-world[i])*phase
+                if (point-origin)*direction >= 0:
+                    triangle = next(triangle for triangle in triangles if i in triangle and j in triangle)
+                    nearby.append((distance, (point-origin).length(), triangle, point))
+        return min(nearby, key=lambda pick: pick[:3], default=None)
+
+    def points_view_ray(self, cursor, projection):
+        if isinstance(projection.matrix, om.MMatrix):
+            inverse = projection.matrix.inverse()
+            x = 2*cursor.x()/projection.width-1
+            y = 2*(projection.height-1-cursor.y())/projection.height-1
+            near = om.MPoint(x, y, -1)*inverse
+            far = om.MPoint(x, y, 0)*inverse
+            if abs(near.w) > 1e-12 and abs(far.w) > 1e-12:
+                near.cartesianize()
+                far.cartesianize()
+                return near, (far-near).normal()
+        return self.view_ray(cursor)
+
+    def points_opening_at(self, cursor):
         geometry = self.visible_border_geometry()
         if geometry is None:
             return None
@@ -2533,40 +2599,63 @@ class Viewport(QtCore.QObject):
         for index, (a, b, boundary) in enumerate(edges):
             if boundary:
                 border[a][b] = border[b][a] = index
-        origin, direction = self.view_ray(cursor)
         projection = Projection(self.view, self.widget.width(), self.widget.height())
+        cursor = QtCore.QPointF(cursor)
+        origin, direction = self.points_view_ray(cursor, projection)
         target = self.panel.session.target
         edge = om.MItMeshEdge(target)
         mesh = om.MFnMesh(target)
         candidates = []
+        boundary_winding = {}
         for a, neighbors in enumerate(border):
-            for b in neighbors:
+            for b, index in neighbors.items():
                 if b <= a:
                     continue
-                for c in border[b]:
-                    if c <= b or c not in neighbors:
-                        continue
-                    screen = projection.polygon([points[i] for i in (a, b, c)])
-                    triangle = QtGui.QPolygonF([QtCore.QPointF(x, projection.height-1-y) for x, y in screen])
-                    if not triangle.containsPoint(QtCore.QPointF(cursor), QtCore.Qt.OddEvenFill):
-                        continue
-                    joins = (neighbors[b], border[b][c], neighbors[c])
-                    winding = []
-                    for index, first, last in zip(joins, (a, b, c), (b, c, a)):
-                        edge.setIndex(index)
-                        face = list(mesh.getPolygonVertices(edge.getConnectedFaces()[0]))
-                        winding.append(face[(face.index(first)+1) % len(face)] == last)
-                    if len(set(winding)) != 1:
-                        continue
-                    normal = (points[b]-points[a]) ^ (points[c]-points[a])
-                    point = intersect_plane(origin, direction, points[a], normal)
-                    if point is not None:
-                        vertices = (a, c, b) if winding[0] else (a, b, c)
-                        candidates.append(((point-origin).length(), joins, vertices))
+                edge.setIndex(index)
+                face = edge.getConnectedFaces()[0]
+                vertices = list(mesh.getPolygonVertices(face))
+                directed = (b, a) if vertices[(vertices.index(a)+1) % len(vertices)] == b else (a, b)
+                boundary_winding[directed] = index, face
+
+        def find_openings(chain):
+            for vertex in border[chain[-1]]:
+                if vertex == chain[0] and len(chain) >= 3:
+                    if chain[1] < chain[-1]:
+                        yield chain
+                elif len(chain) < 4 and vertex > chain[0] and vertex not in chain:
+                    yield from find_openings((*chain, vertex))
+
+        for start, neighbors in enumerate(border):
+            if not neighbors:
+                continue
+            for vertices in find_openings((start,)):
+                pairs = tuple(zip(vertices, vertices[1:]+vertices[:1]))
+                if pairs[0] not in boundary_winding:
+                    vertices = vertices[::-1]
+                    pairs = tuple(zip(vertices, vertices[1:]+vertices[:1]))
+                if any(pair not in boundary_winding for pair in pairs):
+                    continue
+                joins, faces = zip(*(boundary_winding[pair] for pair in pairs))
+                if len(set(faces)) == 1 or (len(vertices) == 4 and any(
+                        (a, b) in boundary_winding or (b, a) in boundary_winding
+                        for a, b in ((vertices[0], vertices[2]), (vertices[1], vertices[3])))):
+                    continue
+                world = [points[i] for i in vertices]
+                sides = [b-a for a, b in zip(world, world[1:]+world[:1])]
+                turns = [a ^ b for a, b in zip(sides, sides[1:]+sides[:1])]
+                normal = sum(turns, om.MVector())
+                if any((turn*normal) <= 0 for turn in turns):
+                    continue
+                pixels = [QtCore.QPointF(x, projection.height-1-y) if visible else None
+                          for point in world for x, y, visible in (projection.point(point),)]
+                hit = self.points_face_pick(origin, direction, world, self.points_face_triangles(world),
+                                            pixels, cursor)
+                if hit:
+                    candidates.append((hit[0], hit[1], joins, vertices))
         if not candidates:
             return None
-        distance, joins, vertices = min(candidates)
-        lp_hit = self.hit(cursor, [self.panel.session.target])
+        _, distance, joins, vertices = min(candidates)
+        lp_hit = self.hit(cursor, [target], ray=(origin, direction))
         if lp_hit and lp_hit.distance <= distance + max(1e-5, distance * .0001):
             return None
         return joins, [(points[vertex], vertex) for vertex in vertices]
@@ -2630,14 +2719,41 @@ class Viewport(QtCore.QObject):
         best = None
         edge_drafts = {}
         target = self.panel.session.target
-        lp_hit = self.hit(cursor, [target]) if geometry else None
-        origin, direction = self.view_ray(cursor)
+        origin, direction = self.points_view_ray(cursor, projection)
+        lp_hit = self.hit(cursor, [target], ray=(origin, direction)) if geometry else None
         edge = om.MItMeshEdge(target) if edges else None
         mesh = om.MFnMesh(target) if edges else None
         vertex_it = om.MItMeshVertex(target) if edges else None
         face_iterator = om.MItMeshPolygon(target) if edges else None
         incident_faces = {}
         face_triangles = {}
+        rim_winding = {}
+        for a, adjacent in by_vertex.items():
+            for index, b in adjacent:
+                if a >= b:
+                    continue
+                edge.setIndex(index)
+                face = list(mesh.getPolygonVertices(edge.getConnectedFaces()[0]))
+                rim_winding[a, b] = face[(face.index(a)+1) % len(face)] != b
+                rim_winding[b, a] = not rim_winding[a, b]
+
+        def distance_to_ray(first, last):
+            start = first-origin
+            start -= direction*(start*direction)
+            side = last-first
+            side -= direction*(side*direction)
+            square = side*side
+            phase = max(0., min(1., -(start*side)/square)) if square > 1e-20 else .5
+            return (start+phase*side).length()
+
+        def available_diagonal(corners):
+            options = []
+            for i in (0, 1):
+                a, va = corners[i]
+                b, vb = corners[i+2]
+                if frozenset((va, vb)) not in connections:
+                    options.append(((a-b).length(), tuple(sorted((tuple(a)[:3], tuple(b)[:3]))), i))
+            return min(options)[2] if options else None
 
         def overlaps_lp(corners, normal, sides):
             if vertex_it is None:
@@ -2710,9 +2826,14 @@ class Viewport(QtCore.QObject):
                      for (_, a), (_, b) in zip(corners, corners[1:] + corners[:1])]
             if False in joins:
                 return
-            polygon = [screen(point) for point, _ in corners]
-            if any(point is None for point in polygon):
+            winding = {rim_winding[a, b] for (_, a), (_, b) in zip(corners, corners[1:]+corners[:1])
+                       if (a, b) in rim_winding}
+            if len(winding) > 1:
                 return
+            if winding == {False}:
+                corners = corners[::-1]
+                joins = joins[:-1][::-1]+joins[-1:]
+            polygon = [screen(point) for point, _ in corners]
             world = [point for point, _ in corners]
             sides = [b-a for a, b in zip(world, world[1:] + world[:1])]
             for i, join in enumerate(joins):
@@ -2723,14 +2844,10 @@ class Viewport(QtCore.QObject):
                 common = {v for _, v in by_vertex.get(first, ())}
                 common.intersection_update(v for _, v in by_vertex.get(last, ()))
                 for middle in sorted(common-set(vertices)):
-                    p = screen(points[middle])
                     offset = points[middle]-world[i]
                     span = sides[i].length()
                     phase = (offset*sides[i])/(span*span)
-                    if (p is None or not .03 < phase < .97
-                            or (offset-sides[i]*phase).length() > .15*span
-                            or StrokeDraft.point_on_line(p, polygon[i], polygon[j]) >
-                            max(4., QtCore.QLineF(polygon[i], polygon[j]).length()*.06)):
+                    if not .03 < phase < .97 or (offset-sides[i]*phase).length() > .12*span:
                         continue
                     if len(corners) == 3 and split_rim:
                         apex = corners[(i+2) % 3]
@@ -2756,38 +2873,33 @@ class Viewport(QtCore.QObject):
                                          if any(self.free_points[i][0] == point for point, _ in triangle))
                             consider(triangle, used, split_flat=True)
                     return
-            triangles = [(0, 1, 2)] if len(polygon) == 3 else [(0, 1, 2), (0, 2, 3)]
-            covered = [ids for ids in triangles
-                       if QtGui.QPolygonF([polygon[i] for i in ids]).containsPoint(cursor, QtCore.Qt.OddEvenFill)]
-            if (not covered and min(StrokeDraft.point_on_line(cursor, a, b)
-                                    for a, b in zip(polygon, polygon[1:] + polygon[:1])) > 5.):
+            diagonal = available_diagonal(corners) if len(corners) == 4 else None
+            triangles = self.points_face_triangles(world, diagonal)
+            pick = self.points_face_pick(origin, direction, world, triangles, polygon, cursor)
+            if pick is None:
                 return
+            margin, depth, half, contact = pick
             if overlaps_lp(corners, normal, sides):
                 return
             if lp_hit:
                 if len(vertices) == len(world) and set(vertices) <= set(mesh.getPolygonVertices(lp_hit.face)):
                     return
-                depths = []
-                for ids in covered:
-                    a, b, c = (world[i] for i in ids)
-                    hit = intersect_plane(origin, direction, a, (b-a) ^ (c-a))
-                    if hit is not None:
-                        depths.append((hit-origin).length())
                 allowance = .12 * min(edge.length() for edge in sides)
-                if depths and lp_hit.distance + allowance < min(depths):
+                if lp_hit.distance + allowance < depth:
                     return
-            distances = [QtCore.QLineF(cursor, point).length() for point in polygon]
+            distances = [(contact-point).length() for point in world]
             # Prefer a local quad over its triangle, but don't reach much
             # farther just to gain a corner or reuse another LP edge.
             reach = max(distances) * (.9 if len(polygon) == 4 else 1.)
-            if split_flat and covered:
+            if split_flat:
                 # The triangle preserves the rim vertex that a wider quad skips.
                 reach *= .8
-            elif indices and covered and any(dots[i][1] is not None for i in indices):
+            elif indices and any(dots[i][1] is not None for i in indices):
                 reach *= .9
-            score = reach, sum(distances) / len(distances), -joins.count(True)
+            score = (margin > 0, reach, sum(distances) / len(distances), -joins.count(True),
+                     tuple(sorted(tuple(point)[:3] for point in world)))
             if best is None or score < best[0]:
-                best = score, indices, corners
+                best = score, indices, corners, diagonal, half, contact
 
         dots = {}
         for point_index, (point, vertex) in enumerate(self.free_points):
@@ -2828,145 +2940,100 @@ class Viewport(QtCore.QObject):
                     ordered = [first, second] if direct <= reverse else [second, first]
                     consider(endpoints + ordered, (i, j))
         if len(dots) >= 3:
-            visible = {i: pixel for i, (point, _) in dots.items() if (pixel := screen(point)) is not None}
-            nearest = sorted(visible, key=lambda i: QtCore.QLineF(cursor, visible[i]).length())[:4]
+            nearest = sorted(dots, key=lambda i: (distance_to_ray(dots[i][0], dots[i][0]), i))[:4]
             for count in (4, 3):
                 group = nearest[:count]
-                if len(group) == count:
-                    center = sum((visible[i] for i in group), QtCore.QPointF()) / count
-                    ordered = sorted(group, key=lambda i: atan2(visible[i].y()-center.y(), visible[i].x()-center.x()))
-                    consider([dots[i] for i in ordered], ordered)
-        if by_vertex:
-            local_edges = []
-            seen = set()
-            for a, adjacent in by_vertex.items():
-                start = screen(points[a])
-                if start is None:
+                if len(group) != count:
                     continue
-                for index, b in adjacent:
-                    if index in seen:
-                        continue
-                    seen.add(index)
-                    end = screen(points[b])
-                    if end is None:
-                        continue
-                    span = QtCore.QLineF(start, end).length()
-                    distance = StrokeDraft.point_on_line(cursor, start, end)
-                    if distance > max(18., 3.*span):
-                        continue
-                    edge.setIndex(index)
-                    face = mesh.getPolygonVertices(edge.getConnectedFaces()[0])
-                    i = list(face).index(a)
-                    directed = (b, a) if face[(i+1) % len(face)] == b else (a, b)
-                    local_edges.append((distance, directed))
-            local_edges = sorted(local_edges)[:16]
-            for i, (_, (a, b)) in enumerate(local_edges):
-                for _, (c, d) in local_edges[i+1:]:
-                    if len({a, b, c, d}) != 4:
-                        continue
-                    first, second = points[b]-points[a], points[c]-points[d]
-                    span = max(first.length(), second.length())
-                    gap = max((points[b]-points[c]).length(), (points[d]-points[a]).length())
-                    across = (points[d]+om.MVector(points[c]-points[d])*.5) - (
-                        points[a]+first*.5)
-                    axis = (first+second).normal()
-                    if gap > 5*span or (gap > 2.5*span
-                                         and (first*second <= 0 or abs(across*axis) > .65*span)):
-                        continue
-                    consider([(points[j], j) for j in (a, b, c, d)], ())
+                world = [dots[i][0] for i in group]
+                center = sum((om.MVector(point) for point in world), om.MVector()) / count
+                offsets = {i: om.MVector(dots[i][0])-center for i in group}
+                axis = max(offsets.values(), key=lambda offset: offset.length()).normal()
+                normal = max((axis ^ offset for offset in offsets.values()),
+                             key=lambda vector: vector.length()).normal()
+                across = normal ^ axis
+                ordered = sorted(group, key=lambda i: atan2(offsets[i]*across, offsets[i]*axis))
+                consider([dots[i] for i in ordered], ordered)
 
-        if best is None and by_vertex:
-            def follow(chain):
-                last = chain[-1]
-                for _, other in by_vertex[last]:
-                    if other not in chain:
-                        yield chain + (other,)
-
-            def side(a, b, point):
-                edge_vector, offset = b-a, point-a
-                return edge_vector.x()*offset.y()-edge_vector.y()*offset.x()
-
-            def outside(chain):
-                pixels = [screen(points[i]) for i in chain]
-                if any(pixel is None for pixel in pixels):
-                    return False
-                center = sum(pixels, QtCore.QPointF()) / len(pixels)
-                for a, b, start, end in zip(chain, chain[1:], pixels, pixels[1:]):
-                    edge.setIndex(next(index for index, other in by_vertex[a] if other == b))
-                    face = mesh.getPolygonVertices(edge.getConnectedFaces()[0])
-                    interior = [screen(points[i]) for i in face if i not in (a, b)]
-                    interior = [pixel for pixel in interior if pixel is not None]
-                    if not interior:
-                        return False
-                    reference = sum(interior, QtCore.QPointF()) / len(interior)
-                    if side(start, end, reference)*side(start, end, center) >= 0:
-                        return False
-                return True
-
-            for a, adjacent in by_vertex.items():
-                start = screen(points[a])
-                if start is None:
+        local_edges = []
+        for (a, b), forward in rim_winding.items():
+            if not forward:
+                continue
+            span = (points[b]-points[a]).length()
+            distance = distance_to_ray(points[a], points[b])
+            if span > 1e-10 and distance <= 3*span:
+                local_edges.append((distance, (a, b)))
+        local_edges = sorted(local_edges)
+        for i, (_, (a, b)) in enumerate(local_edges[:24]):
+            for _, (c, d) in local_edges[i+1:24]:
+                if len({a, b, c, d}) != 4:
                     continue
-                for _, b in adjacent:
-                    end = screen(points[b])
-                    if end is None:
-                        continue
-                    span = QtCore.QLineF(start, end).length()
-                    if min(QtCore.QLineF(start, cursor).length(),
-                           QtCore.QLineF(end, cursor).length()) > max(18., span*1.5):
-                        continue
-                    for triple in follow((a, b)):
-                        for chain in (triple, *follow(triple)):
-                            if chain[0] < chain[-1] and outside(chain):
-                                consider([(points[i], i) for i in chain], ())
+                first, second = points[b]-points[a], points[c]-points[d]
+                span = max(first.length(), second.length())
+                gap = max((points[b]-points[c]).length(), (points[d]-points[a]).length())
+                across = points[d]+second*.5-(points[a]+first*.5)
+                axis = (first+second).normal()
+                if gap > 5*span or (gap > 2.5*span and (first*second <= 0 or abs(across*axis) > .65*span)):
+                    continue
+                consider([(points[j], j) for j in (a, b, c, d)], ())
+
+        def follow(chain):
+            for _, other in by_vertex[chain[-1]]:
+                if other not in chain and rim_winding[chain[-1], other]:
+                    yield (*chain, other)
+
+        # Test contiguous rim chains even when a bridge candidate also exists.
+        tested = set()
+        for _, (a, b) in local_edges:
+            starts = [(a, b)]
+            starts.extend((other, a, b) for _, other in by_vertex[a]
+                          if other != b and rim_winding[other, a])
+            for chain in starts:
+                triples = [chain] if len(chain) == 3 else list(follow(chain))
+                for triple in triples:
+                    for candidate in (triple, *follow(triple)):
+                        if candidate in tested:
+                            continue
+                        tested.add(candidate)
+                        consider([(points[i], i) for i in candidate], ())
         if best is None:
             return None
-        _, indices, corners = best
-        if len(corners) == 4:
-            diagonals = [(a, b) for a, b in ((0, 2), (1, 3))
-                         if frozenset((corners[a][1], corners[b][1])) not in connections]
-            if diagonals:
-                a, b = min(diagonals, key=lambda pair: (corners[pair[0]][0]-corners[pair[1]][0]).length())
-                start, end = screen(corners[a][0]), screen(corners[b][0])
-                direction = end-start
-                length = QtCore.QLineF(start, end).length()
-                relative = cursor-start
-                if length > 0:
-                    side = direction.x()*relative.y()-direction.y()*relative.x()
-                    heights = [abs(direction.x()*offset.y()-direction.y()*offset.x())/length
-                               for i in ((a+1) % 4, (b+1) % 4)
-                               for offset in (screen(corners[i][0])-start,)]
-                    band = min(30., max(3., min(heights)*.28))
-                    if abs(side) > band*length:
-                        other = (a+1) % 4
-                        offset = screen(corners[other][0])-start
-                        if side*(direction.x()*offset.y()-direction.y()*offset.x()) < 0:
-                            other = (b+1) % 4
-                        triangle = [corners[i] for i in ((a, other, b) if other == (a+1) % 4 else (a, b, other))]
-                        indices = [i for i in indices if any(dots[i][0] == point for point, _ in triangle)]
-                        corners = triangle
+        _, indices, corners, diagonal, half, contact = best
+        if diagonal is not None:
+            a = corners[diagonal][0]
+            axis = (corners[(diagonal+2) % 4][0]-a).normal()
+            other = next(i for i in half if i not in (diagonal, (diagonal+2) % 4))
+            offset = contact-a
+            tip = corners[other][0]-a
+            height = (tip-axis*(tip*axis)).length()
+            if (offset-axis*(offset*axis)).length() > .22*height:
+                triangle = [corners[i] for i in half]
+                indices = [i for i in indices if any(dots[i][0] == point for point, _ in triangle)]
+                corners = triangle
         return indices, corners
 
     def finish_open_points_face(self, indices, corners):
         used = [point for point, _ in corners]
         bridge_edges = ()
         target = self.panel.session.target
-        if target is not None and len(corners) == 4 and all(i is not None for _, i in corners):
+        preserve_winding = False
+        if target is not None and any(i is not None for _, i in corners):
             _, edges = self.visible_border_geometry()
             vertices = [i for _, i in corners]
             rim = {frozenset((a, b)): i for i, (a, b, boundary) in enumerate(edges) if boundary}
             joins = [rim.get(frozenset((a, b))) for a, b in zip(vertices, vertices[1:]+vertices[:1])]
             attached = [i for i, edge in enumerate(joins) if edge is not None]
-            if attached in ([0, 2], [1, 3]):
+            preserve_winding = bool(attached)
+            if len(corners) == 4 and attached in ([0, 2], [1, 3]):
                 bridge_edges = tuple(f"{target.fullPathName()}.e[{joins[i]}]" for i in attached)
-        self.create_face(corners, bridge_edges=bridge_edges)
+        self.create_face(corners, bridge_edges=bridge_edges, preserve_winding=preserve_winding)
         self.point_face = None
         self.free_points[:] = [(point, vertex) for i, (point, vertex) in enumerate(self.free_points)
                                if i not in indices and all((point-other).length() > 1e-8 for other in used)]
         self.sync_canvas()
 
     def update_points_preview(self, cursor):
-        face = self.triangular_opening_at(cursor) or self.open_points_face_at(cursor)
+        face = self.points_opening_at(cursor) or self.open_points_face_at(cursor)
         preview = face[1] if face else None
         if preview != self.point_face:
             self.point_face = preview
@@ -3394,7 +3461,7 @@ class Viewport(QtCore.QObject):
                 return True
             elif self.custom_points_active() and event.button() == QtCore.Qt.RightButton:
                 if kind == QtCore.QEvent.MouseButtonPress and not self.edit_pending:
-                    opening = self.triangular_opening_at(self.cursor)
+                    opening = self.points_opening_at(self.cursor)
                     if opening is not None:
                         target = self.panel.session.target
                         self.queue_edit(lambda: self.close_points_opening(target, *opening))
