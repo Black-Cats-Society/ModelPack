@@ -2504,38 +2504,46 @@ class Viewport(QtCore.QObject):
                 border[a][b] = border[b][a] = index
         origin, direction = self.view_ray(cursor)
         projection = Projection(self.view, self.widget.width(), self.widget.height())
+        target = self.panel.session.target
+        edge = om.MItMeshEdge(target)
+        mesh = om.MFnMesh(target)
         candidates = []
         for a, neighbors in enumerate(border):
-            if len(neighbors) != 2:
-                continue
-            b, c = neighbors
-            if a > min(b, c) or len(border[b]) != 2 or len(border[c]) != 2 or c not in border[b]:
-                continue
-            screen = [projection.point(points[i]) for i in (a, b, c)]
-            if not all(visible for _, _, visible in screen):
-                continue
-            triangle = QtGui.QPolygonF([QtCore.QPointF(x, projection.height - 1 - y) for x, y, _ in screen])
-            if not triangle.containsPoint(QtCore.QPointF(cursor), QtCore.Qt.OddEvenFill):
-                continue
-            normal = (points[b] - points[a]) ^ (points[c] - points[a])
-            point = intersect_plane(origin, direction, points[a], normal)
-            if point is not None:
-                candidates.append(((point - origin).length(), neighbors[b], (a, b, c)))
+            for b in neighbors:
+                if b <= a:
+                    continue
+                for c in border[b]:
+                    if c <= b or c not in neighbors:
+                        continue
+                    screen = projection.polygon([points[i] for i in (a, b, c)])
+                    triangle = QtGui.QPolygonF([QtCore.QPointF(x, projection.height-1-y) for x, y in screen])
+                    if not triangle.containsPoint(QtCore.QPointF(cursor), QtCore.Qt.OddEvenFill):
+                        continue
+                    joins = (neighbors[b], border[b][c], neighbors[c])
+                    winding = []
+                    for index, first, last in zip(joins, (a, b, c), (b, c, a)):
+                        edge.setIndex(index)
+                        face = list(mesh.getPolygonVertices(edge.getConnectedFaces()[0]))
+                        winding.append(face[(face.index(first)+1) % len(face)] == last)
+                    if len(set(winding)) != 1:
+                        continue
+                    normal = (points[b]-points[a]) ^ (points[c]-points[a])
+                    point = intersect_plane(origin, direction, points[a], normal)
+                    if point is not None:
+                        vertices = (a, c, b) if winding[0] else (a, b, c)
+                        candidates.append(((point-origin).length(), joins, vertices))
         if not candidates:
             return None
-        distance, index, vertices = min(candidates)
+        distance, joins, vertices = min(candidates)
         lp_hit = self.hit(cursor, [self.panel.session.target])
         if lp_hit and lp_hit.distance <= distance + max(1e-5, distance * .0001):
             return None
-        return index, [(points[vertex], vertex) for vertex in vertices]
+        return joins, [(points[vertex], vertex) for vertex in vertices]
 
-    def close_points_opening(self, target, edge):
+    def close_points_opening(self, target, edges, corners):
         if target.isValid() and self.panel.session.target == target:
-            _, edges = self.edge_geometry()
-            self.require_edit_mask(target, edges=self.border_loop(edges, edge))
-            cmds.polyCloseBorder(f"{target.fullPathName()}.e[{edge}]", constructionHistory=False)
-            with without_undo():
-                self.panel.clear_lp_selection()
+            self.require_edit_mask(target, edges=edges)
+            self.finish_open_points_face((), corners)
 
     def open_points_edges(self, point):
         geometry = self.visible_border_geometry()
@@ -2596,7 +2604,9 @@ class Viewport(QtCore.QObject):
         edge = om.MItMeshEdge(target) if edges else None
         mesh = om.MFnMesh(target) if edges else None
         vertex_it = om.MItMeshVertex(target) if edges else None
+        face_iterator = om.MItMeshPolygon(target) if edges else None
         incident_faces = {}
+        face_triangles = {}
 
         def overlaps_lp(corners, normal, sides):
             if vertex_it is None:
@@ -2618,24 +2628,46 @@ class Viewport(QtCore.QObject):
             normal = normal.normal()
             vertical = normal ^ axis
 
+            def project(point):
+                return QtCore.QPointF((point-origin)*axis/scale, (point-origin)*vertical/scale)
+
             def path(vertices):
                 result = QtGui.QPainterPath()
-                result.addPolygon(QtGui.QPolygonF([
-                    QtCore.QPointF((point-origin)*axis/scale, (point-origin)*vertical/scale)
-                    for point in vertices]))
+                result.addPolygon(QtGui.QPolygonF([project(point) for point in vertices]))
                 result.closeSubpath()
                 return result
 
+            def cross(a, b):
+                return a.x()*b.y()-a.y()*b.x()
+
             candidate = path([point for point, _ in corners])
             for face in nearby:
-                polygon = [points[i] for i in mesh.getPolygonVertices(face)]
-                if max(abs((point-origin)*normal) for point in polygon) > .12*scale:
-                    continue
-                for overlap in candidate.intersected(path(polygon)).toFillPolygons():
-                    ring = list(overlap)
-                    area = sum(a.x()*b.y()-a.y()*b.x() for a, b in zip(ring, ring[1:]+ring[:1]))
-                    if abs(area) > 2e-5:
-                        return True
+                if face not in face_triangles:
+                    face_iterator.setIndex(face)
+                    face_triangles[face] = face_iterator.getTriangles(om.MSpace.kWorld)[0]
+                vertices = face_triangles[face]
+                for i in range(0, len(vertices), 3):
+                    triangle = vertices[i:i+3]
+                    heights = [(point-origin)*normal/scale for point in triangle]
+                    if min(heights) > .12 or max(heights) < -.12:
+                        continue
+                    a, b, c = map(project, triangle)
+                    area = cross(b-a, c-a)
+                    if abs(area) < 1e-8:
+                        continue
+                    for overlap in candidate.intersected(path(triangle)).toFillPolygons():
+                        ring = list(overlap)
+                        if abs(sum(cross(p, q) for p, q in zip(ring, ring[1:]+ring[:1]))) <= 2e-5:
+                            continue
+                        depths = []
+                        for point in ring:
+                            u, v = cross(point-a, c-a)/area, cross(b-a, point-a)/area
+                            depths.append(heights[0]*(1-u-v)+heights[1]*u+heights[2]*v)
+                        # Evaluate depth inside the overlap, away from a shared seam.
+                        center = sum(depths)/len(depths)
+                        crosses_plane = min(depths) < -1e-5 and max(depths) > 1e-5
+                        if abs(center) <= .12 or crosses_plane:
+                            return True
             return False
 
         def consider(corners, indices, split_flat=False):
@@ -2876,7 +2908,7 @@ class Viewport(QtCore.QObject):
         self.sync_canvas()
 
     def update_points_preview(self, cursor):
-        face = self.open_points_face_at(cursor) or self.triangular_opening_at(cursor)
+        face = self.triangular_opening_at(cursor) or self.open_points_face_at(cursor)
         preview = face[1] if face else None
         if preview != self.point_face:
             self.point_face = preview
@@ -3304,14 +3336,12 @@ class Viewport(QtCore.QObject):
                 return True
             elif self.custom_points_active() and event.button() == QtCore.Qt.RightButton:
                 if kind == QtCore.QEvent.MouseButtonPress and not self.edit_pending:
-                    face = self.open_points_face_at(self.cursor)
-                    if face:
+                    opening = self.triangular_opening_at(self.cursor)
+                    if opening is not None:
+                        target = self.panel.session.target
+                        self.queue_edit(lambda: self.close_points_opening(target, *opening))
+                    elif face := self.open_points_face_at(self.cursor):
                         self.queue_edit(lambda: self.finish_open_points_face(*face))
-                    else:
-                        opening = self.triangular_opening_at(self.cursor)
-                        if opening is not None:
-                            target = self.panel.session.target
-                            self.queue_edit(lambda: self.close_points_opening(target, opening[0]))
                 return True
             elif event.button() != QtCore.Qt.LeftButton:
                 return False
