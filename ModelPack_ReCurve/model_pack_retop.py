@@ -1405,6 +1405,58 @@ class Viewport(QtCore.QObject):
 
         return visible
 
+    @staticmethod
+    def selection_distance(point, sweep):
+        if sweep.isNull():
+            return QtCore.QLineF(point, sweep.p1()).length()
+        return StrokeDraft.point_on_line(point, sweep.p1(), sweep.p2())
+
+    @staticmethod
+    def selection_segment_phases(start, end, sweep):
+        delta = end-start
+        length = QtCore.QPointF.dotProduct(delta, delta)
+        if not length:
+            return (0.,)
+        phases = [max(0., min(1., QtCore.QPointF.dotProduct(point-start, delta)/length))
+                  for point in (sweep.p1(), sweep.p2())]
+        intersection, point = sweep.intersects(QtCore.QLineF(start, end))
+        if intersection == QtCore.QLineF.BoundedIntersection:
+            phases.insert(0, QtCore.QPointF.dotProduct(point-start, delta)/length)
+        return tuple(dict.fromkeys((*phases, 0., .5, 1.)))
+
+    @staticmethod
+    def selection_face_hit(triangles, sweep, radius, visible):
+        def cross(a, b):
+            return a.x()*b.y()-a.y()*b.x()
+
+        for pixels, world, weights in triangles:
+            a, b, c = pixels
+            ab, ac = b-a, c-a
+            area = cross(ab, ac)
+            if abs(area) < 1e-8:
+                continue
+            center = (a+b+c)/3
+
+            def probes():
+                yield from (sweep.p2(), sweep.p1(), sweep.center(), center)
+                for start, end in ((a, b), (b, c), (c, a)):
+                    for phase in Viewport.selection_segment_phases(start, end, sweep):
+                        point = start+(end-start)*phase
+                        yield from (point, point*.97+center*.03, point*.75+center*.25)
+
+            for point in probes():
+                if Viewport.selection_distance(point, sweep) > radius:
+                    continue
+                u, v = cross(point-a, ac)/area, cross(ab, point-a)/area
+                barycentric = (1-u-v, u, v)
+                if min(barycentric) < -1e-8:
+                    continue
+                wa, wb, wc = (value*weight for value, weight in zip(barycentric, weights))
+                scale = wa+wb+wc
+                if visible(world[0]+((world[1]-world[0])*wb+(world[2]-world[0])*wc)/scale):
+                    return True
+        return False
+
     def selection_candidates(self, cursor):
         target = self.panel.session.target
         if target is None or not target.isValid():
@@ -1416,13 +1468,23 @@ class Viewport(QtCore.QObject):
         if data is None or data[0] != kind:
             mesh = om.MFnMesh(target)
             points = mesh.getPoints(om.MSpace.kWorld)
-            projection = Projection(self.view, self.widget.width(), self.widget.height())
-            pixels = {}
+            width, height = self.widget.width(), self.widget.height()
+            projection = Projection(self.view, width, height)
+            pixels, weights = {}, {}
+            use_clip = isinstance(projection.matrix, om.MMatrix) and kind == "f"
             for index, point in enumerate(points):
-                x, y, visible = projection.point(point)
+                if use_clip:
+                    clip = projection.clip_point(point)
+                    visible = clip[3] > 1e-10
+                    if visible:
+                        x, y = projection.pixel(clip)
+                        weights[index] = 1/clip[3]
+                else:
+                    x, y, visible = projection.point(point)
                 if visible:
-                    pixels[index] = QtCore.QPointF(x, self.widget.height() - 1 - y)
+                    pixels[index] = QtCore.QPointF(x, height-1-y)
             samples = {}
+            face_triangles = {}
             if kind == "vtx":
                 samples = {i: (pixel, pixel, points[i], points[i]) for i, pixel in pixels.items()}
             elif kind == "e":
@@ -1433,23 +1495,34 @@ class Viewport(QtCore.QObject):
                         samples[edge.index()] = pixels[a], pixels[b], points[a], points[b]
                     edge.next()
             else:
-                for i in range(mesh.numPolygons):
-                    vertices = mesh.getPolygonVertices(i)
-                    if all(v in pixels for v in vertices):
-                        center = sum((pixels[v] for v in vertices), QtCore.QPointF()) / len(vertices)
-                        anchor = points[vertices[0]]
-                        world = anchor + sum((points[v]-anchor for v in vertices), om.MVector()) / len(vertices)
-                        samples[i] = center, center, world, world
+                counts, vertices = mesh.getTriangles()
+                offset = 0
+                for i, count in enumerate(counts):
+                    triangles = []
+                    for start in range(offset, offset+3*count, 3):
+                        ids = vertices[start:start+3]
+                        if all(v in pixels for v in ids):
+                            triangles.append((tuple(pixels[v] for v in ids), tuple(points[v] for v in ids),
+                                              tuple(weights.get(v, 1.) for v in ids)))
+                    offset += 3*count
+                    if triangles:
+                        outline = [point for triangle, _, _ in triangles for point in triangle]
+                        a = QtCore.QPointF(min(p.x() for p in outline), min(p.y() for p in outline))
+                        b = QtCore.QPointF(max(p.x() for p in outline), max(p.y() for p in outline))
+                        samples[i] = a, b, None, None
+                        face_triangles[i] = triangles
             cell_size = max(32, radius)
             cells = {}
             for i, (a, b, _, _) in samples.items():
-                for x in range(floor(min(a.x(), b.x())/cell_size), floor(max(a.x(), b.x())/cell_size)+1):
-                    for y in range(floor(min(a.y(), b.y())/cell_size), floor(max(a.y(), b.y())/cell_size)+1):
+                for x in range(max(-1, floor(min(a.x(), b.x())/cell_size)),
+                               min(width//cell_size+1, floor(max(a.x(), b.x())/cell_size))+1):
+                    for y in range(max(-1, floor(min(a.y(), b.y())/cell_size)),
+                                   min(height//cell_size+1, floor(max(a.y(), b.y())/cell_size))+1):
                         cells.setdefault((x, y), []).append(i)
-            data = kind, samples, cells, cell_size, self.selection_visibility(target, mesh)
+            data = kind, samples, cells, cell_size, self.selection_visibility(target, mesh), face_triangles
             if stroke is not None:
                 stroke["projection_data"] = data
-        _, samples, cells, cell_size, visible = data
+        _, samples, cells, cell_size, visible, face_triangles = data
         cursor = QtCore.QPointF(cursor)
         previous = stroke.get("previous", cursor) if stroke is not None else cursor
         sweep = QtCore.QLineF(previous, cursor)
@@ -1467,20 +1540,14 @@ class Viewport(QtCore.QObject):
             component = f"{name}.{kind}[{i}]"
             if component in seen:
                 continue
+            if kind == "f":
+                if self.selection_face_hit(face_triangles[i], sweep, radius, visible):
+                    selected.append(component)
+                continue
             start, end, a, b = samples[i]
-            phases = (0.,)
-            if kind == "e":
-                delta = end-start
-                length = QtCore.QPointF.dotProduct(delta, delta)
-                if length:
-                    phases = [max(0., min(1., QtCore.QPointF.dotProduct(point-start, delta)/length))
-                              for point in (previous, cursor)]
-                    intersection, point = sweep.intersects(QtCore.QLineF(start, end))
-                    if intersection == QtCore.QLineF.BoundedIntersection:
-                        phases.insert(0, QtCore.QPointF.dotProduct(point-start, delta)/length)
-                    phases.extend((0., .5, 1.))
-            if any(StrokeDraft.point_on_line(start+(end-start)*phase, previous, cursor) <= radius
-                   and visible(a+(b-a)*phase) for phase in dict.fromkeys(phases)):
+            phases = self.selection_segment_phases(start, end, sweep) if kind == "e" else (0.,)
+            if any(self.selection_distance(start+(end-start)*phase, sweep) <= radius
+                   and visible(a+(b-a)*phase) for phase in phases):
                 selected.append(component)
         return selected
 
