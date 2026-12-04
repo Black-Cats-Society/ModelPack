@@ -3229,6 +3229,8 @@ class Viewport(QtCore.QObject):
         return True
 
     def eventFilter(self, watched, event):
+        if getattr(self.panel.toolbox, "retop_selection_owns_input", lambda: False)():
+            return False
         kind = event.type()
         if (kind == QtCore.QEvent.ContextMenu and self.custom_points_active()
                 and event.reason() == QtGui.QContextMenuEvent.Mouse and isinstance(watched, QtWidgets.QWidget)
@@ -4240,7 +4242,8 @@ class Panel(QtWidgets.QGroupBox):
             self.viewport.refresh()
         elif self.viewport.mode == "Заполнить":
             self.viewport.invalidate_border_geometry()
-        if self.viewport.mode is not None and self.session.context and cmds.currentCtx() != self.session.context:
+        if (self.viewport.mode is not None and self.session.context and cmds.currentCtx() != self.session.context
+                and not getattr(self.toolbox, "retop_selection_owns_input", lambda: False)()):
             self.start_session(native=self.native_context_enabled())
         if target != previous and self.viewport.mode is not None:
             self.sync_native_display()
@@ -4439,6 +4442,8 @@ class Panel(QtWidgets.QGroupBox):
         self.sync_buttons()
 
     def activate(self, mode):
+        if getattr(self.toolbox, "retop_selection_owns_input", lambda: False)():
+            self.toolbox._finish_retop_select(resume=False)
         self.resolve_lp_target()
         self.sync_selection_mask()
         self.viewport.enable(mode)
@@ -4564,7 +4569,8 @@ class Panel(QtWidgets.QGroupBox):
                         mask[kind].add(int(index.rstrip("]")))
                     except ValueError:
                         pass
-        if force or any(mask.values()) or self.viewport.mode == "Выделить":
+        if (force or any(mask.values()) or self.viewport.mode == "Выделить"
+                or getattr(self.toolbox, "retop_selection_owns_input", lambda: False)()):
             self.selection_mask = mask
             self.selection_changed()
 

@@ -1872,7 +1872,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._sync_panel_separator()
         self._position_selection_palette()
         retop = getattr(self, "_retop_panel", None)
-        retop_companion = (getattr(self, '_retop_mirror', False) or
+        retop_companion = (self._active_tool == 'selection' or getattr(self, '_retop_mirror', False) or
                            (self._active_tool == 'recurve' and getattr(self, '_recurve_panel', None) is not None))
         if (retop is not None and retop.session.context and cmds.currentCtx() != retop.session.context
                 and not retop_companion
@@ -1912,7 +1912,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 allowed['bevel'] += ('selectSuperContext',)
             if selection_ui.path_enabled():allowed['selection']+=('moveSuperContext','RotateSuperContext','scaleSuperContext')
             if self._active_tool not in EDITABLE and self._active_tool in allowed and cmds.currentCtx() not in allowed[self._active_tool]:
-                self._prepare_tool(None)
+                if self._active_tool == 'selection' and retop is not None:
+                    self._finish_retop_select()
+                else:
+                    self._prepare_tool(None)
         if hasattr(self,"selection_button"):
             self.selection_button.setChecked(not self.selection_panel.isHidden())
             self.selection_actions['Region'].setChecked(selection_ui.active())
@@ -2144,8 +2147,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         if showing:
             self._selection_compact_size = QtCore.QSize(self.size())
         elif self._active_tool == "selection":
-            selection_ui.shutdown()
-            self._active_tool = None
+            self._finish_retop_select()
         self._set_selection_panel_visible(showing)
         self.layout().activate()
         if showing:
@@ -2155,28 +2157,56 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._selection_compact_size = None
         self._sync_slide_button()
 
-    def tool_selection_region(self):
-        self._prepare_tool("selection")
-        result = selection_ui.activate_region();self._sync_slide_button()
-        return result
+    def retop_selection_owns_input(self):
+        return (self._active_tool == 'selection'
+                and (selection_ui.active() or selection_ui.path_enabled()))
 
-    def tool_selection_grow(self,shrink=False):
-        self._prepare_tool("selection")
-        result = selection_ui.grow(shrink=shrink);self._sync_slide_button()
-        return result
+    def _finish_retop_select(self, resume=True):
+        selection_ui.shutdown(clear_growth=False)
+        retop = getattr(self, '_retop_panel', None)
+        self._active_tool = model_pack_retop.KIND if retop is not None else None
+        if (retop is not None and resume and retop.viewport.mode is not None
+                and retop.session.context != cmds.currentCtx()):
+            retop.start_session(native=retop.native_context_enabled())
 
-    def tool_selection_path(self):
-        self._prepare_tool('selection')
-        if self.selection_panel.isHidden():
-            self.tool_selection()
-        result=selection_ui.toggle_path(self);self._sync_slide_button()
-        return result
+    def _run_retop_select(self, action, *, interactive=False, region=False):
+        from model_pack_bevel.session import without_undo
 
-    def tool_selection_periodic(self,across=False):
-        self._prepare_tool("selection")
-        result = selection_ui.periodic(across=across,skip=int(cmds.optionVar(q="ModelPack_SelectionSkip")))
+        retop = getattr(self, '_retop_panel', None)
+        self._prepare_tool('selection', keep_retop=True)
+        if retop is not None and interactive:
+            retop.viewport.restore_cursor()
+        if retop is not None and not self.retop_selection_owns_input():
+            target = retop.resolve_lp_target()
+            if target is not None:
+                components = retop.selection_components()
+                if region and any('.f[' not in component for component in components):
+                    components = []
+                with without_undo():
+                    cmds.select(components or [target.fullPathName()], replace=True)
+        result = action()
+        if retop is not None:
+            if result and not interactive:
+                retop.sync_selection_mask(force=True)
+            if not interactive or not result:
+                self._finish_retop_select()
         self._sync_slide_button()
         return result
+
+    def tool_selection_region(self):
+        return self._run_retop_select(selection_ui.activate_region, interactive=True, region=True)
+
+    def tool_selection_grow(self,shrink=False):
+        return self._run_retop_select(lambda: selection_ui.grow(shrink=shrink))
+
+    def tool_selection_path(self):
+        if self.selection_panel.isHidden():
+            self.tool_selection()
+        return self._run_retop_select(lambda: selection_ui.toggle_path(self), interactive=True)
+
+    def tool_selection_periodic(self,across=False):
+        return self._run_retop_select(lambda: selection_ui.periodic(
+            across=across, skip=int(cmds.optionVar(q="ModelPack_SelectionSkip"))))
 
     def _selection_menu(self):
         menu = QtWidgets.QMenu(self)
