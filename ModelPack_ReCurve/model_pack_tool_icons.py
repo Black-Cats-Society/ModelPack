@@ -13,7 +13,7 @@ def style_palette_button(button):
 
 GROUPS={
  'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop'),
- 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar'),
+ 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
 def settings_icon():
@@ -22,6 +22,7 @@ def settings_icon():
 
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
+    'Circulize': '<circle cx="12" cy="12" r="8" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="5"/>',
     'Retop Полигоны': '<g transform="scale(.8) translate(-31 -60)"><polygon points="39.483227,60.568514 60.441022,70.090964 52.516773,89.431486 31.558978,79.909036" fill="#00a8ed" fill-opacity="0.32" stroke="#c69c6d" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Retop Snap LP': '<g transform="scale(.8) translate(-273 -402)"><path d="M276.75 425.75 C281.75 419.5 294.25 419.5 299.25 425.75 M288 405.75 L288 417 M284.25 413.25 L288 417 L291.75 413.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="288" cy="422" r="2.5" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="278" cy="409.5" r="1.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="298" cy="409.5" r="1.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Retop Сдвинуть': '<g transform="scale(.8) translate(-273 -345)"><path d="M278 366.25 L286.75 355 L298 367.5 M291.994461 352.5 L300.744461 352.5 M296.994461 348.75 L300.744461 352.5 L296.994461 356.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="278" cy="366.25" r="1.875" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="298" cy="367.5" r="1.875" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="286.75" cy="355" r="2.5" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
@@ -93,6 +94,7 @@ _CACHE={}
 def icon(name):
  if name in _CACHE:return _CACHE[name]
  result=QtGui.QIcon()
+ if name not in PATHS:return result
  colors = ('#62c886', '#83dfa2') if name == '_update' else ('#d7a47c', '#e3b38c')
  colors = {
   'Retop Полигоны': ('#00a8ed', '#63d4ff'),

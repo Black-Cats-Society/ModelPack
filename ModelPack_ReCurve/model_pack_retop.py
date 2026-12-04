@@ -4616,6 +4616,10 @@ def close(toolbox):
         panel.hide()
         toolbox.layout().removeWidget(panel)
         panel.deleteLater()
+        for name in ("_recurve_panel", "_edit_panel"):
+            companion = getattr(toolbox, name, None)
+            if companion is not None and isValid(companion) and not companion.isHidden():
+                toolbox.layout().addWidget(companion, toolbox._panel_row, 0, 1, 2)
         toolbox.retop_button.setChecked(False)
         if toolbox._active_tool == KIND:
             toolbox._active_tool = None

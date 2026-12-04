@@ -194,13 +194,14 @@ class AngleInput(QtWidgets.QFrame):
 
 class Viewport(overlay.Overlay):
     canvas_class=Canvas
-    def __init__(self,owner,nodes):
+    def __init__(self,owner,nodes,temporary=False):
         self.owner=owner;self.nodes=list(nodes);self.layouts=[];self.hover=None;self.dragging=None;self.closed=False
         self.context=cmds.currentCtx()
         self.callbacks=[]
         self.angle_editor=None;self.angle_session=None
         self.vertex_snap_held=False;self.grid_snap_held=False;self.snap_target=None
         self.gizmo_size=global_scale()
+        self.temporary = temporary
         super().__init__()
         app=QtWidgets.QApplication.instance()
         if app is not None:app.installEventFilter(self)
@@ -226,7 +227,7 @@ class Viewport(overlay.Overlay):
             if changed:self.canvas.update()
 
     def scene_changed(self,*_):
-        self.owner._close_edit_panel();self.owner._active_tool=None;self.owner._sync_slide_button()
+        self.owner._close_edit_panel(interrupted=self.temporary);self.owner._active_tool=None;self.owner._sync_slide_button()
 
     def tool_changed(self,*_):
         if self.closed:return
@@ -304,9 +305,7 @@ class Viewport(overlay.Overlay):
         if nodes:
             result=plane.rotated(context['pose'],context['axis'],math.radians(degrees))
             if any(not plane.frame(node).isEquivalent(result,1e-10) for node in nodes):
-                cmds.undoInfo(openChunk=True,chunkName='Mirror plane angle')
-                try:plane.write_many(nodes,result)
-                finally:cmds.undoInfo(closeChunk=True)
+                self.commit_pose(nodes, result, 'Mirror plane angle')
         self.hide_angle();self.tick()
         if self.canvas is not None:self.canvas.viewport.setFocus(QtCore.Qt.OtherFocusReason)
         if not cmds.about(batch=True):cmds.refresh(currentView=True)
@@ -433,11 +432,17 @@ class Viewport(overlay.Overlay):
         if drag is None or not drag['changed']:return
         with without_undo():plane.restore_many(drag['before'])
         if not cancel:
-            cmds.undoInfo(openChunk=True,chunkName='Mirror plane')
-            try:plane.write_many(drag['nodes'],drag['final'])
-            finally:cmds.undoInfo(closeChunk=True)
+            self.commit_pose(drag['nodes'], drag['final'], 'Mirror plane')
         self.tick()
         if not cmds.about(batch=True):cmds.refresh(currentView=True)
+
+    def commit_pose(self, nodes, pose, label):
+        if self.temporary:
+            with without_undo():plane.write_many(nodes, pose)
+            return
+        cmds.undoInfo(openChunk=True, chunkName=label)
+        try:plane.write_many(nodes, pose)
+        finally:cmds.undoInfo(closeChunk=True)
 
     def eventFilter(self,target,event):
         if self.closed:return False

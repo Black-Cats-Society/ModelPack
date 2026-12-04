@@ -11,7 +11,7 @@ from shiboken6 import isValid
 from maya import cmds
 from maya.api import OpenMaya as om
 import recurve_colors
-from model_pack_theme import adopt_cursor_panel, show_cursor_panel
+from model_pack_theme import show_cursor_panel
 
 ROOT = Path(__file__).resolve().parent
 OWNER = None
@@ -596,14 +596,13 @@ def open_panel(window, section='segments', view=None):
         return editor
     if editor is not None:
         editor.finish(True)
-    window._prepare_tool('recurve')
+    window._prepare_tool('recurve', keep_retop=True)
     recurve = ENGINE
     lock_width(window)
     panel = getattr(window, '_recurve_panel', None)
     if panel is None or not isValid(panel):
         panel = panel_type()(window, view or resolve_view())
         window._recurve_panel = panel
-        adopt_cursor_panel(window, panel)
     elif view is not None:panel.view = view
     if recurve.MENU is not panel:
         if recurve.SESSION is not None:recurve.SESSION.finish(False)
@@ -613,7 +612,21 @@ def open_panel(window, section='segments', view=None):
     if panel.isHidden():window._recurve_compact_size = QtCore.QSize(window.size())
     panel._model_pack_cancel = lambda: close_panel(window)
     title = 'Control Curve' if section == 'controls' else 'ReSegments'
-    window.show();window.raise_();show_cursor_panel(window,panel,title)
+    window.show();window.raise_()
+    if getattr(window, '_retop_panel', None) is not None:
+        popup = getattr(panel, '_model_pack_cursor_popup', None)
+        if popup is not None and isValid(popup):
+            panel.removeEventFilter(popup)
+            popup.suspend()
+            panel._model_pack_cursor_popup = None
+            panel.setParent(window)
+            popup.deleteLater()
+        else:
+            panel.setParent(window)
+        window.layout().addWidget(panel, window._panel_row+1, 0, 1, 2)
+        panel.show()
+    else:
+        show_cursor_panel(window,panel,title)
     panel.set_section(section)
     if recurve.SESSION is None:
         panel.refresh_selection();panel.begin_preview(controls=section == 'controls')
@@ -636,7 +649,8 @@ def request(window, section):
         panel = getattr(window, '_recurve_panel', None)
         if panel is not None and isValid(panel) and not panel.isHidden() and panel.section == section:
             close_panel(window)
-            if window._active_tool == 'recurve':window._active_tool = None
+            if window._active_tool == 'recurve':
+                window._active_tool = 'retop' if getattr(window, '_retop_panel', None) is not None else None
         else:open_panel(window, section)
     ENGINE.queue_idle(run)
 
@@ -663,7 +677,7 @@ def close_panel(window):
     size = getattr(window, '_recurve_compact_size', None)
     if was_visible and size is not None:window.resize(size)
     if window._active_tool == 'recurve':
-        window._active_tool = None
+        window._active_tool = 'retop' if getattr(window, '_retop_panel', None) is not None else None
     sync_buttons(window)
 
 

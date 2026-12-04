@@ -4,6 +4,7 @@ import json
 import sys
 from maya import cmds
 from maya.api import OpenMaya as om
+from model_pack_bevel.session import without_undo
 import model_pack_modifiers as modifiers
 import model_pack_mirror_session as mirror_session
 from model_pack_theme import show_cursor_panel
@@ -274,6 +275,8 @@ class ToolPanels:
         viewport=getattr(self,'_mirror_viewport',None);self._mirror_viewport=None
         if viewport is not None:viewport.close()
         token=getattr(self,'_mirror_session',None)
+        retop_mirror = getattr(self, '_retop_mirror', False)
+        self._retop_mirror = False
         reset_group=getattr(self,'_reset_tube_chunk',False);self._reset_tube_chunk=False
         panel_group=getattr(self,'_panel_undo',None);self._panel_undo=None
         kind=self._edit_kind or self._active_tool
@@ -315,6 +318,10 @@ class ToolPanels:
             if panel is not None and kind in ('clone', 'slide_bevel'):
                 from slide_for_maya import ui as slide
                 slide.finish_drag_tool(bevel=kind == 'slide_bevel', apply=not interrupted)
+            if retop_mirror:
+                self._finish_retop_mirror(nodes, apply=not interrupted)
+                if getattr(self, '_retop_panel', None) is not None and self._active_tool is None:
+                    self._active_tool = 'retop'
             if token is not None:mirror_session.finish(token, freeze=not interrupted)
             if not interrupted and kind=='mirror_dup' and nodes:
                 cmds.undoInfo(openChunk=True,chunkName='Apply Mirror Dup')
@@ -490,7 +497,12 @@ class ToolPanels:
         titles = {'mirror_cut': 'Mirror Cut', 'mirror_dup': 'Mirror Dup', 'reset_tube': 'Reset Tube',
                   'clone': 'Clone Slide', 'slide_bevel': 'Slide Bevel', 'linear_shift': 'Plane Deform',
                   'edge_flow': 'Edge Flow', 'make_planar': 'Make Planar'}
-        show_cursor_panel(self,panel,titles[kind]);self.layout().activate()
+        if kind == 'mirror_cut' and getattr(self, '_retop_panel', None) is not None:
+            self.layout().addWidget(panel, self._panel_row+1, 0, 1, 2)
+            panel.show()
+        else:
+            show_cursor_panel(self,panel,titles[kind])
+        self.layout().activate()
         self.resize(self.width(),max(self.height(),self.sizeHint().height()))
 
     def _show_planar_controls(self,panel,layout):
@@ -600,7 +612,11 @@ class ToolPanels:
 
     def _activate_modifier(self,kind):
         if self._edit_kind==kind or self._active_tool==kind:
-            self._close_edit_panel();self._active_tool=None;self._sync_slide_button();return False
+            self._close_edit_panel()
+            self._sync_slide_button()
+            return False
+        if kind == 'mirror_cut' and getattr(self, '_retop_panel', None) is not None:
+            return self._activate_retop_mirror()
         pivot=None
         if kind in ('mirror_cut','mirror_dup'):
             from model_pack_mirror_plane import manipulator_pivot
@@ -719,6 +735,79 @@ class ToolPanels:
         if not cmds.about(batch=True):cmds.refresh(force=True,currentView=True)
         return True
 
+    def _activate_retop_mirror(self):
+        from model_pack_mirror_plane import automatic_direction, prepare
+        from model_pack_mirror_viewport import Viewport
+
+        retop = self._retop_panel
+        target = retop.resolve_lp_target()
+        if target is None:
+            cmds.warning('Mirror Cut: назначьте LP в Retop.')
+            return False
+        self._prepare_tool('mirror_cut', keep_retop=True)
+        axis = int(cmds.optionVar(q='ModelPack_MirrorAxis'))
+        space = int(cmds.optionVar(q='ModelPack_MirrorSpace'))
+        direction = int(cmds.optionVar(q='ModelPack_MirrorDirection'))
+        threshold = float(cmds.optionVar(q='ModelPack_MirrorThreshold'))
+        source = target.fullPathName().rsplit('|', 1)[0]
+        pivot = cmds.xform(source, q=True, objectSpace=True, rotatePivot=True) if space else (0, 0, 0)
+        nodes = []
+        try:
+            with without_undo():
+                node, _ = modifiers.retop_mirror_preview(source, axis, space, direction, threshold, pivot)
+                nodes.append(node)
+                prepare(node)
+                automatic_direction(nodes)
+            self._read_modifier_options('mirror_cut', node)
+            self._show_edit_panel('mirror_cut')
+            self._retop_mirror = True
+            self._modifier_nodes = nodes
+            self._mirror_viewport = Viewport(self, nodes, temporary=True)
+            self._sync_slide_button()
+            return True
+        except (RuntimeError, ValueError) as error:
+            self._retop_mirror = False
+            self._finish_retop_mirror(nodes, apply=False)
+            self._close_edit_panel(interrupted=True)
+            self._active_tool = 'retop'
+            cmds.warning(str(error))
+            return False
+
+    def _finish_retop_mirror(self, nodes, apply):
+        from model_pack_mirror_plane import frame, write
+
+        retop = getattr(self, '_retop_panel', None)
+        for node in nodes:
+            if not cmds.objExists(node):
+                continue
+            preview = modifiers.related(node)
+            source = modifiers.related(node, 'modelPackSource')
+            helpers = modifiers.retop_mirror_helpers(node)
+            settings = None
+            try:
+                if apply and source:
+                    options = [cmds.getAttr(node+'.'+name) for name in ('axis', 'space', 'direction', 'threshold')]
+                    settings = options, frame(node)
+            finally:
+                with without_undo():
+                    cleanup = [name for name in (node, preview, *helpers) if name and cmds.objExists(name)]
+                    if cleanup:
+                        cmds.delete(cleanup)
+            if settings is not None:
+                options, pose = settings
+                pivot = cmds.xform(source, q=True, objectSpace=True, rotatePivot=True)
+                cmds.undoInfo(openChunk=True, chunkName='Apply Retop Mirror Cut')
+                try:
+                    mirror = modifiers.mirror_cut(source, *options, pivot)
+                    write(mirror, pose)
+                    mirror_session.apply([mirror])
+                finally:
+                    cmds.undoInfo(closeChunk=True)
+                if retop is not None:
+                    with without_undo():
+                        retop.clear_lp_selection()
+                    retop.viewport.invalidate_border_geometry()
+
     def _read_modifier_options(self,kind,node):
         if kind=='reset_tube':
             cmds.optionVar(intValue=('ModelPack_ResectSides',cmds.getAttr(node+'.sides')));return
@@ -780,8 +869,9 @@ class ToolPanels:
         if viewport is not None:viewport.release();viewport.hide_angle()
         nodes=[n for n in self._modifier_nodes if cmds.objExists(n)]
         if not nodes:return
+        preview = kind == 'mirror_cut' and getattr(self, '_retop_mirror', False)
         original=om.MGlobal.getActiveSelectionList()
-        cmds.undoInfo(openChunk=True,chunkName='Model Pack settings')
+        if not preview:cmds.undoInfo(openChunk=True,chunkName='Model Pack settings')
         try:
             axis=int(cmds.optionVar(q='ModelPack_MirrorAxis'));space=int(cmds.optionVar(q='ModelPack_MirrorSpace'))
             frames=getattr(self,'_mirror_frames',None)
@@ -795,7 +885,9 @@ class ToolPanels:
                     if kind=='mirror_cut':
                         pivot=cmds.xform(source,q=True,objectSpace=True,rotatePivot=True) if space else (0,0,0)
                         modifiers.mirror_cut(source,axis,space,int(cmds.optionVar(q='ModelPack_MirrorDirection')),
-                            float(cmds.optionVar(q='ModelPack_MirrorThreshold')),pivot)
+                            float(cmds.optionVar(q='ModelPack_MirrorThreshold')),pivot,
+                            preview_node=node if preview else None)
+                        if preview:modifiers.mark_retop_mirror_preview(node)
                     elif kind=='mirror_dup':
                         modifiers.mirror_duplicate(source,axis,space)
                     else:
@@ -812,14 +904,17 @@ class ToolPanels:
                     if value is not None:
                         cmds.optionVar(intValue=('ModelPack_MirrorDirection',value))
                         widget=self._edit_panel.options;widget._direction=value;widget._sync_axis_labels()
-            if kind=='mirror_cut' and getattr(self,'_mirror_session',None) is not None:
+            if preview:
+                with without_undo():update()
+            elif kind=='mirror_cut' and getattr(self,'_mirror_session',None) is not None:
                 if not mirror_session.update(self._mirror_session,update):
                     raise RuntimeError('Mirror Cut: сеанс завершён. Включите инструмент заново.')
             else:update()
             if not cmds.about(batch=True):cmds.refresh(currentView=True)
         except (ValueError,RuntimeError) as error:cmds.warning(str(error))
         finally:
-            cmds.undoInfo(closeChunk=True);om.MGlobal.setActiveSelectionList(original)
+            if not preview:
+                cmds.undoInfo(closeChunk=True);om.MGlobal.setActiveSelectionList(original)
 
     def _resume_edit_gesture(self,kind):
         from slide_for_maya import ui as slide

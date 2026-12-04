@@ -1054,7 +1054,15 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _queue_scene_reset(self, frame):
         if self._active_tool is None or self._changing_tool or getattr(self, '_model_pack_closed', False):
             return
-        if getattr(self, '_control_curve_editor', None) is not None and (om.MGlobal.isUndoing() or om.MGlobal.isRedoing()):
+        retop = getattr(self, '_retop_panel', None)
+        if retop is not None and retop.viewport.editing:
+            return
+        if retop is not None and getattr(self, '_retop_mirror', False):
+            target = retop.session.target
+            if target is not None and target.isValid():
+                return
+        if (getattr(self, '_control_curve_editor', None) is not None or retop is not None) and (
+                om.MGlobal.isUndoing() or om.MGlobal.isRedoing()):
             return
         # A tool can create and delete its own preview shapes synchronously.
         # Only mutations originating outside Model Pack end its current session.
@@ -1526,8 +1534,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         finally:
             gesture_bevel_ui.shutdown()
 
-    def _prepare_tool(self, kind, interrupted=False):
-        """Only one Model Pack tool and its auxiliary panels are active."""
+    def _prepare_tool(self, kind, interrupted=False, keep_retop=False):
+        """Switch the toolbox tool, optionally retaining the Retop workspace."""
         timer = getattr(self, '_scene_reset_timer', None)
         if kind is not None and timer is not None and timer.isActive():
             self._reset_after_scene_edit()
@@ -1558,7 +1566,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 ('linear_shift', linear_shift_ui.shutdown),
             )
             for owner, stop in stops:
-                if kind == owner:
+                if kind == owner or (keep_retop and owner == model_pack_retop.KIND):
                     continue
                 try:
                     stop()
@@ -1864,7 +1872,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._sync_panel_separator()
         self._position_selection_palette()
         retop = getattr(self, "_retop_panel", None)
-        if retop is not None and retop.session.context and cmds.currentCtx() != retop.session.context:
+        retop_companion = (getattr(self, '_retop_mirror', False) or
+                           (self._active_tool == 'recurve' and getattr(self, '_recurve_panel', None) is not None))
+        if (retop is not None and retop.session.context and cmds.currentCtx() != retop.session.context
+                and not retop_companion
+                and not (om.MGlobal.isUndoing() or om.MGlobal.isRedoing() or retop.lp_sync.isActive())):
             retop.stop()
         if retop is not None:
             retop.sync_palette()
