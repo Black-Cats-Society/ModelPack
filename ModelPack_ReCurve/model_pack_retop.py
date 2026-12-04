@@ -1,5 +1,6 @@
 """Model Pack host for the initial native Maya Retop workflow."""
 
+from collections import Counter
 from math import atan2, floor
 
 from maya import cmds, mel
@@ -1834,8 +1835,15 @@ class Viewport(QtCore.QObject):
             self.commit_patch("Retop Fill", patch.points, patch.faces, patch.bindings)
             self.clear_fill_preview()
         elif mode == "Коллапс":
-            components = ([f"{name}.e[{edge}]" for edge in self.split_ring(target, edges, index)]
-                          if ring_collapse else component)
+            components = [f"{name}.e[{edge}]" for edge in affected]
+            surfaces = self.edit_snap_surfaces()
+            if surfaces:
+                # Maya renumbers the vertices. Match untouched positions in object space
+                # so only vertices produced by the collapse are snapped.
+                affected_vertices = {vertex for edge in affected for vertex in edges[edge][:2]}
+                before = om.MFnMesh(target).getPoints(om.MSpace.kObject)
+                untouched = Counter(tuple(point)[:3] for i, point in enumerate(before)
+                                    if i not in affected_vertices)
             syncing = self.panel._selection_syncing
             self.panel._selection_syncing = True
             try:
@@ -1845,6 +1853,18 @@ class Viewport(QtCore.QObject):
                 cmds.undoInfo(openChunk=True, chunkName="Retop Collapse")
                 try:
                     cmds.polyCollapseEdge(components, constructionHistory=False)
+                    if surfaces:
+                        after = om.MFnMesh(target).getPoints(om.MSpace.kObject)
+                        if len(after) < len(before):
+                            matrix = target.inclusiveMatrix()
+                            positions = {}
+                            for i, point in enumerate(after):
+                                key = tuple(point)[:3]
+                                if untouched[key]:
+                                    untouched[key] -= 1
+                                else:
+                                    positions[i] = point*matrix
+                            move_vertices(target, self.snap_edit_positions(positions, surfaces), "Retop Snap Collapse")
                 finally:
                     cmds.undoInfo(closeChunk=True)
             finally:
