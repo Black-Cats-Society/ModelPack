@@ -1965,9 +1965,40 @@ class Viewport(QtCore.QObject):
         with without_undo():
             self.panel.clear_lp_selection()
 
+    def points_rim_vertex(self, cursor):
+        geometry = self.visible_border_geometry()
+        if not geometry:
+            return None
+        points, edges = geometry
+        projection = Projection(self.view, self.widget.width(), self.widget.height())
+        scales = {}
+        for a, b, boundary in edges:
+            if boundary:
+                length = (points[b]-points[a]).length()
+                for i in (a, b):
+                    scales[i] = max(scales.get(i, 0.), length)
+        candidates = []
+        cursor = QtCore.QPointF(cursor)
+        for i in scales:
+            x, y, visible = projection.point(points[i])
+            if visible:
+                pixel = QtCore.QPointF(x, projection.height-1-y)
+                distance = QtCore.QLineF(cursor, pixel).length()
+                if distance <= VERTEX_SNAP_RADIUS:
+                    candidates.append((distance, i, pixel))
+        for _, i, pixel in sorted(candidates, key=lambda item: item[:2]):
+            hit = self.hit(pixel, [self.panel.session.target])
+            origin, _ = self.view_ray(pixel)
+            if hit is None or (points[i]-origin).length() <= hit.distance + .08*scales[i]:
+                return points[i], i
+        return None
+
     def add_free_point(self, cursor):
         vertex = None
-        if self.panel.snap_enabled.isChecked():
+        rim = self.points_rim_vertex(cursor)
+        if rim is not None:
+            point, vertex = rim
+        elif self.panel.snap_enabled.isChecked():
             corner = self.corner(cursor)
             if corner is None:
                 return
@@ -2670,7 +2701,7 @@ class Viewport(QtCore.QObject):
                             return True
             return False
 
-        def consider(corners, indices, split_flat=False):
+        def consider(corners, indices, split_flat=False, split_rim=True):
             nonlocal best
             vertices = [vertex for _, vertex in corners if vertex is not None]
             if len(set(vertices)) != len(vertices):
@@ -2684,6 +2715,31 @@ class Viewport(QtCore.QObject):
                 return
             world = [point for point, _ in corners]
             sides = [b-a for a, b in zip(world, world[1:] + world[:1])]
+            for i, join in enumerate(joins):
+                j = (i+1) % len(corners)
+                if join is not None or not sides[i].length():
+                    continue
+                first, last = corners[i][1], corners[j][1]
+                common = {v for _, v in by_vertex.get(first, ())}
+                common.intersection_update(v for _, v in by_vertex.get(last, ()))
+                for middle in sorted(common-set(vertices)):
+                    p = screen(points[middle])
+                    offset = points[middle]-world[i]
+                    span = sides[i].length()
+                    phase = (offset*sides[i])/(span*span)
+                    if (p is None or not .03 < phase < .97
+                            or (offset-sides[i]*phase).length() > .15*span
+                            or StrokeDraft.point_on_line(p, polygon[i], polygon[j]) >
+                            max(4., QtCore.QLineF(polygon[i], polygon[j]).length()*.06)):
+                        continue
+                    if len(corners) == 3 and split_rim:
+                        apex = corners[(i+2) % 3]
+                        anchor = points[middle], middle
+                        for triangle in ([corners[i], anchor, apex], [anchor, corners[j], apex]):
+                            used = tuple(k for k in indices
+                                         if any(self.free_points[k][0] == point for point, _ in triangle))
+                            consider(triangle, used, split_flat=True, split_rim=False)
+                    return
             turns = [a ^ b for a, b in zip(sides, sides[1:] + sides[:1])]
             normal = sum(turns, om.MVector())
             if normal.length() < 1e-10 or any(turn * normal < -1e-8 for turn in turns):
@@ -2727,6 +2783,8 @@ class Viewport(QtCore.QObject):
             if split_flat and covered:
                 # The triangle preserves the rim vertex that a wider quad skips.
                 reach *= .8
+            elif indices and covered and any(dots[i][1] is not None for i in indices):
+                reach *= .9
             score = reach, sum(distances) / len(distances), -joins.count(True)
             if best is None or score < best[0]:
                 best = score, indices, corners
