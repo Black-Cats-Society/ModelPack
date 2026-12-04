@@ -1460,7 +1460,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             button.clicked.connect(command)
             self.selection_actions[label] = button
         self.selection_actions['Region'].setCheckable(True)
-        self.selection_actions['Region'].setToolTip("Выделите контур полигонами и кликните внутри. Shift сохраняет контур.")
+        self.selection_actions['Region'].setToolTip("Fill · Наведите курсор на область внутри контура. ЛКМ заполняет область, Shift добавляет её с контуром, Ctrl вычитает выделенную связанную область.")
         self.selection_actions['Path'].setCheckable(True)
         self.selection_actions['Path'].setToolTip('Кратчайший путь: выберите начальный компонент и наведите курсор — путь подсветится. ЛКМ выбирает показанный путь; Shift + клик добавляет/снимает путь; Ctrl + Shift только добавляет.')
         self.selection_actions['Path'].setFocusPolicy(QtCore.Qt.NoFocus)

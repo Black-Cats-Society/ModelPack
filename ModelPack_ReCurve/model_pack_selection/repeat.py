@@ -207,7 +207,7 @@ def vertices(data,selected,*,across=False,skip=1):
     return Repeater(Vertices(data)).select(selected,across,skip)
 
 
-def grow_components(data,selected,kind,*,shrink=False,narrow=None):
+def grow_components(data,selected,kind,*,shrink=False,narrow=None,directions=None):
     selected=set(selected)
     grid=Vertices(data) if kind=='vertex' else Edges(data)
     if narrow is None:
@@ -216,14 +216,25 @@ def grow_components(data,selected,kind,*,shrink=False,narrow=None):
         else:
             neighbors={e:set().union(*(grid.incident[v] for v in grid.pairs[e]))-{e} for e in selected}
     else:
-        repeater=Repeater(grid);remaining=set(selected);neighbors={}
+        repeater=Repeater(grid);remaining=set(selected);neighbors={};transported={}
         while remaining:
-            root=min(remaining);states,coords,routes=repeater.patch(remaining,root)
-            spans=[max(p[i] for p in coords.values())-min(p[i] for p in coords.values()) for i in (0,1)]
-            wide=int(spans[1]>spans[0]) if spans[0]!=spans[1] else grid.preferred(states[root],routes)
-            axis=wide^bool(narrow)
-            for vertex,state in states.items():
-                neighbors[vertex]={other[0] for sign in (-1,1) if (other:=grid.step(state,axis,sign)) is not None}
+            root=min(remaining)
+            if directions is not None and root in directions:
+                state,axis=directions[root];states={root:state}
+            else:
+                states,coords,routes=repeater.patch(remaining,root)
+                spans=[max(p[i] for p in coords.values())-min(p[i] for p in coords.values()) for i in (0,1)]
+                wide=int(spans[1]>spans[0]) if spans[0]!=spans[1] else grid.preferred(states[root],routes)
+                axis=wide^bool(narrow)
+            for index,state in states.items():
+                transported[index]=(state,axis)
+                steps=[other for sign in (-1,1) if (other:=grid.step(state,axis,sign)) is not None]
+                neighbors[index]={other[0] for other in steps}
+                if not shrink:
+                    for other in steps:
+                        if other[0] not in selected:transported.setdefault(other[0],(other,axis))
             remaining.difference_update(states)
+        if directions is not None:
+            directions.clear();directions.update(transported)
     if shrink:return {v for v in selected if neighbors[v] and neighbors[v]<=selected}
     return selected|set().union(*neighbors.values()) if neighbors else selected

@@ -708,15 +708,19 @@ class Apply(om.MPxCommand):
 class Session(QtCore.QObject):
     preserves_initial_preview = True
 
-    def __init__(self,path,chain,view,connect=None,face_region=None):
+    def __init__(self,path,chain,view,connect=None,face_region=None,segment_grid=None):
         super().__init__()
         self.face_region = face_region
+        self.segment_grid = segment_grid
         self.chains = chain if isinstance(chain[0],(list,tuple)) else [chain]
         self.path,self.chain,self.view = path,self.chains[0],view
         self.before = snapshot(mesh(path))
         self.after = self.before
         self.ids = [list(c) for c in self.chains]
         self.count = len(self.chain)-1
+        self.face_counts = segment_grid.counts if segment_grid is not None else None
+        self.face_ids = segment_grid.faces if segment_grid is not None else None
+        if self.face_counts is not None:self.count = self.face_counts[0]
         self.changed = False
         self.connect = CONNECT_NEW if connect is None else connect
         self.wheel = 0
@@ -735,6 +739,7 @@ class Session(QtCore.QObject):
         self.profile_chains = None
         self.control_groups = set()
         self.selection = om.MGlobal.getActiveSelectionList()
+        self.selection_names = tuple(self.selection.getSelectionStrings())
         self.preview_shape = path
         self._source = None
         self.label = QtWidgets.QLabel(view)
@@ -751,7 +756,9 @@ class Session(QtCore.QObject):
         return self._source
 
     def message(self,error=''):
-        if self.face_region is not None:
+        if self.segment_grid is not None:
+            self.label.setText('ReSegments | %d × %d\n%s' % (*self.face_counts,error))
+        elif self.face_region is not None:
             self.label.setText('Control Curve | %d faces | %d contours | Enter: apply | Esc: cancel\n%s' % (len(self.face_region.faces),len(self.chains),error))
         else:
             self.label.setText('Recurve | %d segments | %s | Wheel +/- | Enter: apply | Esc: cancel\n%s' % (self.count,'Triangles' if self.connect else 'N-gons',error))
@@ -775,7 +782,13 @@ class Session(QtCore.QObject):
         self.wheel += delta
         steps = int(self.wheel/120)
         self.wheel -= steps*120
-        target = max(3 if self.chain[0]==self.chain[-1] else 1,min(1000,self.count+steps))
+        closed = self.segment_grid is None and self.chain[0]==self.chain[-1]
+        target = max(3 if closed else 1,min(1000,self.count+steps))
+        if self.segment_grid is not None:
+            if target != self.count:
+                try:self.rebuild_preview((target,self.face_counts[1]))
+                except (ValueError,RuntimeError) as exc:self.message(str(exc))
+            return
         if target != self.count or (not self.changed and any(target!=len(c)-1 for c in self.chains)):
             try:
                 self.rebuild_preview(target)
@@ -789,9 +802,12 @@ class Session(QtCore.QObject):
             return
         self.connect = connect
         if self.changed:
-            self.rebuild_preview(self.count)
+            self.rebuild_preview(self.face_counts if self.segment_grid is not None else self.count)
 
     def rebuild_preview(self,count):
+        if self.segment_grid is not None:
+            self.rebuild_face_grid(count)
+            return
         if self.face_region is not None:
             raise ValueError('ReSegments requires edge chains. Face controls keep the original topology.')
         previous_count = self.count
@@ -820,7 +836,29 @@ class Session(QtCore.QObject):
         if MENU is not None and hasattr(MENU,'segment_changed'):
             MENU.segment_changed(self,previous_count,count)
 
+    def rebuild_face_grid(self, counts):
+        previous = self.face_counts
+        if any(not 1<=value<=1000 for value in counts):
+            raise ValueError('ReSegments: число сегментов каждой оси должно быть от 1 до 1000.')
+        changed = counts != self.segment_grid.counts
+        if changed:
+            data,faces = self.segment_grid.rebuild(self.before,counts,self.connect)
+            self.source.write(data)
+        else:
+            if self._source is not None:
+                self._source.undo()
+                self._source = None
+            data,faces = self.before,self.segment_grid.faces
+        self.after,self.face_ids,self.face_counts,self.count = data,faces,counts,counts[0]
+        self.changed = changed
+        om.MGlobal.setActiveSelectionList(self.mesh_selection() if self.changed else self.selection)
+        self.message()
+        if MENU is not None and hasattr(MENU,'segment_changed'):
+            MENU.segment_changed(self,previous,counts)
+
     def create_controls(self,number=3, *, linear=False):
+        if self.segment_grid is not None:
+            raise ValueError('ReSegments: завершите пересчёт полигонов перед использованием Control Curve.')
         if self.controls is not None:
             self.controls.select()
             return
@@ -920,10 +958,10 @@ class Session(QtCore.QObject):
         self.message()
 
     def mesh_selection(self):
-        if self.face_region is not None:
+        if self.face_region is not None or self.segment_grid is not None:
             component_fn = om.MFnSingleIndexedComponent()
             component = component_fn.create(om.MFn.kMeshPolygonComponent)
-            component_fn.addElements(self.face_region.faces)
+            component_fn.addElements(self.face_ids if self.segment_grid is not None else self.face_region.faces)
             path_selection = om.MSelectionList();path_selection.add(self.path)
             selection = om.MSelectionList();selection.add((path_selection.getDagPath(0),component))
             return selection
@@ -1012,7 +1050,7 @@ def chain_selection(path,data,ids):
     return selection
 
 
-def start(view=None,allow_faces=False):
+def start(view=None,allow_faces=False,segment_faces=False):
     global SESSION
     if SESSION:
         SESSION.finish(True)
@@ -1022,8 +1060,8 @@ def start(view=None,allow_faces=False):
         if selection.length()!=1:
             raise ValueError('Select edge chains or polygon faces on one mesh.')
         path,component = selection.getComponent(0)
-        faces = component.apiType()==om.MFn.kMeshPolygonComponent and allow_faces
-        if not faces and component.apiType()!=om.MFn.kMeshEdgeComponent:
+        faces = component.apiType()==om.MFn.kMeshPolygonComponent
+        if not (faces and (allow_faces or segment_faces)) and component.apiType()!=om.MFn.kMeshEdgeComponent:
             raise ValueError('Select edge chains, or use Control Curve with polygon faces.')
         fn = om.MFnMesh(path)
         name = path.fullPathName()
@@ -1033,12 +1071,18 @@ def start(view=None,allow_faces=False):
         # MeshSource retains the disconnected input for Cancel and native Undo.
         if mesh_plug(name,'inMesh').isLocked:
             raise ValueError('Mesh input is locked.')
-        elements = list(om.MFnSingleIndexedComponent(component).getElements())
+        indices = om.MFnSingleIndexedComponent(component)
+        elements = list(range(fn.numPolygons if faces else fn.numEdges)) if indices.isComplete else list(indices.getElements())
         face_region = None
+        segment_grid = None
         if faces:
-            from recurve_faces import FaceRegion
-            face_region = FaceRegion(fn,elements)
-            chain = face_region.rows
+            from recurve_faces import FaceRegion, SegmentGrid
+            if segment_faces:
+                segment_grid = SegmentGrid(fn,elements)
+                chain = list(range(segment_grid.counts[0]+1))
+            else:
+                face_region = FaceRegion(fn,elements)
+                chain = face_region.rows
         else:
             chain = selected_chains(fn,elements)
         if view is None:
@@ -1046,7 +1090,7 @@ def start(view=None,allow_faces=False):
             if not panel or cmds.getPanel(typeOf=panel)!='modelPanel':
                 raise ValueError('Place the pointer over a viewport and use Shift+Wheel.')
             view = viewport_widget(panel)
-        SESSION = Session(name,chain,view,face_region=face_region)
+        SESSION = Session(name,chain,view,face_region=face_region,segment_grid=segment_grid)
         return SESSION
     except Exception as exc:
         record_error('start',exc)
@@ -1123,7 +1167,9 @@ class WheelListener(QtCore.QObject):
                     return True
             # Maya also binds plain Z and Shift+Z to scene Undo/Redo.
             # Claim the shortcut before Maya can change topology under a preview.
-            if SESSION is not None and SESSION.controls is None and event.type() in (
+            if SESSION is not None and SESSION.controls is None and (
+                    SESSION.changed or not getattr(MENU,'segment_faces',False)
+                    or getattr(MENU,'segment_redo',())) and event.type() in (
                     QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
                 modifiers = event.modifiers()
                 undo_key = (event.key() == QtCore.Qt.Key_Z and modifiers in (
@@ -1201,7 +1247,7 @@ def segment_input_allowed():
 
 def handle_wheel(view,delta):
     if not segment_input_allowed():return
-    session = SESSION or start(view)
+    session = SESSION or start(view,segment_faces=bool(getattr(MENU,'segment_faces',False)))
     if session:
         session.adjust(delta)
 
@@ -1378,7 +1424,7 @@ class RecurveMenu(QtWidgets.QDialog):
         global CONNECT_NEW
         CONNECT_NEW = self.connect.isChecked()
         if SESSION is None:
-            start(self.view,allow_faces=controls)
+            start(self.view,allow_faces=controls,segment_faces=getattr(self,'segment_faces',False) and not controls)
         if SESSION:
             self.sync(SESSION.count)
         else:

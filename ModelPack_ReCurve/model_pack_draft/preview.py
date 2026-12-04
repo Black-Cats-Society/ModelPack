@@ -46,6 +46,18 @@ class WireCanvas(Canvas):
             color = QtGui.QColor.fromRgbF(*self.manager.color)
             painter.setPen(QtGui.QPen(color, 2.0))
             projection = Projection(self.manager.view, self.width(), self.height())
+            if self.manager.faces:
+                translucent=QtGui.QColor(color)
+                translucent.setAlpha(55)
+                painter.setPen(QtCore.Qt.NoPen)
+                painter.setBrush(translucent)
+                for face in self.manager.faces:
+                    projected=[projection.point(self.manager.points[v]) for v in face]
+                    if all(visible for _,_,visible in projected):
+                        painter.drawPolygon(QtGui.QPolygonF(
+                            [QtCore.QPointF(x,self.height()-1-y) for x,y,_ in projected]))
+                painter.setBrush(QtCore.Qt.NoBrush)
+                painter.setPen(QtGui.QPen(color, 2.0))
             for a, b in self.manager.edges:
                 segment = projection.line(self.manager.points[a], self.manager.points[b])
                 if segment is not None:
@@ -69,6 +81,7 @@ class WireOverlay(QtCore.QObject):
     def __init__(self):
         super().__init__()
         self.points, self.edges = [], []
+        self.faces = []
         self.snap=None
         self.color = TURQUOISE
         self.view = self.canvas = self.pointer = None
@@ -143,6 +156,7 @@ class WireOverlay(QtCore.QObject):
         self.clear_canvas()
         self.view = self.pointer = None
         self.points, self.edges = [], []
+        self.faces = []
         self.snap=None
 
 
