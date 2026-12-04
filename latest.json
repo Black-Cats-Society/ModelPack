@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.212-recurve-fastdraft",
+  "tag_name": "v0.1.213-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-04T18:53:50Z",
-  "body": "- Grow and Shrink retain the original directional axis for faces, edges and vertices.\n- Fill previews the region under the cursor, supports Ctrl to subtract a connected selected region, and stays active between clicks. The Along Loop and Across Ring icons have been redrawn.\n- ReSegments stays open after Apply and follows the next component selection. Rectangular face grids support separate U and V segment counts, including mixed quads and recognizable triangulated quads.\n\nTested in Autodesk Maya 2027 on Windows with native mesh and Undo operations and offscreen Qt.\r\n",
+  "published_at": "2026-12-04T19:54:34Z",
+  "body": "ReSegments now works with rectangular quad selections and keeps quad output, with U and V in one row. Improved preview performance and adjacent face adjustment. Added step arrows and updated selection icons.\n\nVerified in Maya 2027 with six native geometry and offscreen UI checks. Triangulated face selections are unsupported.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.212-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.212-recurve-fastdraft/ModelPack_0.1.212-recurve-fastdraft.zip",
-      "size": 1091287,
-      "digest": "sha256:57c1d6eeba33b896e9de6651e61a1ff09a0956e3b918f5fef1db82c2cc91f990"
+      "name": "ModelPack_0.1.213-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.213-recurve-fastdraft/ModelPack_0.1.213-recurve-fastdraft.zip",
+      "size": 1099483,
+      "digest": "sha256:e6e389935852fa05c41647b7eb497d2db6dc3d545f964472aad4be1d42b45495"
     }
   ]
 }
