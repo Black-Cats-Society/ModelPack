@@ -1836,7 +1836,15 @@ class Viewport(QtCore.QObject):
         elif mode == "Коллапс":
             components = ([f"{name}.e[{edge}]" for edge in self.split_ring(target, edges, index)]
                           if ring_collapse else component)
-            cmds.polyCollapseEdge(components, constructionHistory=False)
+            syncing = self.panel._selection_syncing
+            self.panel._selection_syncing = True
+            try:
+                # Maya can restore the old active components when the collapse is undone.
+                with without_undo():
+                    cmds.select(name, replace=True)
+                cmds.polyCollapseEdge(components, constructionHistory=False)
+            finally:
+                self.panel._selection_syncing = syncing
         self.edge_pick = self.edge = None
         with without_undo():
             self.panel.clear_lp_selection()
