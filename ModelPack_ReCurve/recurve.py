@@ -13,6 +13,7 @@ _previous_version = globals().get('VERSION')
 VERSION = '0.8.5'
 MODEL_PACK_BUILD = '0.1.3'
 VERTEX_COLOR_SUPPORT = True
+QUAD_GRID_ONLY = True
 ERROR_PATH = None
 try:
     from PySide6 import QtCore, QtWidgets, QtGui
@@ -797,12 +798,12 @@ class Session(QtCore.QObject):
                 self.message(str(exc))
 
     def set_mode(self,connect):
-        if self.face_region is not None:return
+        if self.face_region is not None or self.segment_grid is not None:return
         if self.connect == connect:
             return
         self.connect = connect
         if self.changed:
-            self.rebuild_preview(self.face_counts if self.segment_grid is not None else self.count)
+            self.rebuild_preview(self.count)
 
     def rebuild_preview(self,count):
         if self.segment_grid is not None:
@@ -842,7 +843,7 @@ class Session(QtCore.QObject):
             raise ValueError('ReSegments: число сегментов каждой оси должно быть от 1 до 1000.')
         changed = counts != self.segment_grid.counts
         if changed:
-            data,faces = self.segment_grid.rebuild(self.before,counts,self.connect)
+            data,faces = self.segment_grid.rebuild(self.before,counts)
             self.source.write(data)
         else:
             if self._source is not None:
@@ -1050,7 +1051,7 @@ def chain_selection(path,data,ids):
     return selection
 
 
-def start(view=None,allow_faces=False,segment_faces=False):
+def start(view=None,allow_faces=False,segment_faces=False,on_grid_error=None):
     global SESSION
     if SESSION:
         SESSION.finish(True)
@@ -1076,9 +1077,14 @@ def start(view=None,allow_faces=False,segment_faces=False):
         face_region = None
         segment_grid = None
         if faces:
-            from recurve_faces import FaceRegion, SegmentGrid
+            from recurve_faces import FaceRegion, GridSelectionError, SegmentGrid
             if segment_faces:
-                segment_grid = SegmentGrid(fn,elements)
+                try:
+                    segment_grid = SegmentGrid(fn,elements)
+                except GridSelectionError as exc:
+                    # The user can adjust the selection without a mesh dump.
+                    (on_grid_error or cmds.warning)(str(exc))
+                    return
                 chain = list(range(segment_grid.counts[0]+1))
             else:
                 face_region = FaceRegion(fn,elements)
@@ -1247,7 +1253,8 @@ def segment_input_allowed():
 
 def handle_wheel(view,delta):
     if not segment_input_allowed():return
-    session = SESSION or start(view,segment_faces=bool(getattr(MENU,'segment_faces',False)))
+    faces = bool(getattr(MENU,'segment_faces',False))
+    session = SESSION or start(view,segment_faces=faces,on_grid_error=MENU.feedback.setText if faces else None)
     if session:
         session.adjust(delta)
 
@@ -1423,12 +1430,14 @@ class RecurveMenu(QtWidgets.QDialog):
     def begin_preview(self,controls=False):
         global CONNECT_NEW
         CONNECT_NEW = self.connect.isChecked()
+        grid_errors = []
         if SESSION is None:
-            start(self.view,allow_faces=controls,segment_faces=getattr(self,'segment_faces',False) and not controls)
+            start(self.view,allow_faces=controls,segment_faces=getattr(self,'segment_faces',False) and not controls,
+                  on_grid_error=grid_errors.append)
         if SESSION:
             self.sync(SESSION.count)
         else:
-            self.feedback.setText('Could not start. See Script Editor for details.')
+            self.feedback.setText(grid_errors[0] if grid_errors else 'Could not start. See Script Editor for details.')
 
     def change_count(self,value):
         if SESSION is None and self.isVisible():

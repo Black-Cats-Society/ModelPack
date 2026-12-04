@@ -1470,6 +1470,30 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         for label in ('Along Loop','Across Ring'):
             self.selection_actions[label].setToolTip("Повторить группу полигонов, рёбер или вершин целиком с заданным пропуском. Вершины следуют двум направлениям сетки четырёхугольников; рёбра — вдоль петли/поперёк кольца.")
         self.selection_skip = QtWidgets.QSpinBox(self.selection_panel)
+        self.selection_skip.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+        self.selection_skip.setAlignment(QtCore.Qt.AlignCenter)
+        self.selection_skip.setMinimumWidth(0)
+        self.selection_skip.setStyleSheet("QSpinBox { padding: 0; min-width: 0; }")
+        self.selection_skip_field = QtWidgets.QWidget(self.selection_panel)
+        skip_layout = QtWidgets.QHBoxLayout(self.selection_skip_field)
+        skip_layout.setContentsMargins(0, 0, 0, 0)
+        skip_layout.setSpacing(0)
+        self.selection_skip_down = QtWidgets.QToolButton(self.selection_skip_field)
+        self.selection_skip_up = QtWidgets.QToolButton(self.selection_skip_field)
+        for button, text, tip, action in (
+                (self.selection_skip_down, "‹", "Уменьшить пропуск", self.selection_skip.stepDown),
+                (self.selection_skip_up, "›", "Увеличить пропуск", self.selection_skip.stepUp)):
+            button.setText(text)
+            button.setAccessibleName(tip)
+            button.setToolTip(tip)
+            button.setFixedWidth(12)
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.setAutoRepeat(True)
+            button.setStyleSheet("QToolButton { border: none; padding: 0; font-size: 15px; }")
+            button.clicked.connect(action)
+        skip_layout.addWidget(self.selection_skip_down)
+        skip_layout.addWidget(self.selection_skip, 1)
+        skip_layout.addWidget(self.selection_skip_up)
         self.selection_skip.setAccessibleName("Пропускать элементов")
         self.selection_skip.setRange(0, 1000)
         self.selection_skip.setValue(int(cmds.optionVar(q="ModelPack_SelectionSkip")))
@@ -2067,7 +2091,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         columns = 1 if docked else 2
         for index, button in enumerate(self.selection_actions.values()):
             layout.addWidget(button, index // columns, index % columns)
-        layout.addWidget(self.selection_skip, len(self.selection_actions) // columns, 0, 1, columns)
+        layout.addWidget(self.selection_skip_field, len(self.selection_actions) // columns, 0, 1, columns)
 
     def _set_selection_panel_visible(self, visible):
         panel = self.selection_panel
@@ -2104,7 +2128,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.destroyed.connect(host.deleteLater)
         self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
         from model_pack_tool_icons import PALETTE_BUTTON_SIZE
-        self.selection_skip.setFixedWidth(PALETTE_BUTTON_SIZE)
+        self.selection_skip_field.setFixedWidth(PALETTE_BUTTON_SIZE)
         self._layout_selection_actions(docked=True)
 
     def _position_selection_palette(self):
