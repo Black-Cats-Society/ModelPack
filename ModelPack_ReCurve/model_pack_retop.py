@@ -382,8 +382,8 @@ class RetopCanvas(Canvas):
         painter.setBrush(QtGui.QColor(255, 215, 30, 75))
         for polygon in tool.selection_faces:
             painter.drawPolygon(polygon)
-        for line in tool.selection_lines:
-            painter.drawLine(*line)
+        if tool.selection_lines:
+            painter.drawLines(tool.selection_lines)
         painter.setPen(QtGui.QPen(QtGui.QColor("#3d3000"), 1.5))
         painter.setBrush(QtGui.QColor("#ffe34d"))
         for point in tool.selection_points:
@@ -1323,29 +1323,53 @@ class Viewport(QtCore.QObject):
                 self.edge_ring_hover = loop
 
     def update_selection_frame(self, projection, height):
-        self.selection_points, self.selection_lines, self.selection_faces = [], [], []
         mask = getattr(self.panel, "selection_mask", {})
         target = self.panel.session.target
+        stroke = self.selection_stroke
         if not any(mask.values()) or target is None or not target.isValid():
+            self.selection_points, self.selection_lines, self.selection_faces = [], [], []
             return
-        mesh = om.MFnMesh(target)
-        points = mesh.getPoints(om.MSpace.kWorld)
-        for i in mask["vtx"]:
+        cache = stroke.get("frame") if stroke else None
+        if cache is None or cache[0] != self.camera_state:
+            mesh = om.MFnMesh(target)
+            points = mesh.getPoints(om.MSpace.kWorld)
+            shapes = {kind: {} for kind in mask}
+            dirty = mask
+            if stroke:
+                stroke["frame"] = self.camera_state, mesh, points, shapes
+        else:
+            _, mesh, points, shapes = cache
+            dirty = {kind: () for kind in mask}
+            dirty[self.panel.selection_kind] = stroke["frame_dirty"]
+        for i in dirty["vtx"]:
+            shapes["vtx"].pop(i, None)
+            if i not in mask["vtx"]:
+                continue
             if i < len(points):
                 x, y, visible = projection.point(points[i])
                 if visible:
-                    self.selection_points.append(QtCore.QPointF(x, height-1-y))
-        for i in mask["e"]:
+                    shapes["vtx"][i] = QtCore.QPointF(x, height-1-y)
+        for i in dirty["e"]:
+            shapes["e"].pop(i, None)
+            if i not in mask["e"]:
+                continue
             if i < mesh.numEdges:
                 a, b = mesh.getEdgeVertices(i)
                 line = projection.line(points[a], points[b])
                 if line:
-                    self.selection_lines.append(tuple(QtCore.QPointF(x, height-1-y) for x, y in line))
-        for i in mask["f"]:
+                    shapes["e"][i] = QtCore.QLineF(*(QtCore.QPointF(x, height-1-y) for x, y in line))
+        for i in dirty["f"]:
+            shapes["f"].pop(i, None)
+            if i not in mask["f"]:
+                continue
             if i < mesh.numPolygons:
                 polygon = projection.polygon([points[v] for v in mesh.getPolygonVertices(i)])
                 if polygon:
-                    self.selection_faces.append(QtGui.QPolygonF([QtCore.QPointF(x, height-1-y) for x, y in polygon]))
+                    shapes["f"][i] = QtGui.QPolygonF([QtCore.QPointF(x, height-1-y) for x, y in polygon])
+        self.selection_points, self.selection_lines, self.selection_faces = (
+            list(shapes[kind].values()) for kind in ("vtx", "e", "f"))
+        if stroke:
+            stroke["frame_dirty"].clear()
 
     def selection_visibility(self, target, mesh):
         camera = om.MFnCamera(self.view.getCamera())
@@ -1465,21 +1489,17 @@ class Viewport(QtCore.QObject):
         target = self.panel.session.target
         if target is None or not target.isValid():
             return
-        cmds.undoInfo(openChunk=True, chunkName="Retop Select Brush")
-        self.selection_stroke = {"remove": bool(modifiers & QtCore.Qt.ControlModifier), "seen": set()}
+        original = {kind: indices.copy() for kind, indices in self.panel.selection_mask.items()}
+        self.selection_stroke = {"target": target, "original": original, "frame_dirty": set(),
+                                 "remove": bool(modifiers & QtCore.Qt.ControlModifier), "seen": set()}
         try:
-            retained = self.panel.selection_components() if hasattr(self.panel, "selection_components") else []
             if not modifiers & (QtCore.Qt.ShiftModifier | QtCore.Qt.ControlModifier):
-                cmds.select(clear=True)
-                if hasattr(self.panel, "selection_mask"):
-                    self.panel.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
-                    self.panel.selection_changed()
-            elif retained:
-                cmds.select(retained, replace=True)
-            cmds.hilite(target.fullPathName())
+                self.panel.selection_mask = {kind: set() for kind in original}
+                self.refresh()
             self.selection_move(cursor)
         except Exception:
-            self.selection_finish()
+            self.selection_stroke = None
+            self.panel.selection_mask = original
             raise
 
     def selection_move(self, cursor):
@@ -1491,24 +1511,39 @@ class Viewport(QtCore.QObject):
         if components:
             stroke["seen"].update(components)
             panel = self.panel
-            syncing = panel._selection_syncing
-            panel._selection_syncing = True
-            try:
-                cmds.select(sorted(components), deselect=stroke["remove"], add=not stroke["remove"])
-            finally:
-                panel._selection_syncing = syncing
             indices = {int(component.rsplit("[", 1)[1][:-1]) for component in components}
             mask = panel.selection_mask[panel.selection_kind]
             if stroke["remove"]:
                 mask.difference_update(indices)
             else:
                 mask.update(indices)
-            panel.selection_changed()
+            stroke["frame_dirty"].update(indices)
+            self.refresh()
 
     def selection_finish(self):
-        if self.selection_stroke is not None:
-            self.selection_stroke = None
+        stroke, self.selection_stroke = self.selection_stroke, None
+        if stroke is None:
+            return
+        panel = self.panel
+        target = stroke["target"]
+        if target != panel.session.target or not target.isValid():
+            return
+        if panel.selection_mask == stroke["original"]:
+            return
+        components = panel.selection_components()
+        syncing = panel._selection_syncing
+        panel._selection_syncing = True
+        cmds.undoInfo(openChunk=True, chunkName="Retop Select Brush")
+        try:
+            cmds.hilite(target.fullPathName())
+            if components:
+                cmds.select(components, replace=True)
+            else:
+                cmds.select(clear=True)
+        finally:
             cmds.undoInfo(closeChunk=True)
+            panel._selection_syncing = syncing
+        panel.selection_changed()
 
     def require_edit_mask(self, target, vertices=(), edges=(), faces=(), adjacent=False):
         """Reject a complete operation before Maya can change protected LP geometry."""
