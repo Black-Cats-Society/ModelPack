@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.170-recurve-fastdraft",
+  "tag_name": "v0.1.212-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-02T17:34:51Z",
-  "body": "## «Смарт ретопо» в Retop\n\n- **Loft** строит плавные сплайны через профили. Крайние штрихи задают границы, средние управляют формой. V задаёт точное число рядов, которые распределяются по длине независимо от положения промежуточных штрихов.\n- **Quadrangulation** принимает один замкнутый штрих или контур из пересекающихся штрихов. Хвосты за пересечениями отсекаются. Первый Enter показывает сетку, второй добавляет её в LP.\n\nПроверено в Autodesk Maya 2027 на Windows.\r\n",
+  "published_at": "2026-12-04T18:53:50Z",
+  "body": "- Grow and Shrink retain the original directional axis for faces, edges and vertices.\n- Fill previews the region under the cursor, supports Ctrl to subtract a connected selected region, and stays active between clicks. The Along Loop and Across Ring icons have been redrawn.\n- ReSegments stays open after Apply and follows the next component selection. Rectangular face grids support separate U and V segment counts, including mixed quads and recognizable triangulated quads.\n\nTested in Autodesk Maya 2027 on Windows with native mesh and Undo operations and offscreen Qt.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.170-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.170-recurve-fastdraft/ModelPack_0.1.170-recurve-fastdraft.zip",
-      "size": 1059224,
-      "digest": "sha256:e0243e069174e9b5f364a8d4ed0021103a75045e66e430f52ddbcdc4cc695ff2"
+      "name": "ModelPack_0.1.212-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.212-recurve-fastdraft/ModelPack_0.1.212-recurve-fastdraft.zip",
+      "size": 1091287,
+      "digest": "sha256:57c1d6eeba33b896e9de6651e61a1ff09a0956e3b918f5fef1db82c2cc91f990"
     }
   ]
 }
