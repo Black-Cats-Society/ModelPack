@@ -1385,10 +1385,12 @@ class Viewport(QtCore.QObject):
         target = self.panel.session.target
         if target is None or not target.isValid():
             return []
-        mesh = om.MFnMesh(target)
         stroke = self.selection_stroke
-        projection_data = stroke.get("projection_data") if stroke is not None else None
-        if projection_data is None:
+        kind = self.panel.selection_kind
+        radius = self.panel.radius
+        data = stroke.get("projection_data") if stroke is not None else None
+        if data is None or data[0] != kind:
+            mesh = om.MFnMesh(target)
             points = mesh.getPoints(om.MSpace.kWorld)
             projection = Projection(self.view, self.widget.width(), self.widget.height())
             pixels = {}
@@ -1396,41 +1398,67 @@ class Viewport(QtCore.QObject):
                 x, y, visible = projection.point(point)
                 if visible:
                     pixels[index] = QtCore.QPointF(x, self.widget.height() - 1 - y)
-            projection_data = points, pixels, self.selection_visibility(target, mesh)
-            if stroke is not None:
-                stroke["projection_data"] = projection_data
-        points, pixels, visible = projection_data
-        cursor = QtCore.QPointF(cursor)
-        radius = self.panel.radius
-        kind = self.panel.selection_kind
-        indices = []
-        if kind == "vtx":
-            indices = [i for i, pixel in pixels.items()
-                       if QtCore.QLineF(pixel, cursor).length() <= radius and visible(points[i])]
-        elif kind == "e":
-            edge = om.MItMeshEdge(target)
-            while not edge.isDone():
-                a, b = edge.vertexId(0), edge.vertexId(1)
-                if a in pixels and b in pixels:
-                    start, end = pixels[a], pixels[b]
-                    delta = end - start
-                    length = QtCore.QPointF.dotProduct(delta, delta)
-                    phase = max(0., min(1., QtCore.QPointF.dotProduct(cursor-start, delta) / length)) if length else 0.
-                    if any(QtCore.QLineF(start + t*delta, cursor).length() <= radius
-                           and visible(points[a] + (points[b]-points[a])*t) for t in (phase, 0., .5, 1.)):
-                        indices.append(edge.index())
-                edge.next()
-        else:
-            for i in range(mesh.numPolygons):
-                vertices = mesh.getPolygonVertices(i)
-                if all(v in pixels for v in vertices):
-                    center = sum((pixels[v] for v in vertices), QtCore.QPointF()) / len(vertices)
-                    if QtCore.QLineF(center, cursor).length() <= radius:
+            samples = {}
+            if kind == "vtx":
+                samples = {i: (pixel, pixel, points[i], points[i]) for i, pixel in pixels.items()}
+            elif kind == "e":
+                edge = om.MItMeshEdge(target)
+                while not edge.isDone():
+                    a, b = edge.vertexId(0), edge.vertexId(1)
+                    if a in pixels and b in pixels:
+                        samples[edge.index()] = pixels[a], pixels[b], points[a], points[b]
+                    edge.next()
+            else:
+                for i in range(mesh.numPolygons):
+                    vertices = mesh.getPolygonVertices(i)
+                    if all(v in pixels for v in vertices):
+                        center = sum((pixels[v] for v in vertices), QtCore.QPointF()) / len(vertices)
                         anchor = points[vertices[0]]
-                        sample = anchor + sum((points[v]-anchor for v in vertices), om.MVector()) / len(vertices)
-                        if visible(sample):
-                            indices.append(i)
-        return [f"{target.fullPathName()}.{kind}[{i}]" for i in indices]
+                        world = anchor + sum((points[v]-anchor for v in vertices), om.MVector()) / len(vertices)
+                        samples[i] = center, center, world, world
+            cell_size = max(32, radius)
+            cells = {}
+            for i, (a, b, _, _) in samples.items():
+                for x in range(floor(min(a.x(), b.x())/cell_size), floor(max(a.x(), b.x())/cell_size)+1):
+                    for y in range(floor(min(a.y(), b.y())/cell_size), floor(max(a.y(), b.y())/cell_size)+1):
+                        cells.setdefault((x, y), []).append(i)
+            data = kind, samples, cells, cell_size, self.selection_visibility(target, mesh)
+            if stroke is not None:
+                stroke["projection_data"] = data
+        _, samples, cells, cell_size, visible = data
+        cursor = QtCore.QPointF(cursor)
+        previous = stroke.get("previous", cursor) if stroke is not None else cursor
+        sweep = QtCore.QLineF(previous, cursor)
+        candidates = set()
+        for x in range(floor((min(previous.x(), cursor.x())-radius)/cell_size),
+                       floor((max(previous.x(), cursor.x())+radius)/cell_size)+1):
+            for y in range(floor((min(previous.y(), cursor.y())-radius)/cell_size),
+                           floor((max(previous.y(), cursor.y())+radius)/cell_size)+1):
+                candidates.update(cells.get((x, y), ()))
+
+        name = target.fullPathName()
+        seen = stroke["seen"] if stroke is not None else set()
+        selected = []
+        for i in candidates:
+            component = f"{name}.{kind}[{i}]"
+            if component in seen:
+                continue
+            start, end, a, b = samples[i]
+            phases = (0.,)
+            if kind == "e":
+                delta = end-start
+                length = QtCore.QPointF.dotProduct(delta, delta)
+                if length:
+                    phases = [max(0., min(1., QtCore.QPointF.dotProduct(point-start, delta)/length))
+                              for point in (previous, cursor)]
+                    intersection, point = sweep.intersects(QtCore.QLineF(start, end))
+                    if intersection == QtCore.QLineF.BoundedIntersection:
+                        phases.insert(0, QtCore.QPointF.dotProduct(point-start, delta)/length)
+                    phases.extend((0., .5, 1.))
+            if any(StrokeDraft.point_on_line(start+(end-start)*phase, previous, cursor) <= radius
+                   and visible(a+(b-a)*phase) for phase in dict.fromkeys(phases)):
+                selected.append(component)
+        return selected
 
     def selection_start(self, cursor, modifiers):
         self.selection_finish()
@@ -1445,6 +1473,7 @@ class Viewport(QtCore.QObject):
                 cmds.select(clear=True)
                 if hasattr(self.panel, "selection_mask"):
                     self.panel.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
+                    self.panel.selection_changed()
             elif retained:
                 cmds.select(retained, replace=True)
             cmds.hilite(target.fullPathName())
@@ -1457,15 +1486,24 @@ class Viewport(QtCore.QObject):
         stroke = self.selection_stroke
         if stroke is None:
             return
-        components = set(self.selection_candidates(cursor)) - stroke["seen"]
-        stroke["seen"].update(components)
+        components = self.selection_candidates(cursor)
+        stroke["previous"] = QtCore.QPointF(cursor)
         if components:
+            stroke["seen"].update(components)
+            panel = self.panel
+            syncing = panel._selection_syncing
+            panel._selection_syncing = True
+            try:
+                cmds.select(sorted(components), deselect=stroke["remove"], add=not stroke["remove"])
+            finally:
+                panel._selection_syncing = syncing
+            indices = {int(component.rsplit("[", 1)[1][:-1]) for component in components}
+            mask = panel.selection_mask[panel.selection_kind]
             if stroke["remove"]:
-                cmds.select(sorted(components), deselect=True)
+                mask.difference_update(indices)
             else:
-                cmds.select(sorted(components), add=True)
-        if hasattr(self.panel, "sync_selection_mask"):
-            self.panel.sync_selection_mask(force=True)
+                mask.update(indices)
+            panel.selection_changed()
 
     def selection_finish(self):
         if self.selection_stroke is not None:
