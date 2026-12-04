@@ -1842,7 +1842,11 @@ class Viewport(QtCore.QObject):
                 # Maya can restore the old active components when the collapse is undone.
                 with without_undo():
                     cmds.select(name, replace=True)
-                cmds.polyCollapseEdge(components, constructionHistory=False)
+                cmds.undoInfo(openChunk=True, chunkName="Retop Collapse")
+                try:
+                    cmds.polyCollapseEdge(components, constructionHistory=False)
+                finally:
+                    cmds.undoInfo(closeChunk=True)
             finally:
                 self.panel._selection_syncing = syncing
         self.edge_pick = self.edge = None
@@ -3601,6 +3605,7 @@ class Panel(QtWidgets.QGroupBox):
         self.save_callbacks = []
         self.lp_identity = None
         self.lp_sync = QtCore.QTimer(self)
+        self._collapse_history_sync = False
         self.lp_sync.setSingleShot(True)
         self.lp_sync.timeout.connect(lambda: self.run(self.sync_lp_target))
         self.save_refresh_generation = None
@@ -4208,8 +4213,9 @@ class Panel(QtWidgets.QGroupBox):
             self.update_lp_label()
         return None
 
-    def schedule_lp_sync(self, *_):
-        self.sync_selection_mask(force=self.viewport.mode == "Выделить")
+    def schedule_lp_sync(self, *_, redo=False):
+        name = cmds.undoInfo(query=True, **{"undoName" if redo else "redoName": True})
+        self._collapse_history_sync |= name == "Retop Collapse"
         reset = getattr(self.toolbox, "_scene_reset_timer", None)
         if reset is not None and isValid(reset):
             reset.stop()
@@ -4217,6 +4223,16 @@ class Panel(QtWidgets.QGroupBox):
 
     def sync_lp_target(self):
         previous = self.session.target
+        collapse, self._collapse_history_sync = self._collapse_history_sync, False
+        if collapse:
+            with without_undo():
+                self.clear_lp_selection()
+            self.viewport.edge_pick = self.viewport.edge = None
+            self.viewport.edge_ring_hover = []
+            self.viewport.invalidate_border_geometry()
+            self.viewport.refresh()
+        else:
+            self.sync_selection_mask(force=self.viewport.mode == "Выделить")
         target = self.resolve_lp_target()
         self.viewport.update_polygon_chain(None)
         if self.viewport.mode == SMART_RETOPO:
@@ -4449,7 +4465,7 @@ class Panel(QtWidgets.QGroupBox):
                     om.MSceneMessage.addCallback(om.MSceneMessage.kBeforeSave, self.before_scene_save),
                     om.MSceneMessage.addCallback(om.MSceneMessage.kAfterSave, self.after_scene_save),
                     om.MEventMessage.addEventCallback("Undo", self.schedule_lp_sync),
-                    om.MEventMessage.addEventCallback("Redo", self.schedule_lp_sync),
+                    om.MEventMessage.addEventCallback("Redo", lambda *_: self.schedule_lp_sync(redo=True)),
                 ]
         except Exception:
             self.depth_display.stop()
@@ -4531,7 +4547,8 @@ class Panel(QtWidgets.QGroupBox):
         self.viewport.refresh()
 
     def sync_selection_mask(self, *_, force=False):
-        if self._selection_syncing:
+        if (self._selection_syncing or self._collapse_history_sync
+                or om.MGlobal.isUndoing() or om.MGlobal.isRedoing()):
             return
         target = self.session.target
         if target is None or not target.isValid():
