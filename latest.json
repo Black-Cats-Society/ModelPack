@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.213-recurve-fastdraft",
+  "tag_name": "v0.1.214-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-04T19:54:34Z",
-  "body": "ReSegments now works with rectangular quad selections and keeps quad output, with U and V in one row. Improved preview performance and adjacent face adjustment. Added step arrows and updated selection icons.\n\nVerified in Maya 2027 with six native geometry and offscreen UI checks. Triangulated face selections are unsupported.\r\n",
+  "published_at": "2026-12-05T19:52:22Z",
+  "body": "ReSegments supports closed quad belts, smooth resampling and a Triangles / N-gons mode for adjacent faces. Fill preview culls occluded faces by face-center visibility. Updated selection icons and swapped Retop / Clean History buttons.\n\nSlide Bevel endpoints stay on transverse quad edges and Relative follows each rail. Ctrl+Z preserves Clone Slide and Slide Bevel tool contexts.\n\nVerified from the extracted package in Maya 2027 on Windows. All 24 targeted geometry, Undo and offscreen UI checks passed. Partially occluded Fill faces use center visibility.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.213-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.213-recurve-fastdraft/ModelPack_0.1.213-recurve-fastdraft.zip",
-      "size": 1099483,
-      "digest": "sha256:e6e389935852fa05c41647b7eb497d2db6dc3d545f964472aad4be1d42b45495"
+      "name": "ModelPack_0.1.214-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.214-recurve-fastdraft/ModelPack_0.1.214-recurve-fastdraft.zip",
+      "size": 1101199,
+      "digest": "sha256:563270f8cddd90cc93761b6bdacb6581e1cf09637252303f8c3c0eea8d946a77"
     }
   ]
 }
