@@ -1,6 +1,6 @@
 """Face-region controls and topology for rectangular ReSegments selections."""
 from collections import Counter, defaultdict, deque
-from math import floor, nextafter
+from math import floor, gcd, nextafter
 import numpy as np
 from maya.api import OpenMaya as om
 from recurve_bulk import ints, native, splice
@@ -19,6 +19,19 @@ def append_faces(original, counts, replacements, patch):
     patch_counts = np.fromiter(map(len, patch), dtype=np.int32, count=len(patch))
     patch_ids = np.fromiter((index for face in patch for index in face), dtype=np.int32)
     return np.concatenate((counts, patch_counts)), np.concatenate((ids, patch_ids))
+
+
+def resample_grid_axis(points, samples, axis, closed):
+    rows = np.moveaxis(points,axis,0)
+    if closed:
+        controls = np.concatenate((rows[-2:-1],rows,rows[1:2]))
+    else:
+        controls = np.concatenate((2*rows[:1]-rows[1:2],rows,2*rows[-1:]-rows[-2:-1]))
+    index = np.minimum(np.floor(samples).astype(int),len(rows)-2)
+    t = (np.asarray(samples)-index)[:,None,None]
+    a,b,c,d = (controls[index+offset] for offset in range(4))
+    result = b + .5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(-a+3*b-3*c+d)))
+    return np.moveaxis(result,0,axis)
 
 
 class GridSource:
@@ -58,7 +71,7 @@ class GridSelectionError(ValueError):
 
 
 class SegmentGrid:
-    """An open rectangular lattice of selected quadrilaterals."""
+    """A rectangular quad lattice, optionally wrapped along one axis."""
 
     def __init__(self, fn, faces):
         self.faces = sorted(set(faces))
@@ -77,6 +90,7 @@ class SegmentGrid:
         first = self.faces[0]
         positions = {first: [(0, 0), (1, 0), (1, 1), (0, 1)]}
         queue = deque([first])
+        periods = [0,0]
         while queue:
             face = queue.popleft()
             vertices = selected[face]
@@ -95,7 +109,14 @@ class SegmentGrid:
                         positions[other] = aligned
                         queue.append(other)
                     elif positions[other] != aligned:
-                        raise GridSelectionError('ReSegments: выделите открытую прямоугольную сетку.')
+                        offsets = [(a-c,b-d) for (a,b),(c,d) in zip(aligned,positions[other])]
+                        du,dv = offsets[0]
+                        if any(offset!=(du,dv) for offset in offsets) or (du and dv):
+                            raise GridSelectionError('ReSegments: направление сетки меняется на стыке.')
+                        periods = [gcd(periods[0],du),gcd(periods[1],dv)]
+        if all(periods) or any(0<period<3 for period in periods):
+            raise GridSelectionError('ReSegments: выделите прямоугольную сетку или один замкнутый пояс квадов.')
+        self.periods = tuple(periods)
 
         xmin = min(x for coords in positions.values() for x, _ in coords)
         ymin = min(y for coords in positions.values() for _, y in coords)
@@ -107,15 +128,19 @@ class SegmentGrid:
             vertices = selected[face]
             coords = [(x-xmin,y-ymin) for x,y in coords]
             lower = (min(x for x,_ in coords), min(y for _,y in coords))
+            cell = self.wrap(*lower)
+            coords = [(x+cell[0]-lower[0],y+cell[1]-lower[1]) for x,y in coords]
+            lower = cell
             if lower in self.cells:
                 raise GridSelectionError('ReSegments: ячейки выделенной сетки перекрываются.')
             self.cells[lower] = face
             (x,y),(s,t),_,(p,q) = coords
             self.sample_axes[face] = (x,y,s-x,t-y,p-x,q-y)
             for vertex, uv in zip(vertices,coords):
+                uv = self.wrap(*uv)
                 if lattice.setdefault(uv,vertex) != vertex or vertex_coords.setdefault(vertex,uv) != uv:
                     raise GridSelectionError('ReSegments: выделите сетку без разрывов и полюсов.')
-        self.counts = (max(u for u,_ in lattice),max(v for _,v in lattice))
+        self.counts = (periods[0] or max(u for u,_ in lattice),periods[1] or max(v for _,v in lattice))
         nu,nv = self.counts
         if len(positions) != len(selected) or len(self.cells) != nu*nv:
             raise GridSelectionError('ReSegments: выделите один прямоугольник без пропусков.')
@@ -125,13 +150,21 @@ class SegmentGrid:
         self.points = fn.getPoints()
         self.mesh_data = None
 
+    def wrap(self, u, v):
+        pu,pv = self.periods
+        return (u%pu if pu else u, v%pv if pv else v)
+
     def owner(self, u, v):
         nu,nv = self.counts
-        return self.cells[min(floor(u),nu-1),min(floor(v),nv-1)]
+        u,v = self.wrap(floor(u),floor(v))
+        return self.cells[min(u,nu-1),min(v,nv-1)]
 
     def sample(self, u, v, face):
         """Interpolate on the source quad's surface in its local coordinates."""
         x,y,ux,uy,vx,vy = self.sample_axes[face]
+        pu,pv = self.periods
+        if pu and abs(u-x)>1:u += pu if u<x else -pu
+        if pv and abs(v-y)>1:v += pv if v<y else -pv
         dx,dy = u-x,v-y
         s,t = dx*ux+dy*uy,dx*vx+dy*vy
         if t<=s:
@@ -140,7 +173,7 @@ class SegmentGrid:
             weights = ((0,1-t),(2,s),(3,t-s))
         return tuple((corner,weight) for corner,weight in weights if weight>1e-12)
 
-    def rebuild(self, source, counts):
+    def rebuild(self, source, counts, triangulate=False):
         from recurve import transfer_face_groups, triangulate_corners
 
         if self.mesh_data is None or self.mesh_data.source!=source:
@@ -148,13 +181,22 @@ class SegmentGrid:
         mesh = self.mesh_data
         nu,nv = self.counts
         cu,cv = counts
+        if any(period and count<3 for period,count in zip(self.periods,counts)):
+            raise ValueError('ReSegments: замкнутому направлению нужно минимум три сегмента.')
         us = [i*nu/cu for i in range(cu+1)]
         vs = [i*nv/cv for i in range(cv+1)]
         points = om.MPointArray(self.points)
+        grid_points = np.array([[tuple(self.points[self.lattice[self.wrap(u,v)]])[:3]
+                                 for v in range(nv+1)] for u in range(nu+1)])
+        if cu!=nu:grid_points = resample_grid_axis(grid_points,us,0,self.periods[0])
+        if cv!=nv:grid_points = resample_grid_axis(grid_points,vs,1,self.periods[1])
+        u_index = {value:index for index,value in enumerate(us)}
+        v_index = {value:index for index,value in enumerate(vs)}
         vertices = dict(self.lattice)
         boundary = {}
         boundary_coords = {}
         splits = {}
+        protected = {}
         hard_edges = set()
         polygons = dict(self.polygons)
         selected = set(self.faces)
@@ -168,14 +210,10 @@ class SegmentGrid:
             return samples_cache[key]
 
         def vertex(u,v):
-            uv = (u,v)
+            uv = self.wrap(u,v)
             if uv not in vertices:
-                face = self.owner(u,v)
-                weights = sample(u,v,face)
-                polygon = polygons[face]
-                position = sum((om.MVector(self.points[polygon[i]])*w for i,w in weights),om.MVector())
                 vertices[uv] = len(points)
-                points.append(om.MPoint(position))
+                points.append(om.MPoint(*grid_points[u_index[u],v_index[v]].tolist()))
             return vertices[uv]
 
         # Collapse or split each side into the new sample chain. Remapping the
@@ -183,9 +221,11 @@ class SegmentGrid:
         # meet the selection only at a vertex.
         for fixed,limit,samples,transpose in ((0,nu,us,False),(nv,nu,us,False),
                                               (0,nv,vs,True),(nu,nv,vs,True)):
+            if self.periods[0 if transpose else 1]:
+                continue
             def coord(value):
                 return (fixed,value) if transpose else (value,fixed)
-            old = [self.lattice[coord(i)] for i in range(limit+1)]
+            old = [self.lattice[self.wrap(*coord(i))] for i in range(limit+1)]
             new = [vertex(*coord(value)) for value in samples]
             count = len(samples)-1
             buckets = [(2*i*count+limit)//(2*limit) for i in range(limit+1)]
@@ -200,6 +240,8 @@ class SegmentGrid:
                     raise ValueError('ReSegments: на границе выделения есть немногообразное ребро.')
                 splits[a,b] = [(new[j],samples[j]-i) for j in range(lo+1,hi)]
                 splits[b,a] = [(index,1-weight) for index,weight in reversed(splits[a,b])]
+                if hi-lo>1:
+                    protected[a,b] = protected[b,a] = frozenset(new[lo:hi+1])
                 hard = source_edge in mesh.hard_edges
                 for x,y in zip(new[lo:hi],new[lo+1:hi+1]):
                     key = edge_key(x,y)
@@ -211,13 +253,6 @@ class SegmentGrid:
             x,y = boundary.get(a,a),boundary.get(b,b)
             if x!=y:
                 hard_edges.add(edge_key(x,y))
-
-        def parts(corners, split):
-            if split:
-                indices = [(v,i,i,0.) for i,(v,_,_) in enumerate(corners)]
-                return [[corners[i] for _,i,_,_ in part]
-                        for part in triangulate_corners(indices,points)]
-            return [corners]
 
         affected = set()
         incident = om.MItMeshVertex(source)
@@ -244,8 +279,13 @@ class SegmentGrid:
             if len(set(indices))!=len(indices):
                 raise ValueError('ReSegments: это число сегментов стянуло бы соседний полигон в одной вершине.')
             if indices!=polygon:
-                split = len(rebuilt)>len(polygon)
-                replacements[face] = parts(rebuilt,split)
+                if triangulate and len(rebuilt)>3 and any(splits.get(edge) for edge in polygon_edges(polygon)):
+                    spans = [protected[edge] for edge in polygon_edges(polygon) if edge in protected]
+                    source_corners = [(v,i,i,0.) for i,(v,_,_) in enumerate(rebuilt)]
+                    replacements[face] = [[rebuilt[i] for _,i,_,_ in part]
+                                          for part in triangulate_corners(source_corners,points,spans)]
+                else:
+                    replacements[face] = [rebuilt]
 
         patch = []
         patch_owners = []

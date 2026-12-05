@@ -12,7 +12,7 @@ def style_palette_button(button):
 
 
 GROUPS={
- 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop'),
+ 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Retop','Nonplanar HP','Clean History'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
@@ -50,8 +50,8 @@ PATHS = {
     'Path': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 3v14h14" stroke-width="2.7"/>',
     'Grow': '<path d="M8 3h8v18H8z" fill="currentColor" stroke="none"/><path d="M8 7h8M8 17h8" stroke="#353b41" stroke-width="1"/><path d="m5 8-3 4 3 4m14-8 3 4-3 4" stroke-width="2"/>',
     'Shrink': '<path d="M8 3h8v18H8z" opacity=".55"/><path d="M8 7h8v10H8z" fill="currentColor" stroke="none"/><path d="m2 8 3 4-3 4m20-8-3 4 3 4" stroke-width="2"/>',
-    'Along Loop': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M10.3 5.2h3.4v13.6h-3.4z"/></g>',
-    'Across Ring': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M6.2 10.3h11.6v3.4H6.2z"/></g>',
+    'Along Loop': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M6.2 10.3h4.2v3.4H6.2z M13.6 10.3h4.2v3.4h-4.2z"/></g>',
+    'Across Ring': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M10.3 5.2h3.4v5.2h-3.4z M10.3 13.6h3.4v5.2h-3.4z"/></g>',
     '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',

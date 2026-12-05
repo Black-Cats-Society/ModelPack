@@ -14,6 +14,7 @@ VERSION = '0.8.5'
 MODEL_PACK_BUILD = '0.1.3'
 VERTEX_COLOR_SUPPORT = True
 QUAD_GRID_ONLY = True
+FACE_GRID_TOPOLOGY_MODE = True
 ERROR_PATH = None
 try:
     from PySide6 import QtCore, QtWidgets, QtGui
@@ -340,7 +341,7 @@ def interpolate(points, count):
     return result
 
 
-def triangulate_corners(corners,points):
+def triangulate_corners(corners,points,protected_spans=()):
     """Ear clipping in the face's dominant plane, retaining UV corner records."""
     xyz = [points[c[0]] for c in corners]
     normal = [sum((a[(i+1)%3]-b[(i+1)%3])*(a[(i+2)%3]+b[(i+2)%3])
@@ -358,10 +359,15 @@ def triangulate_corners(corners,points):
         return sign*((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))
     remaining = list(range(len(corners)))
     result = []
+    def on_span(indices):
+        return any(all(corners[i][0] in span for i in indices) for span in protected_spans)
     while len(remaining)>3:
         for j,b in enumerate(remaining):
             a,c = remaining[j-1],remaining[(j+1)%len(remaining)]
             if cross(xy[a],xy[b],xy[c])<=eps:
+                continue
+            if protected_spans and (on_span((a,b,c)) or
+                    (len(remaining)==4 and on_span([i for i in remaining if i!=b]))):
                 continue
             if any(cross(xy[a],xy[b],xy[k])>=-eps and
                    cross(xy[b],xy[c],xy[k])>=-eps and
@@ -783,7 +789,7 @@ class Session(QtCore.QObject):
         self.wheel += delta
         steps = int(self.wheel/120)
         self.wheel -= steps*120
-        closed = self.segment_grid is None and self.chain[0]==self.chain[-1]
+        closed = self.segment_grid.periods[0] if self.segment_grid is not None else self.chain[0]==self.chain[-1]
         target = max(3 if closed else 1,min(1000,self.count+steps))
         if self.segment_grid is not None:
             if target != self.count:
@@ -798,12 +804,16 @@ class Session(QtCore.QObject):
                 self.message(str(exc))
 
     def set_mode(self,connect):
-        if self.face_region is not None or self.segment_grid is not None:return
+        if self.face_region is not None:return
         if self.connect == connect:
             return
         self.connect = connect
         if self.changed:
-            self.rebuild_preview(self.count)
+            try:
+                self.rebuild_preview(self.face_counts if self.segment_grid is not None else self.count)
+            except (ValueError,RuntimeError):
+                self.connect = not connect
+                raise
 
     def rebuild_preview(self,count):
         if self.segment_grid is not None:
@@ -843,7 +853,7 @@ class Session(QtCore.QObject):
             raise ValueError('ReSegments: число сегментов каждой оси должно быть от 1 до 1000.')
         changed = counts != self.segment_grid.counts
         if changed:
-            data,faces = self.segment_grid.rebuild(self.before,counts)
+            data,faces = self.segment_grid.rebuild(self.before,counts,self.connect)
             self.source.write(data)
         else:
             if self._source is not None:

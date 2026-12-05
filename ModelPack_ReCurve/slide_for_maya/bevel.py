@@ -303,9 +303,9 @@ def _face_runs(mesh: str, fn: om.MFnMesh, face: int,
                 rail_direction = end - start
                 edge_direction = (last_point - first_point).normal()
                 toward_edge = edge_direction if offset == 0 else -edge_direction
-                # At a true end, an obtuse neighboring edge sends the cut
-                # sideways. Start at the vertex and offset inside this face.
-                vertex_end = (anchor_ends and selected_count == 1 and selected_degree[vertex] == 1
+                # Quad endpoints stay on their transverse edges even at an
+                # obtuse corner. Other faces can use an interior end guide.
+                vertex_end = (count != 4 and anchor_ends and selected_count == 1 and selected_degree[vertex] == 1
                               and rail_direction * toward_edge < -.02 * rail_direction.length())
                 if rail_direction * inward <= _EPS or vertex_end:
                     boundary=_face_ray_boundary(fn,face,vertex,start+inward)
@@ -1191,9 +1191,10 @@ def _move(plan: BevelPlan, run_vertices, patch_nodes, transition, extensions, ju
                 targets.setdefault(vertex,[]).append(tuple(p)[:3])
                 motions.setdefault(vertex,[]).append((starts[i],velocity,math.inf));corners.add(vertex)
             continue
-        widths = (1.,) * len(run.vertices) if run.patch_faces else _normal_distances(run)
-        scale = _relative_run_scale(run, widths, relative_reference) if mode == "relative" and not run.patch_faces else 1.
-        movement_mode = "relative" if run.patch_faces else "uniform"
+        relative_rails = run.patch_faces or (mode == "relative" and relative_reference is None)
+        widths = (1.,) * len(run.vertices) if relative_rails else _normal_distances(run)
+        scale = _relative_run_scale(run, widths, relative_reference) if mode == "relative" and not relative_rails else 1.
+        movement_mode = "relative" if relative_rails else "uniform"
         spans = tuple(width / scale for width in widths)
         limits = (1.,) * len(run.vertices)
         points, _ = preview_points(run, amount * scale, movement_mode, fraction_limits=limits)

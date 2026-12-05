@@ -57,7 +57,7 @@ def ensure_runtime():
                   not callable(getattr(sys.modules['recurve'].WheelListener,'wheel_action',None)) or
                   not callable(getattr(sys.modules['recurve'], 'transfer_face_groups', None)) or
                   not hasattr(sys.modules['recurve'].Session, 'rebuild_face_grid') or
-                  not getattr(sys.modules['recurve'], 'QUAD_GRID_ONLY', False) or
+                  not getattr(sys.modules['recurve'], 'FACE_GRID_TOPOLOGY_MODE', False) or
                   not getattr(sys.modules['recurve'],'VERTEX_COLOR_SUPPORT',False)):
         reload_runtime()
     if not ready or not cmds.pluginInfo('recurve', query=True, loaded=True):
@@ -92,10 +92,10 @@ class CountField(QtWidgets.QFrame):
         super().__init__(parent)
         self.setObjectName('recurveCountField')
         self.setStyleSheet('''
-            QFrame#recurveCountField {background:#393d43;border:1px solid #464b53;border-radius:9px;}
+            QFrame#recurveCountField {background:#3b3b3b;border:1px solid #4b4b4b;border-radius:9px;}
             QFrame#recurveCountField QSpinBox {background:transparent;border:none;padding:0;min-height:0;font-size:14px;}
             QFrame#recurveCountField QToolButton {background:transparent;border:none;padding:0;min-height:0;border-radius:5px;}
-            QFrame#recurveCountField QToolButton:hover {background:#454a51;}
+            QFrame#recurveCountField QToolButton:hover {background:#484848;}
         ''')
         self.setMinimumHeight(34)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
@@ -345,11 +345,13 @@ def panel_type():
 
         def sync(self, count, error=''):
             session = recurve.SESSION
-            if session:self.closed = session.segment_grid is None and session.chain[0] == session.chain[-1]
+            grid = session.segment_grid if session is not None else None
+            if session:self.closed = bool(grid.periods[0]) if grid is not None else session.chain[0] == session.chain[-1]
             with QtCore.QSignalBlocker(self.count):
                 self.count.setMinimum(3 if self.closed else 1);self.count.setValue(count)
             if session is not None and session.face_counts is not None:
                 with QtCore.QSignalBlocker(self.segment_v.spin):
+                    self.segment_v.spin.setMinimum(3 if grid.periods[1] else 1)
                     self.segment_v.spin.setValue(session.face_counts[1])
             self.feedback.setText(error);self.sync_controls()
 
@@ -420,7 +422,7 @@ def panel_type():
         def sync_segment_fields(self):
             session = recurve.SESSION
             grid = self.section == 'segments' and session is not None and session.segment_grid is not None
-            self.mode.setVisible(self.section == 'segments' and not grid)
+            self.mode.setVisible(self.section == 'segments')
             self.segment_field.set_compact(grid)
             for widget in (self.axis_u,self.axis_v,self.segment_v):
                 widget.setVisible(grid)
@@ -558,7 +560,14 @@ def panel_type():
                 self.sync(session.count,str(error))
 
         def change_mode(self,value):
-            if self.section=='segments':super().change_mode(value)
+            if self.section!='segments':return
+            super().change_mode(value)
+            session = recurve.SESSION
+            if session is not None and session.segment_grid is not None and session.connect!=value:
+                recurve.CONNECT_NEW = session.connect
+                with QtCore.QSignalBlocker(self.mode), QtCore.QSignalBlocker(self.connect), QtCore.QSignalBlocker(self.ngons):
+                    (self.connect if session.connect else self.ngons).setChecked(True)
+                    self.mode.setCurrentIndex(int(session.connect))
 
         def fit_owner(self):
             window = self.window_ref()
