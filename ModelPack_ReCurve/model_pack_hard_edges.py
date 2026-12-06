@@ -10,7 +10,14 @@ from slide_for_maya.core import _mesh_fn
 def selected_meshes():
     """Resolve objects, shapes and components without expanding every edge."""
     shapes=[]
-    for node in cmds.ls(selection=True,objectsOnly=True,long=True) or []:
+    selection = om.MGlobal.getActiveSelectionList()
+    nodes = set(cmds.ls(selection=True,objectsOnly=True,long=True) or [])
+    for index in range(selection.length()):
+        try:nodes.add(selection.getDagPath(index).fullPathName())
+        except RuntimeError:continue
+    if not nodes and cmds.selectMode(query=True,component=True):
+        nodes.update(cmds.ls(hilite=True,long=True) or [])
+    for node in sorted(nodes):
         candidates=([node] if cmds.nodeType(node)=='mesh' else
                     cmds.listRelatives(node,shapes=True,noIntermediate=True,type='mesh',fullPath=True) or [])
         for shape in candidates:

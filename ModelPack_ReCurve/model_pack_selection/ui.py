@@ -253,6 +253,87 @@ def _fill_patch(data,barrier,seed,selected,subtract):
     return next(patch for patch in core.components(available,data.neighbors) if seed in patch)
 
 
+def _hole_meshes():
+    from model_pack_hard_edges import selected_meshes
+    try:
+        return selected_meshes()
+    except ValueError:
+        return []
+
+
+def _hole_edges(mesh):
+    iterator = om.MItMeshEdge(_mesh_fn(mesh).dagPath())
+    while not iterator.isDone():
+        if iterator.onBoundary():
+            yield iterator
+        iterator.next()
+
+
+def select_holes():
+    kind = 'edge'
+    modes = {'vertex': 'polymeshVertex', 'edge': 'polymeshEdge', 'face': 'polymeshFace'}
+    enabled = [name for name, flag in modes.items() if cmds.selectType(query=True, **{flag: True})]
+    if cmds.selectMode(query=True, component=True) and len(enabled) == 1:
+        kind = enabled[0]
+    else:
+        last = path_mode.snapshot().last
+        if last is not None:
+            kind = last[1]
+    results = {}
+    for mesh in _hole_meshes():
+        ids = set()
+        for edge in _hole_edges(mesh):
+            if kind == 'vertex':
+                ids.update((edge.vertexId(0), edge.vertexId(1)))
+            elif kind == 'face':
+                ids.update(edge.getConnectedFaces())
+            else:
+                ids.add(edge.index())
+        if ids:
+            results[mesh] = ids
+    if not results:
+        cmds.warning('Отверстия: на выбранных мешах нет открытых контуров.')
+        return False
+    _apply(results, 'Select Holes', kind=kind)
+    return True
+
+
+class HoleOverlay:
+    def __init__(self):
+        from model_pack_draft.preview import WireOverlay
+        self.preview = WireOverlay()
+        self.preview.color = (241/255, 62/255, 72/255)
+        self.jobs = []
+        if not cmds.about(batch=True):
+            self.jobs = [cmds.scriptJob(event=(event, self.update))
+                         for event in ('SelectionChanged', 'Undo', 'Redo')]
+        self.update()
+
+    def update(self):
+        points, lines = [], []
+        for mesh in _hole_meshes():
+            fn = _mesh_fn(mesh)
+            if not fn.dagPath().isVisible():
+                continue
+            positions = fn.getPoints(om.MSpace.kWorld)
+            for edge in _hole_edges(mesh):
+                index = len(points)
+                points.extend((om.MPoint(positions[edge.vertexId(0)]),
+                               om.MPoint(positions[edge.vertexId(1)])))
+                lines.append((index, index + 1))
+        if lines:
+            self.preview.points, self.preview.edges = points, lines
+            self.preview.bind(None)
+        else:
+            self.preview.close()
+
+    def close(self):
+        for job in self.jobs:
+            if cmds.scriptJob(exists=job):
+                cmds.scriptJob(kill=job)
+        self.preview.close()
+
+
 def _visible_fill_faces(camera, mesh, faces, points, occluders):
     eye = camera.eyePoint(om.MSpace.kWorld)
     forward = camera.viewDirection(om.MSpace.kWorld).normal()

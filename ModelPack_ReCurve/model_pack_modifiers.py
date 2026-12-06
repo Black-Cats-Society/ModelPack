@@ -45,11 +45,15 @@ def refresh_plugin():
         for kind,implementation in (('modelPackResetTube',module.ResetTubeNode),('modelPackSlideResult',module.SlideResultNode),
                                     ('modelPackCylinderCaps',module.CylinderCapsNode)):
             if kind not in (cmds.pluginInfo(PLUGIN_NAME,q=True,dependNode=True) or []):continue
+            # The registered creator can retain an earlier class even when the
+            # scene has no instances of this node type yet.
+            for cls in gc.get_objects():
+                if (type(cls) is type and cls.__name__ == implementation.__name__
+                        and issubclass(cls, om.MPxNode) and getattr(cls, 'name', None) == kind):
+                    cls.compute = implementation.compute
+                    if kind == 'modelPackResetTube':
+                        cls.setDependentsDirty = implementation.setDependentsDirty
             for node in cmds.ls(type=kind) or []:
-                sel=om.MSelectionList();sel.add(node)
-                cls=type(om.MFnDependencyNode(sel.getDependNode(0)).userNode())
-                cls.compute=implementation.compute
-                if kind=='modelPackResetTube':cls.setDependentsDirty=implementation.setDependentsDirty
                 cmds.dgdirty(node)
     if cmds.pluginInfo(MIRROR_PLUGIN_NAME,q=True,loaded=True):
         from maya import OpenMayaMPx as legacy_mpx
