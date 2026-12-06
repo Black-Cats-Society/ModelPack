@@ -1,4 +1,4 @@
-"""Bottom settings panels and editable modifier bindings for Model Pack."""
+"""Tool settings popups and editable modifier bindings for Model Pack."""
 from PySide6 import QtCore,QtWidgets
 import json
 import sys
@@ -7,6 +7,7 @@ from maya.api import OpenMaya as om
 from model_pack_bevel.session import without_undo
 import model_pack_modifiers as modifiers
 import model_pack_mirror_session as mirror_session
+from model_pack_theme import show_cursor_panel
 
 
 EDITABLE={'mirror_cut','mirror_dup','reset_tube','clone','slide_bevel','linear_shift','edge_flow','make_planar'}
@@ -279,7 +280,7 @@ class ToolPanels:
         reset_group=getattr(self,'_reset_tube_chunk',False);self._reset_tube_chunk=False
         panel_group=getattr(self,'_panel_undo',None);self._panel_undo=None
         kind=self._edit_kind or self._active_tool
-        panel=self._edit_panel;nodes=list(self._modifier_nodes);size=self._edit_compact_size
+        panel=self._edit_panel;nodes=list(self._modifier_nodes)
         if panel is not None and hasattr(panel, 'width_control'):
             panel.width_control.stop()
         if panel is not None and hasattr(panel, 'edge_length'):
@@ -287,9 +288,16 @@ class ToolPanels:
         # Clear ownership before baking: Maya callbacks can run during commit.
         self._mirror_session=None;self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[]
         self._mirror_frames=None
-        self._edit_compact_size=None
         if self._active_tool==kind:self._active_tool=None
         try:
+            if panel is not None and kind in ('clone', 'slide_bevel'):
+                from slide_for_maya import ui as slide
+                slide.finish_drag_tool(bevel=kind == 'slide_bevel', apply=not interrupted)
+            elif panel is not None and kind == 'linear_shift':
+                from model_pack_linear_shift import ui as linear_shift
+                if interrupted:
+                    linear_shift.cancel_gesture()
+                linear_shift.shutdown()
             if retop_mirror:
                 self._finish_retop_mirror(nodes, apply=not interrupted)
             if token is not None:mirror_session.finish(token, freeze=not interrupted)
@@ -306,15 +314,14 @@ class ToolPanels:
             if panel_group is not None:panel_group.close()
             if kind=='edge_flow' and hasattr(self,'edge_flow_button'):self.edge_flow_button.setChecked(False)
             if panel is not None:
-                panel.hide();self.layout().removeWidget(panel);panel.deleteLater();self.layout().activate()
-            if size is not None:self.resize(size)
+                panel.hide();panel.deleteLater()
             if retop_mirror and getattr(self, '_retop_panel', None) is not None and self._active_tool is None:
                 self._active_tool = 'retop'
 
     def _show_edit_panel(self,kind):
         if self._edit_panel is not None and self._edit_kind==kind:return
         from tube_resection import MirrorMenuWidget,ResectMenuWidget
-        self._close_edit_panel();self._active_tool=kind;self._edit_kind=kind;self._edit_compact_size=QtCore.QSize(self.size())
+        self._close_edit_panel();self._active_tool=kind;self._edit_kind=kind
         if kind in ('clone','slide_bevel','linear_shift','edge_flow'):
             from model_pack_theme import UndoGroup
             self._panel_undo=UndoGroup({'clone':'Clone Slide','slide_bevel':'Slide Bevel',
@@ -403,9 +410,19 @@ class ToolPanels:
             button.setToolTip('Возвращает управление мышью после Move, Rotate или Scale.')
             button.clicked.connect(lambda checked=False:self._resume_edit_gesture(kind));layout.addWidget(button)
             panel.resume=button
-        row = self._panel_row + int(kind == 'mirror_cut' and getattr(self, '_retop_panel', None) is not None)
-        self.layout().addWidget(panel,row,0,1,2);panel.show();self.layout().activate()
-        self.resize(self.width(),max(self.height(),self.sizeHint().height()))
+        def dismiss_panel(interrupted=False):
+            if self._edit_panel is panel:
+                self._close_edit_panel(interrupted=interrupted)
+                self._sync_slide_button()
+
+        panel._model_pack_close = dismiss_panel
+        panel._model_pack_cancel = lambda: dismiss_panel(interrupted=True)
+        if kind not in ('crease', 'make_planar'):
+            panel._model_pack_apply = dismiss_panel
+        titles = {'mirror_cut': 'Mirror Cut', 'mirror_dup': 'Mirror Dup', 'reset_tube': 'Reset Tube',
+                  'clone': 'Clone Slide', 'slide_bevel': 'Slide Bevel', 'linear_shift': 'Plane Deform',
+                  'edge_flow': 'Edge Flow', 'make_planar': 'Make Planar', 'crease': 'Crease'}
+        show_cursor_panel(self, panel, titles[kind])
 
     def _show_planar_controls(self,panel,layout):
         panel.reference = None

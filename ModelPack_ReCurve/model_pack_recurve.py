@@ -570,10 +570,7 @@ def panel_type():
                     self.mode.setCurrentIndex(int(session.connect))
 
         def fit_owner(self):
-            window = self.window_ref()
-            if window is not None and isValid(window) and not self.isHidden():
-                self.layout().activate();window.layout().activate()
-                window.resize(getattr(window, '_recurve_locked_width', window.width()), window.sizeHint().height())
+            self.layout().activate()
 
         def segment_changed(self, session, before, after):
             if self.restoring_segments or before == after:return
@@ -646,10 +643,6 @@ def panel_type():
             if not isValid(self):return
             window = self.window_ref()
             if self.isHidden() and window is not None and isValid(window):
-                window.layout().invalidate();window.layout().activate()
-                size = getattr(window, '_recurve_compact_size', None)
-                unlock_width(window)
-                if size is not None:window.resize(size)
                 if recurve.SESSION is None and window._active_tool == 'recurve':window._active_tool = None
                 sync_buttons(window)
 
@@ -663,22 +656,6 @@ def sync_buttons(window):
     if hasattr(window, 'resegments_button'):
         window.resegments_button.setChecked(visible and panel.section == 'segments')
         window.control_curve_button.setChecked(bool(getattr(window, '_control_curve_editor', None)) or (visible and panel.section == 'controls'))
-    for label, section in zip(getattr(window, 'recurve_shortcut_labels', ()), ('segments', 'controls')):
-        label.setVisible(visible and panel.section == section)
-
-
-def lock_width(window):
-    if getattr(window, '_recurve_width_limits', None) is None:
-        window._recurve_width_limits = (window.minimumWidth(), window.maximumWidth())
-        window._recurve_locked_width = window.width()
-    window.setFixedWidth(window._recurve_locked_width)
-
-
-def unlock_width(window):
-    limits = getattr(window, '_recurve_width_limits', None)
-    if limits is not None:
-        window.setMinimumWidth(limits[0]);window.setMaximumWidth(limits[1])
-        window._recurve_width_limits = None
 
 
 def open_panel(window, section='segments', view=None):
@@ -708,7 +685,6 @@ def open_panel(window, section='segments', view=None):
         editor.finish(True)
     window._prepare_tool('recurve', keep_retop=True)
     recurve = ENGINE
-    lock_width(window)
     panel = getattr(window, '_recurve_panel', None)
     if panel is None or not isValid(panel):
         panel = panel_type()(window, view or resolve_view())
@@ -719,24 +695,10 @@ def open_panel(window, section='segments', view=None):
         if recurve.MENU is not None:
             recurve.MENU.hide();recurve.MENU.deleteLater()
         recurve.MENU = panel
-    if panel.isHidden():window._recurve_compact_size = QtCore.QSize(window.size())
     panel._model_pack_cancel = lambda: close_panel(window)
     title = 'Control Curve' if section == 'controls' else 'ReSegments'
     window.show();window.raise_()
-    if getattr(window, '_retop_panel', None) is not None:
-        popup = getattr(panel, '_model_pack_cursor_popup', None)
-        if popup is not None and isValid(popup):
-            panel.removeEventFilter(popup)
-            popup.suspend()
-            panel._model_pack_cursor_popup = None
-            panel.setParent(window)
-            popup.deleteLater()
-        else:
-            panel.setParent(window)
-        window.layout().addWidget(panel, window._panel_row+1, 0, 1, 2)
-        panel.show()
-    else:
-        show_cursor_panel(window,panel,title)
+    show_cursor_panel(window, panel, title)
     panel.set_section(section)
     if recurve.SESSION is None:
         panel.refresh_selection();panel.begin_preview(controls=section == 'controls')
@@ -772,7 +734,7 @@ def close_panel(window):
         editor.finish(True)
     panel = getattr(window, '_recurve_panel', None)
     if panel is None or not isValid(panel):
-        unlock_width(window);return
+        return
     window._recurve_request_generation = getattr(window, '_recurve_request_generation', 0)+1
     panel.control_request_generation += 1
     if ENGINE is not None and ENGINE.MENU is panel:
@@ -783,10 +745,7 @@ def close_panel(window):
             ENGINE.LISTENER.alt_tap = False
         if ENGINE.SESSION is not None:ENGINE.SESSION.finish(False)
         ENGINE.MENU = None
-    was_visible = not panel.isHidden()
-    panel.hide();window.layout().activate()
-    size = getattr(window, '_recurve_compact_size', None)
-    if was_visible and size is not None:window.resize(size)
+    panel.hide()
     if window._active_tool == 'recurve':
         window._active_tool = 'retop' if getattr(window, '_retop_panel', None) is not None else None
     sync_buttons(window)

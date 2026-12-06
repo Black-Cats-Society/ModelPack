@@ -449,10 +449,13 @@ def _cursor_popups(window=None):
             continue
     if window is not None:
         owned = [popup for popup in found
-                 if popup.host() is not None and popup.host().window() is window]
+                 if popup.host() is not None and (popup.host() is window or popup.host().window() is window)]
         focus = app.focusWidget()
-        return sorted(owned, key=lambda popup: focus is not None and (
-            focus is popup or popup.isAncestorOf(focus)), reverse=True)
+        point = QtGui.QCursor.pos()
+        return sorted(owned, key=lambda popup: (
+            focus is not None and (focus is popup or popup.isAncestorOf(focus)),
+            popup._rect().contains(point),
+        ), reverse=True)
     return found
 
 
@@ -731,6 +734,8 @@ class CursorPopup(QtWidgets.QWidget):
         if isinstance(maya_window, QtWidgets.QWidget):
             parent = maya_window
         super().__init__(parent, flags)
+        if isinstance(host, QtWidgets.QWidget) and parent is not host:
+            host.destroyed.connect(self.deleteLater)
         self.setObjectName('modelPackCursorPopup')
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
@@ -969,6 +974,31 @@ class CursorPopup(QtWidgets.QWidget):
         self.move(self.position_for(point))
         self._remember_pinned_position()
 
+    def _avoid_open_popups(self):
+        occupied = [popup._rect() for popup in _cursor_popups()
+                    if popup is not self and popup.host() is self._host]
+        if not any(self._rect().intersects(rect) for rect in occupied):
+            return
+        origin = self.pos()
+        size = self.size()
+        area = self._bounds_for(origin)
+        candidates = [origin]
+        for rect in occupied:
+            candidates.extend((
+                QtCore.QPoint(rect.right() + self.EDGE, origin.y()),
+                QtCore.QPoint(rect.left() - self.EDGE - size.width(), origin.y()),
+                QtCore.QPoint(origin.x(), rect.bottom() + self.EDGE),
+                QtCore.QPoint(origin.x(), rect.top() - self.EDGE - size.height()),
+            ))
+
+        def score(point):
+            placed = QtCore.QRect(point, size)
+            overlap = sum(intersection.width() * intersection.height()
+                          for intersection in (placed.intersected(rect) for rect in occupied))
+            return overlap, (point - origin).manhattanLength()
+
+        self.move(min((self._clamp_position(point, area) for point in candidates), key=score))
+
     def _remember_pinned_position(self):
         from maya import cmds
 
@@ -1017,6 +1047,7 @@ class CursorPopup(QtWidgets.QWidget):
             point = self.cursor()
             if point is not None:
                 self._restore_pinned_position(point)
+                self._avoid_open_popups()
             self._last = point
             self.show()
             self.raise_()

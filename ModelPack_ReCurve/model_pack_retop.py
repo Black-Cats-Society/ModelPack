@@ -3614,7 +3614,7 @@ class MeshLabel(QtWidgets.QLabel):
 
 class Panel(QtWidgets.QGroupBox):
     def __init__(self, toolbox):
-        super().__init__("Retop", toolbox)
+        super().__init__(toolbox)
         self.toolbox = toolbox
         self.session = Session()
         self.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
@@ -3685,7 +3685,6 @@ class Panel(QtWidgets.QGroupBox):
             self.labels[role] = label
             self.bind_buttons[role] = button
         from model_pack_tool_icons import icon, style_palette_button
-        self.palette = None
         self.show_holes = False
         segments = "ModelPack_RetopRingSegments"
         self.ring_segments = (max(3, min(64, cmds.optionVar(query=segments)))
@@ -4298,60 +4297,6 @@ class Panel(QtWidgets.QGroupBox):
             if self.pending_draft:
                 self.run(self.activate, self.pending_draft[0])
 
-    def sync_palette(self):
-        anchor = getattr(self.toolbox, "_dock_scroll", None)
-        if anchor is None:
-            self.restore_strip()
-            return
-        if self.palette is None or self.palette.parentWidget() is not anchor.window():
-            self.restore_strip()
-            flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
-            palette = self.palette = QtWidgets.QFrame(anchor.window(), flags)
-            palette.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
-            palette.setObjectName("modelPackRetopPalette")
-            self.toolbox.destroyed.connect(palette.hide)
-            self.toolbox.destroyed.connect(palette.deleteLater)
-            palette.setStyleSheet(self.toolbox.styleSheet() + """
-                QFrame#modelPackRetopPalette {
-                    background: #282b30; border: 1px solid #464b53; border-radius: 6px;
-                }
-            """)
-            layout = QtWidgets.QVBoxLayout(palette)
-            layout.setContentsMargins(5, 5, 5, 5)
-            layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
-            layout.addWidget(self.tool_strip)
-            self.tool_strip.show()
-        host = self.palette
-        if not (anchor.isVisible() and self.toolbox.isVisible() and self.isVisible()):
-            host.hide()
-            return
-        host.adjustSize()
-        corner = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
-        screen = QtGui.QGuiApplication.screenAt(corner) or anchor.screen()
-        bounds = screen.availableGeometry()
-        x = corner.x() - host.width() - 6
-        y = corner.y() - host.height() - 6
-        selection = getattr(self.toolbox, "_selection_palette", None)
-        if selection is not None and selection.isVisible():
-            x = selection.geometry().left() - host.width() - 6
-            if x < bounds.left():
-                x = corner.x() - host.width() - 6
-                y = selection.geometry().top() - host.height() - 6
-        host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
-                  min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
-        if host.isHidden():
-            host.show()
-            host.raise_()
-
-    def restore_strip(self):
-        host, self.palette = self.palette, None
-        if host is not None:
-            host.hide()
-            self.tool_strip.setParent(self)
-            self.layout().addWidget(self.tool_strip, 2, 0, 1, 2, QtCore.Qt.AlignLeft)
-            self.tool_strip.show()
-            host.deleteLater()
-
     def sync_buttons(self):
         from model_pack_tool_icons import icon
         self.sync_selection_row()
@@ -4637,19 +4582,11 @@ def toggle(toolbox):
         return
     toolbox._prepare_tool(KIND)
     panel = toolbox._retop_panel = Panel(toolbox)
-    toolbox.layout().addWidget(panel, toolbox._panel_row, 0, 1, 2)
-    panel.show()
-    panel.sync_palette()
+    from model_pack_theme import show_cursor_panel
+    panel._model_pack_close = lambda: close(toolbox)
+    show_cursor_panel(toolbox, panel, "Retop")
     panel.restore_last()
     toolbox.retop_button.setChecked(True)
-    toolbox._sync_panel_separator()
-    toolbox.resize(toolbox.size().expandedTo(toolbox.sizeHint()))
-
-
-def dispose_palette(widget):
-    if isValid(widget):
-        widget.hide()
-        widget.deleteLater()
 
 
 def close(toolbox):
@@ -4661,17 +4598,8 @@ def close(toolbox):
         panel.save_draft()
         panel.stop()
     finally:
-        if panel.palette is not None:
-            dispose_palette(panel.palette)
-            panel.palette = None
         panel.hide()
-        toolbox.layout().removeWidget(panel)
         panel.deleteLater()
-        for name in ("_recurve_panel", "_edit_panel"):
-            companion = getattr(toolbox, name, None)
-            if companion is not None and isValid(companion) and not companion.isHidden():
-                toolbox.layout().addWidget(companion, toolbox._panel_row, 0, 1, 2)
         toolbox.retop_button.setChecked(False)
         if toolbox._active_tool == KIND:
             toolbox._active_tool = None
-        toolbox._sync_panel_separator()

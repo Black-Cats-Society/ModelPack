@@ -55,6 +55,7 @@ import model_pack_recurve
 import model_pack_curve_mesh
 import model_pack_fast_draft
 import model_pack_pencil_curve
+from model_pack_theme import show_cursor_panel
 import model_pack_curve_editor
 import model_pack_floater_pattern
 import model_pack_offset
@@ -1031,8 +1032,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._last_context = cmds.currentCtx()
         self._hard_edge_session = None
         self._hard_edge_chunk = False
-        self._hard_edge_compact_size = None
-        self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[];self._edit_compact_size=None
+        self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[]
         self.build_ui()
         self._auto_merge=model_pack_auto_merge.Service(self)
         self._bevel_group_states = []
@@ -1419,6 +1419,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
         self.unbevel_panel = QtWidgets.QWidget(self)
         self.unbevel_panel.setObjectName("unbevelActions")
+        self.unbevel_panel._model_pack_cancel = self.tool_unbevel
         self.unbevel_panel.setSizePolicy(QtWidgets.QSizePolicy.Preferred,QtWidgets.QSizePolicy.Maximum)
         unbevel_layout = QtWidgets.QVBoxLayout(self.unbevel_panel)
         unbevel_layout.setAlignment(QtCore.Qt.AlignTop)
@@ -1431,6 +1432,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.remove_bevel_button.setMinimumHeight(32)
         self.remove_bevel_button.setToolTip("Сразу убрать выделенные фаски. Ctrl+Z — вернуть результат.")
         self.remove_bevel_button.clicked.connect(self.tool_remove_bevels)
+        self.unbevel_panel._model_pack_apply = self.remove_bevel_button
         self.find_bevel_button = QtWidgets.QPushButton('Find Bevels', self.unbevel_panel)
         self.find_bevel_button.setMinimumHeight(32)
         self.find_bevel_button.setToolTip("Выделен полигон — найти только его фаску. Выбран объект — найти все фаски. ПКМ — настройки поиска.")
@@ -1453,28 +1455,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._bevel_group_topology = {}
         self.bevel_groups_label.hide()
         self.bevel_groups_list.hide()
-        panel_row = (len(buttons_data)+1)//2 + 1
-        self.recurve_shortcut_labels = []
-        for column, text in enumerate(('Shift+Wheel · segments', 'Ctrl+Shift+Wheel · CVs')):
-            hint = QtWidgets.QLabel(text, self)
-            hint.setAlignment(QtCore.Qt.AlignCenter)
-            hint.setStyleSheet('color:#a4adb7;font-size:10px;')
-            hint.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-            layout.addWidget(hint, panel_row, column)
-            self.recurve_shortcut_labels.append(hint)
-        panel_row += 1
-        self._panel_separator = QtWidgets.QFrame(self)
-        self._panel_separator.setFixedHeight(1)
-        self._panel_separator.setStyleSheet("background: #4b5055; border: none;")
-        layout.addWidget(self._panel_separator, panel_row, 0, 1, 2)
-        self._panel_separator.hide()
-        panel_row += 1
-        self._panel_row=panel_row
-        layout.addWidget(self.unbevel_panel, panel_row, 0, 1, 2)
         self.unbevel_panel.hide()
-        self._unbevel_compact_size = None
         self.selection_panel = QtWidgets.QWidget(self)
         self.selection_panel.setObjectName("selectionActions")
+        self.selection_panel._model_pack_cancel = self.tool_selection
         selection_layout = QtWidgets.QGridLayout(self.selection_panel)
         selection_layout.setContentsMargins(0,5,0,0)
         from model_pack_tool_icons import icon as selection_icon, style_palette_button
@@ -1545,10 +1529,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         for label, button in self.selection_actions.items():
             title = "Region Select" if label == "Region" else label
             button.setToolTip(title + "\n" + button.toolTip())
-        self._layout_selection_actions(docked=False)
-        layout.addWidget(self.selection_panel, panel_row + 1, 0, 1, 2)
+        for index, button in enumerate(self.selection_actions.values()):
+            selection_layout.addWidget(button, index // 2, index % 2)
+        selection_layout.addWidget(self.selection_skip_field, (len(self.selection_actions)+1)//2, 0, 1, 2)
         self.selection_panel.hide()
-        self._selection_compact_size = None
         self.hard_edge_panel = QtWidgets.QWidget(self)
         self.hard_edge_panel.setObjectName('hardEdgeActions')
         hard_layout = QtWidgets.QGridLayout(self.hard_edge_panel)
@@ -1572,7 +1556,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.harden_edge_button.clicked.connect(self.tool_harden_edges)
         hard_layout.addWidget(self.hard_edge_count_label,1,0)
         hard_layout.addWidget(self.harden_edge_button,1,1)
-        layout.addWidget(self.hard_edge_panel,panel_row,0,1,2)
+        self.hard_edge_panel._model_pack_apply = self.harden_edge_button
+        self.hard_edge_panel._model_pack_cancel = self.tool_hard_edges
         self.hard_edge_panel.hide()
         self._sync_slide_button()
         from model_pack_tool_icons import group_tools
@@ -1639,9 +1624,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                         raise
                     cmds.warning(f'Model Pack: {owner} cleanup: {error}')
             if kind!="unbevel" and not self.unbevel_panel.isHidden():
-                self.unbevel_panel.hide();self.layout().activate()
-                if self._unbevel_compact_size is not None:self.resize(self._unbevel_compact_size)
-                self._unbevel_compact_size = None
+                self.unbevel_panel.hide()
             self._active_tool = kind
         finally:self._changing_tool = False
 
@@ -1871,19 +1854,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._show_edit_panel('clone')
         self._sync_slide_button()
 
-    def _sync_panel_separator(self):
-        layout = self.layout()
-        for index in range(layout.count()):
-            widget = layout.itemAt(index).widget()
-            if widget is not None and layout.getItemPosition(index)[0] >= self._panel_row:
-                if not widget.isHidden():
-                    self._panel_separator.show()
-                    return
-        self._panel_separator.hide()
-
     def _sync_slide_button(self):
-        self._sync_panel_separator()
-        self._position_selection_palette()
         retop = getattr(self, "_retop_panel", None)
         retop_companion = (self._active_tool == 'selection' or getattr(self, '_retop_mirror', False) or
                            (self._active_tool == 'recurve' and getattr(self, '_recurve_panel', None) is not None))
@@ -1891,8 +1862,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 and not retop_companion
                 and not (om.MGlobal.isUndoing() or om.MGlobal.isRedoing() or retop.lp_sync.isActive())):
             retop.stop()
-        if retop is not None:
-            retop.sync_palette()
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
             return
@@ -2059,113 +2028,25 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         showing = self.unbevel_panel.isHidden()
         if showing:
             if cmds.currentCtx()!='selectSuperContext':cmds.setToolTo("selectSuperContext")
-            self._unbevel_compact_size = QtCore.QSize(self.size())
+            show_cursor_panel(self, self.unbevel_panel, 'UnBevel')
         else:
             unbevel_ui.shutdown()
             self._active_tool = None
-        self.unbevel_panel.setVisible(showing)
-        self.layout().activate()
-        if showing:
-            self.resize(self.width(), max(self.height(), self.sizeHint().height()))
-        elif self._unbevel_compact_size is not None:
-            self.resize(self._unbevel_compact_size)
-            self._unbevel_compact_size = None
+            self.unbevel_panel.hide()
         self._sync_slide_button()
 
-    def _layout_selection_actions(self, docked):
-        layout = self.selection_panel.layout()
-        columns = 1 if docked else 2
-        for index, button in enumerate(self.selection_actions.values()):
-            layout.addWidget(button, index // columns, index % columns)
-        layout.addWidget(self.selection_skip_field, (len(self.selection_actions)+columns-1) // columns, 0, 1, columns)
-
     def _set_selection_panel_visible(self, visible):
-        panel = self.selection_panel
-        if visible and getattr(self, '_dock_scroll', None) is not None:
-            self._attach_selection_palette()
-        elif not visible:
-            self._stop_hole_overlay()
-            panel.hide()
-            self._detach_selection_palette()
-        panel.setVisible(visible)
-        self._position_selection_palette()
-
-    def _attach_selection_palette(self):
-        if getattr(self, '_selection_palette', None) is not None:
-            return
-        # A native Maya viewport can cover Qt children of the main window.
-        # An owned tool window stays above its Maya parent without taking focus on show.
-        flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
-        host = QtWidgets.QFrame(self._dock_scroll.window(), flags)
-        host.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
-        host.setObjectName('modelPackSelectionPalette')
-        host.setStyleSheet(self.styleSheet() + """
-            QFrame#modelPackSelectionPalette {
-                background: #282b30; border: 1px solid #464b53; border-radius: 6px;
-            }
-            QFrame#modelPackSelectionPalette QSpinBox { padding: 2px; }
-        """)
-        host.setFocusPolicy(QtCore.Qt.NoFocus)
-        layout = QtWidgets.QVBoxLayout(host)
-        layout.setContentsMargins(5, 5, 5, 5)
-        layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
-        layout.addWidget(self.selection_panel)
-        self._selection_palette = host
-        self.destroyed.connect(host.hide)
-        self.destroyed.connect(host.deleteLater)
-        self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
-        from model_pack_tool_icons import PALETTE_BUTTON_SIZE
-        self.selection_skip_field.setFixedWidth(PALETTE_BUTTON_SIZE)
-        self._layout_selection_actions(docked=True)
-
-    def _position_selection_palette(self):
-        host = getattr(self, '_selection_palette', None)
-        if host is None:
-            return
-        anchor = self._dock_scroll
-        visible = anchor.isVisible() and self.isVisible() and not self.selection_panel.isHidden()
         if visible:
-            host.adjustSize()
-            corner = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
-            screen = QtGui.QGuiApplication.screenAt(corner) or anchor.screen()
-            bounds = screen.availableGeometry()
-            x = corner.x() - host.width() - 6
-            y = corner.y() - host.height() - 6
-            host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
-                      min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
-            if host.isHidden():
-                host.show()
-                host.raise_()
+            show_cursor_panel(self, self.selection_panel, 'Selection')
         else:
-            host.hide()
-
-    def _detach_selection_palette(self):
-        host = getattr(self, '_selection_palette', None)
-        if host is None:
-            return
-        self._selection_palette = None
-        host.hide()
-        self.selection_panel.setParent(self)
-        self.layout().addWidget(self.selection_panel, self._panel_row + 1, 0, 1, 2)
-        self.selection_panel.layout().setContentsMargins(0, 5, 0, 0)
-        self.selection_skip_field.setMinimumWidth(0)
-        self.selection_skip_field.setMaximumWidth(16777215)
-        self._layout_selection_actions(docked=False)
-        host.deleteLater()
+            self._stop_hole_overlay()
+            self.selection_panel.hide()
 
     def tool_selection(self):
         showing = self.selection_panel.isHidden()
-        if showing:
-            self._selection_compact_size = QtCore.QSize(self.size())
-        elif self._active_tool == "selection":
+        if not showing and self._active_tool == 'selection':
             self._finish_retop_select()
         self._set_selection_panel_visible(showing)
-        self.layout().activate()
-        if showing:
-            self.resize(self.size().expandedTo(self.sizeHint()))
-        elif self._selection_compact_size is not None:
-            self.resize(self.width(), max(self._selection_compact_size.height(), self.sizeHint().height()))
-            self._selection_compact_size = None
         self._sync_slide_button()
 
     def retop_selection_owns_input(self):
@@ -2300,7 +2181,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             finally:self.bevel_groups_list.blockSignals(False)
             if groups and open_panel and self.unbevel_panel.isHidden():self.tool_unbevel()
             return
-        previous_hint = self.sizeHint().height()
         self._bevel_groups = tuple(groups)
         self._bevel_group_topology = topology
         self.bevel_groups_list.blockSignals(True)
@@ -2321,11 +2201,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.bevel_groups_label.setVisible(bool(groups))
         self.bevel_groups_list.setVisible(bool(groups))
         if groups and open_panel and self.unbevel_panel.isHidden():self.tool_unbevel()
-        self.layout().activate()
-        if groups and not self.unbevel_panel.isHidden():self.resize(self.width(),max(self.height(),self.sizeHint().height()))
-        elif not self.unbevel_panel.isHidden():
-            hint = self.sizeHint().height()
-            self.resize(self.width(),max(hint,self.height()-max(previous_hint-hint,0)))
 
     @staticmethod
     def _bevel_mesh_identity(mesh):
@@ -2484,6 +2359,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         linear_shift_ui.shutdown()
         for callback in self._bevel_group_callbacks:om.MMessage.removeCallback(callback)
         self._bevel_group_callbacks = []
+        self.unbevel_panel.hide()
         unbevel_ui.shutdown()
         if gesture_bevel_ui._TOOLBOX is self:
             gesture_bevel_ui.shutdown()
@@ -2568,9 +2444,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._clear_hard_edges();self._active_tool=None;self._sync_slide_button()
             cmds.warning('Hard Edges: '+str(error));return False
         self.hard_edge_count_label.setText(f'Рёбер: {count}')
-        self._hard_edge_compact_size=QtCore.QSize(self.size())
-        self.hard_edge_panel.show();self.layout().activate()
-        self.resize(self.width(),max(self.height(),self.sizeHint().height()))
+        show_cursor_panel(self, self.hard_edge_panel, 'Hard Edges')
         self._sync_slide_button();return True
 
     def _hard_edge_begin_drag(self):
@@ -2586,10 +2460,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._hard_edge_finish_drag()
         if self._hard_edge_session is not None:
             self._hard_edge_session.close();self._hard_edge_session=None
-        if not self.hard_edge_panel.isHidden():
-            self.hard_edge_panel.hide();self.layout().activate()
-            if self._hard_edge_compact_size is not None:self.resize(self._hard_edge_compact_size)
-        self._hard_edge_compact_size=None
+        self.hard_edge_panel.hide()
         group=getattr(self,'_hard_edge_group',None);self._hard_edge_group=None
         if group is not None:group.close()
 
@@ -2779,8 +2650,6 @@ def show_docked_toolbox(panel):
     scroll.setWidget(panel)
     panel._dock_scroll = scroll
     panel.show()
-    if not panel.selection_panel.isHidden():
-        panel._set_selection_panel_visible(True)
     set_docked(panel, True)
 
 
@@ -2788,9 +2657,6 @@ def show_floating_toolbox(panel):
     """Restore the classic standalone window without closing the toolbox."""
     scroll = panel._dock_scroll
     if scroll is not None:
-        selection_visible = not panel.selection_panel.isHidden()
-        panel._detach_selection_palette()
-        panel.selection_panel.setVisible(selection_visible)
         scroll.takeWidget()
         panel._dock_scroll = None
         try:
