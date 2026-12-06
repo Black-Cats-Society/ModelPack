@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.217-recurve-fastdraft",
+  "tag_name": "v0.1.218-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-06T15:11:28Z",
-  "body": "Tool settings open in floating menus again and the Model Pack toolbox stays compact. This includes Selection, UnBevel, Hard Edges, Retop, ReSegments, and modifier settings such as Mirror and Reset Tube. Retop and its companion settings can stay open together.\n\nVerified with native Maya 2025 regression tests and offscreen popup checks in Maya 2027 on Windows.\r\n",
+  "published_at": "2026-12-06T19:29:50Z",
+  "body": "- Floating tool settings can be embedded in the toolbox. Popups align with tool buttons and leave the toolbox and fixed Select/Retop palettes clear. The Pie Menu editor uses the same floating style.\n- Curve Mesh shows its active state and fits numeric controls. Offset highlights the working faces. Numeric labels support drag editing, and tool panels route Enter and Esc to Apply and Cancel.\n- G reopens the last tool. Reset Tube remains undoable after closing its panel.\n- Bevel and Slide Bevel handle triangulated caps. Bevel reuses the restored cap topology while previewing width changes.\n- Edge Flow Relax smooths spikes and can preserve the mesh surface. Circulize accepts edge loops, vertex loops and face boundaries.\n\nThe extracted ZIP passed package validation and a Maya 2027 Windows smoke check for toolbox import, Circulize and Undo. ExtrudeX vendor files are obtained separately.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.217-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.217-recurve-fastdraft/ModelPack_0.1.217-recurve-fastdraft.zip",
-      "size": 3228830,
-      "digest": "sha256:fc3cef7cb8cfc3b8a54321bb71c2e20d471835ced2dec728f9445521530de536"
+      "name": "ModelPack_0.1.218-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.218-recurve-fastdraft/ModelPack_0.1.218-recurve-fastdraft.zip",
+      "size": 3243819,
+      "digest": "sha256:36a249368840a09a0f819ee035dca341ea56c5206d852d07808248d19b8f85c8"
     }
   ]
 }
