@@ -26,4 +26,11 @@ ExtrudeX is a separate tool by **Joe Wu**. The Model Pack integration loads an
 original copy obtained by the user. The ExtrudeX script and binaries are
 distributed by the author through his [channel](https://www.youtube.com/@Im3dJoe).
 
+## Manifold 3.5.1
+
+Model Pack Boolean uses [Manifold](https://github.com/elalish/manifold) for
+solid intersection and classification. Windows binaries come from the official
+manifold3d Python wheels. The accompanying Apache 2.0 license and authors
+are in vendor/manifold/licenses/.
+
 This file records attribution; it does not replace the terms associated with third-party code.

@@ -76,9 +76,10 @@ def _recover_before_package():
 
 
 def windows():
-    from PySide6 import QtWidgets
+    from PySide6 import QtCore, QtWidgets
+    from shiboken6 import isValid
     return [w for w in QtWidgets.QApplication.allWidgets()
-            if w.objectName() == 'ModelPackToolboxUI'
+            if isValid(w) and QtCore.QObject.objectName(w) == 'ModelPackToolboxUI'
             and not getattr(w, '_model_pack_closed', False)]
 
 

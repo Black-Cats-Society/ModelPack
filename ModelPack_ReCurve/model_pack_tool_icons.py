@@ -2,7 +2,7 @@
 from PySide6 import QtCore,QtGui,QtWidgets,QtSvg
 
 GROUPS={
- 'Mesh':('Combine','Separate','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop'),
+ 'Mesh':('Combine','Separate','Boolean','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop','LP Maker'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
@@ -12,7 +12,12 @@ def settings_icon():
 
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
+    'Boolean': '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" fill="currentColor" fill-opacity=".20"/>',
+    'Boolean Union': '<path d="M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z" fill="currentColor" fill-opacity=".22"/><path d="M12 9v6m-3-3h6"/>',
+    'Boolean Difference': '<path d="M12 6a6 6 0 1 0 0 12 6 6 0 0 1 0-12Z" fill="currentColor" fill-opacity=".22"/><path d="M14 12h6m-8-6a6 6 0 0 1 0 12" stroke-dasharray="2 2"/>',
     'Retop Полигоны': '<path d="m8 3 13 6-5 12-13-6z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
+    'Retop Snap LP': '<path d="M3 19c4-5 14-5 18 0M12 3v9m-3-3 3 3 3-3"/><circle cx="12" cy="16" r="2" fill="currentColor"/><circle cx="4" cy="6" r="1"/><circle cx="20" cy="6" r="1"/>',
+    'Retop Сдвинуть': '<path d="M4 17l7-9 9 10M13 6h7m-3-3 3 3-3 3"/><circle cx="4" cy="17" r="1.5"/><circle cx="20" cy="18" r="1.5"/><circle cx="11" cy="8" r="2" fill="currentColor"/>',
     'Retop Pause': '<path d="M8 5v14m8-14v14" stroke-width="3"/>',
     'Retop Resume': '<path d="m8 5 11 7-11 7z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
     'Retop Triangle': '<path d="m12 3 9 17H3z" fill="currentColor" fill-opacity=".28" stroke-width="1.8"/>',
@@ -24,7 +29,7 @@ PATHS = {
     'Retop Смарт ретопо': '<path d="m4 4 7-2 9 4 2 10-8 6-11-5zM4 4l9 6 7-4M13 10l1 12M3 17l10-7 9 6M8 3l-2 9 2 8m9-15 1 14" />',
     'Retop Двигать пером': '<path d="m3 6 17-3-2 16-13 2zM5 12l14-2M11 5l1 14" opacity=".65"/><path d="M17 11a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" stroke-width="2"/><circle cx="12" cy="11" r="1" fill="currentColor"/>',
     'Retop Коллапс': '<path d="m3 5 17-2-2 16-13 2z"/><path d="M3 5l9 7 8-9M5 21l7-9 6 7m-7-7h2" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
-    'Retop Разделить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m4 13 15-2" stroke-width="2.6"/>',
+    'Retop Удалить': '<path d="m3 5 17-2-2 16-13 2z" opacity=".65"/><path d="m8 8 8 8m0-8-8 8" stroke-width="2.4"/>',
     'Retop Скользить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m6 12 12-2m-9-1-3 3 3 2m6-6 3 2-3 3" stroke-width="2"/>',
     'Retop Отверстия': '<path d="M12 2l8 5v10l-8 5-8-5V7zM12 2l4 10-4 10-4-10zM4 7l4 5-4 5m16-10-4 5 4 5" />',
     'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
@@ -72,6 +77,7 @@ PATHS = {
     'Quad Dome': '<g transform="translate(12 12) scale(0.667177) translate(-627.975 -527.929)"><path d="M613.975 530.692 C613.975 520.64 620.243 512.492 627.975 512.492 C635.707 512.492 641.975 520.64 641.975 530.692 M613.975 530.692 C613.975 537.692 641.975 537.692 641.975 530.692 M627.975 512.492 L627.975 534.892 M622.405 513.989 C618.205 520.989 619.021 530.692 620.421 534.892 M633.575 514.056 C637.775 521.056 636.92 530.995 635.52 535.195 M616.775 520.892 C622.375 525.092 633.575 525.092 639.175 520.892" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="615.825" y1="527.054" x2="615.525" y2="530.563" fill="none" stroke="#3b3b3b" stroke-linecap="round" stroke-miterlimit="10" /><line x1="616.105" y1="525.702" x2="615.637" y2="529.845" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="640.108" y1="526.961" x2="640.43" y2="530.664" fill="none" stroke="#3b3b3b" stroke-linecap="round" stroke-miterlimit="10" /><line x1="639.778" y1="525.292" x2="640.325" y2="529.426" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="617.893" y1="525.577" x2="617.893" y2="527.892" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="620.766" y1="525.092" x2="620.74" y2="527.407" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="635.173" y1="525.161" x2="635.235" y2="527.475" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="638.089" y1="525.577" x2="638.082" y2="527.892" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><path d="M613.975 530.549 L613.975 538.11 C613.975 545.119 641.972 545.119 641.972 538.11 L641.972 530.549" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Floater': '<g transform="translate(12 12) scale(0.714286) translate(-48.7972 -586.594)"><path d="M36.2 599.4 L36.2 574.2 L61.4 574.2 L61.4 599.4 M44.16 579.8 L53 579.8 L53 599.4 L44.16 599.4 Z M36.2 574.2 L44.434 579.939 M61.4 574.2 L52.543 580.112 M36.2 599.4 L43.914 599.4 M61.4 599.4 L51.941 599.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Floater Fit': '<g transform="translate(12 12) scale(0.713881) translate(-241.8 -586.17)"><path d="M227.8 598 C234.8 584 248.8 584 255.8 598" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="#3b3b3b" stroke-width="3" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="#3b3b3b" stroke-width="3" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="236.963" y1="586.286" x2="236.749" y2="589.231" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="246.65" y1="586.414" x2="246.778" y2="589.433" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="239.907" y1="587.758" x2="243.577" y2="587.705" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="239.843" y1="588.473" x2="243.577" y2="588.473" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /></g>',
+    'LP Maker': '<path d="M3 17 7 8l6-3 8 5-2 9-9 2z"/><path d="m7 8 7 4 7-2m-7 4 1 7" opacity=".65"/>',
 }
 _CACHE={}
 def icon(name):

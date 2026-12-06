@@ -6,6 +6,7 @@ face perimeters use facet extrusion to build an inner loop.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import math
@@ -40,6 +41,7 @@ class Plan:
     cyclic: bool
     patch_faces: tuple[int, ...] = ()
     children: tuple[Plan, ...] = ()
+    normal_rails: tuple[tuple[int, tuple[float, float, float]], ...] = ()
 
 
 def _combined_plan(plans):
@@ -49,7 +51,7 @@ def _combined_plan(plans):
     return replace(plans[0],
                    **{name: tuple(value for plan in plans for value in getattr(plan, name))
                       for name in attributes},
-                   cyclic=False, patch_faces=(), children=tuple(plans))
+                   cyclic=False, patch_faces=(), children=tuple(plans), normal_rails=())
 
 
 def _mesh_fn(mesh: str) -> om.MFnMesh:
@@ -225,7 +227,7 @@ def _other_face_edge(fn: om.MFnMesh, face: int, vertex: int, selected_edge: int)
 
 def _face_ray_boundary(fn: om.MFnMesh, face: int, vertex: int,
                        center: om.MPoint) -> om.MPoint:
-    """Continue the corner-to-center guide to its first face boundary."""
+    """Continue a corner guide to its first face boundary."""
     origin = fn.getPoint(vertex, om.MSpace.kWorld)
     direction = center - origin
     normal = fn.getPolygonNormal(face, om.MSpace.kWorld)
@@ -246,6 +248,82 @@ def _face_ray_boundary(fn: om.MFnMesh, face: int, vertex: int,
     if not intersections:
         raise SlideError("Не удалось найти границу грани для углового смещения.")
     return origin + direction * min(intersections)
+
+
+def _clone_corner_boundary(fn: om.MFnMesh, face: int, vertex: int,
+                           start: om.MPoint) -> om.MPoint:
+    polygon = tuple(fn.getPolygonVertices(face))
+    corner = polygon.index(vertex)
+    incoming = (start - fn.getPoint(polygon[corner - 1], om.MSpace.kWorld)).normal()
+    outgoing = (fn.getPoint(polygon[(corner + 1) % len(polygon)], om.MSpace.kWorld)
+                - start).normal()
+    normal = fn.getPolygonNormal(face, om.MSpace.kWorld).normal()
+    if fn.dagPath().inclusiveMatrix().det3x3() < 0:
+        normal = -normal
+    direction = (normal ^ (incoming + outgoing)).normal()
+    return _face_ray_boundary(fn, face, vertex, start + direction)
+
+
+def _planar_rail_guides(fn, plan, edge_faces):
+    """Use contour normals at joins where a support rail can bend in-plane."""
+    ends = list(plan.ends)
+    guides = []
+    rail_counts = Counter(plan.rails)
+    mirrored = fn.dagPath().inclusiveMatrix().det3x3() < 0
+    for index, rail in enumerate(plan.rails):
+        if rail < 0 or rail_counts[rail] > 1:
+            continue
+        if not plan.cyclic and index in (0, len(plan.vertices) - 1):
+            continue
+        previous, following = plan.faces[index - 1], plan.faces[index]
+        if previous == following or set(edge_faces[rail]) != {previous, following}:
+            continue
+        normal = fn.getPolygonNormal(previous, om.MSpace.kWorld).normal()
+        other = fn.getPolygonNormal(following, om.MSpace.kWorld).normal()
+        if normal * other < 0.999999:
+            continue
+        normal = (normal + other).normal()
+        if mirrored:
+            normal = -normal
+        vertex = plan.vertices[index]
+        target = plan.targets[index]
+        origin = om.MPoint(*plan.starts[index])
+        support = om.MPoint(*plan.ends[index]) - origin
+        inward = om.MVector()
+        boundary = []
+        coplanar = True
+        tolerance = max(_EPS, support.length() * 1e-4)
+        for face, neighbor in ((previous, plan.vertices[index - 1]),
+                               (following, plan.vertices[(index + 1) % len(plan.vertices)])):
+            polygon = tuple(fn.getPolygonVertices(face))
+            corner = polygon.index(vertex)
+            tangent = fn.getPoint(neighbor, om.MSpace.kWorld) - origin
+            if polygon[corner - 1] == neighbor:
+                tangent = -tangent
+            inward += normal ^ tangent.normal()
+            points = [fn.getPoint(member, om.MSpace.kWorld) for member in polygon]
+            coplanar &= all(abs((point - origin) * normal) <= tolerance for point in points)
+            for i, first in enumerate(polygon):
+                j = (i + 1) % len(polygon)
+                if {first, polygon[j]} != {vertex, target}:
+                    boundary.append((points[i], points[j]))
+        direction = inward.normal()
+        span = support * direction
+        if not coplanar or span <= _EPS:
+            continue
+        for first, second in boundary:
+            segment = second - first
+            denominator = (direction ^ segment) * normal
+            if abs(denominator) <= _EPS:
+                continue
+            offset = first - origin
+            along = ((offset ^ segment) * normal) / denominator
+            across = ((offset ^ direction) * normal) / denominator
+            if _EPS < along < span and -_EPS <= across <= 1.0 + _EPS:
+                span = along
+        ends[index] = tuple(origin + direction * span)[:3]
+        guides.append((index, tuple(direction)[:3]))
+    return replace(plan, ends=tuple(ends), normal_rails=tuple(guides)) if guides else plan
 
 
 def _planar_patch(fn, edges, vertices, edge_faces, seed):
@@ -425,15 +503,10 @@ def _analyze_chain(mesh, fn, edge_ids, side, edge_faces, collapsed=()):
         start = fn.getPoint(vertex, om.MSpace.kWorld)
         starts.append((start.x, start.y, start.z))
         if previous_face is not None and previous_face == next_face:
-            polygon = fn.getPolygonVertices(previous_face)
-            centroid = om.MPoint()
-            for member in polygon:
-                centroid += fn.getPoint(member, om.MSpace.kWorld)
-            centroid /= len(polygon)
             rails.append(-1)
             targets.append(-1)
             guide_faces.append(previous_face)
-            boundary = _face_ray_boundary(fn, previous_face, vertex, centroid)
+            boundary = _clone_corner_boundary(fn, previous_face, vertex, start)
             ends.append((boundary.x, boundary.y, boundary.z))
             continue
         face_index = index if index < len(faces) else len(faces) - 1
@@ -463,10 +536,11 @@ def _analyze_chain(mesh, fn, edge_ids, side, edge_faces, collapsed=()):
                     raise SlideError("Выбранная грань не соединяет направляющие цепочки.")
             elif guide_faces[guide_index] != face:
                 raise SlideError("Внутренняя направляющая лежит в другой грани.")
-    return Plan(
+    plan = Plan(
         mesh, edges, vertices, tuple(faces), tuple(rails), tuple(targets),
         tuple(guide_faces), tuple(starts), tuple(ends), fn.numVertices, cyclic,
     )
+    return _planar_rail_guides(fn, plan, edge_faces)
 
 
 @lru_cache(maxsize=4096)
@@ -881,7 +955,7 @@ def apply(
     fractions, actual = _fractions(plan, amount, mode)
     points = None if clone else preview_points(plan, amount, mode)[0]
     inset = clone and _face_inset(plan)
-    seed = (0.25,) * len(plan.vertices) if mode == "uniform" else fractions
+    seed = (0.25,) * len(plan.vertices) if mode == "uniform" or plan.normal_rails else fractions
     insert_points = _insert_points(plan, seed) if clone and not inset else None
     if _undo:
         cmds.undoInfo(openChunk=True, chunkName="Clone Slide" if clone else "Slide Edges")
@@ -914,11 +988,11 @@ def apply(
                 if connected is not None:
                     new_edges = connected
                 _soften_new_edges(plan.mesh, new_edges, undoable=True)
-                if mode == "uniform":
-                    for vertex, point in zip(new_vertices, preview_points(plan, amount, mode)[0]):
-                        cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)
             _soften_vertex_edges(plan.mesh, plan.original_vertex_count, undoable=True)
             _harden_segments(plan.mesh, hard_segments, undoable=True)
+            if not inset and (mode == "uniform" or plan.normal_rails):
+                for vertex, point in zip(new_vertices, preview_points(plan, amount, mode)[0]):
+                    cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)
         else:
             for vertex, point in zip(plan.vertices, points):
                 cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)

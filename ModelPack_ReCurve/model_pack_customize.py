@@ -2,7 +2,6 @@
 
 from functools import partial
 import json
-import math
 from weakref import ref
 
 from maya import cmds
@@ -10,19 +9,12 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid
 
 from model_pack_bevel.session import without_undo
+import model_pack_pie as pie
 
 
 ORDER = "ModelPack_ToolOrder"
-MENU = "ModelPack_MarkingMenu"
-MENU_LABELS = "ModelPack_MarkingMenuLabels"
 BINDING = "ModelPack_MarkingMenuBinding"
 TOOL_MIME = "application/x-model-pack-tool"
-DIRECTIONS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
-RING_CELLS = ((0, 1), (0, 2), (1, 2), (2, 2), (2, 1), (2, 0), (1, 0), (0, 0))
-DEFAULT_MENU = dict(zip(DIRECTIONS, (
-    "Select", "Hard Edges", "Bevel", "Make Planar",
-    "Nonplanar HP", "Reset Tube", "Mirror Cut", "Control Curve",
-)))
 MENU_BINDING = dict(button=3, altModifier=True, ctrlModifier=True, shiftModifier=True)
 MODIFIERS = (("Ctrl", "ctrlModifier"), ("Shift", "shiftModifier"), ("Alt", "altModifier"))
 MOUSE_BUTTONS = (("ЛКМ", 1), ("СКМ", 2), ("ПКМ", 3))
@@ -51,112 +43,6 @@ def read_binding():
         return MENU_BINDING.copy()
     binding["button"] = saved["button"]
     return binding
-
-
-class MenuSlot(QtWidgets.QComboBox):
-    def __init__(self, customize):
-        super().__init__()
-        self.customize = customize
-        self.setAcceptDrops(True)
-
-    def dragEnterEvent(self, event):
-        self.accept_tool(event)
-
-    def dragMoveEvent(self, event):
-        self.accept_tool(event)
-
-    def dropEvent(self, event):
-        if self.accept_tool(event):
-            self.setCurrentIndex(self.findData(self.customize.drag_source))
-
-    def accept_tool(self, event):
-        label = self.customize.tool_from_drag(event)
-        if not label or self.findData(label) < 0:
-            return False
-        self.customize.preview(None)
-        event.setDropAction(QtCore.Qt.CopyAction)
-        event.accept()
-        return True
-
-
-class MarkingPopup(QtWidgets.QFrame):
-    def __init__(self, owner, entries, mouse_button):
-        flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
-        super().__init__(owner.window(), flags)
-        self.setAttribute(QtCore.Qt.WA_TranslucentBackground)
-        self.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
-        self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
-        self.setStyleSheet(owner.styleSheet())
-        self.mouse_button = mouse_button
-        self.entries = {}
-        ring = QtWidgets.QGridLayout(self)
-        ring.setContentsMargins(6, 6, 6, 6)
-        ring.setSpacing(8)
-        self.center = QtWidgets.QFrame(self)
-        self.center.setFixedSize(12, 12)
-        self.center.setStyleSheet("background: #3b3b3b; border: 1px solid #779786; border-radius: 6px;")
-        ring.addWidget(self.center, 1, 1, QtCore.Qt.AlignCenter)
-        for direction, (row, column) in zip(DIRECTIONS, RING_CELLS):
-            if direction not in entries:
-                continue
-            source, show_name = entries[direction]
-            button = type(source)(source.text() if show_name else "", self)
-            button.setObjectName("modelPackTool")
-            button.setProperty("toolIcon", source.property("toolIcon"))
-            button.setIcon(source.icon())
-            button.setIconSize(source.iconSize())
-            button.setToolTip(source.text())
-            button.setAccessibleName(source.text())
-            button.setCheckable(True)
-            button.setEnabled(source.isEnabled())
-            if not show_name:
-                button.setStyleSheet("QPushButton { min-height: 36px; max-height: 36px; padding: 0; }")
-            button.setFixedSize(max(38, button.sizeHint().width()) if show_name else 38, 34 if show_name else 38)
-            ring.addWidget(button, row, column, QtCore.Qt.AlignCenter)
-            self.entries[direction] = button, source
-
-    def open_at(self, point):
-        self.adjustSize()
-        screen = QtGui.QGuiApplication.screenAt(point) or self.screen()
-        bounds = screen.availableGeometry()
-        origin = point - self.center.geometry().center()
-        x = min(max(bounds.left(), origin.x()), bounds.right() - self.width() + 1)
-        y = min(max(bounds.top(), origin.y()), bounds.bottom() - self.height() + 1)
-        self.move(x, y)
-        self.gesture_origin = self.mapFromGlobal(point)
-        self.show()
-        self.raise_()
-        self.grabMouse()
-
-    def pick(self, point):
-        for direction, (button, _) in self.entries.items():
-            if button.isEnabled() and button.geometry().contains(point):
-                return direction
-        delta = point - self.gesture_origin
-        if delta.manhattanLength() < 22:
-            return None
-        direction = DIRECTIONS[round(math.atan2(delta.x(), -delta.y()) / (math.pi / 4)) % 8]
-        entry = self.entries.get(direction)
-        return direction if entry and entry[0].isEnabled() else None
-
-    def mouseMoveEvent(self, event):
-        selected = self.pick(event.position().toPoint())
-        for direction, (button, _) in self.entries.items():
-            button.setChecked(direction == selected)
-        event.accept()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == self.mouse_button:
-            direction = self.pick(event.position().toPoint())
-            self.close()
-            if direction:
-                QtCore.QTimer.singleShot(0, self.entries[direction][1].click)
-        event.accept()
-
-    def closeEvent(self, event):
-        if QtWidgets.QWidget.mouseGrabber() is self:
-            self.releaseMouse()
-        super().closeEvent(event)
 
 
 def post_custom_menu(owner_ref, menu, *_):
@@ -191,6 +77,7 @@ class Customization(QtCore.QObject):
         self.buttons = buttons
         self.groups = groups
         self.bodies = {body: name for name, (_, body) in window.tool_groups.items()}
+        pie.set_catalog(buttons, groups)
         self.press = None
         self.drag_source = None
         self.drop_position = None
@@ -421,21 +308,6 @@ class Customization(QtCore.QObject):
                 return True
         return False
 
-    def menu_layout(self):
-        saved = read_setting(MENU)
-        if not isinstance(saved, dict):
-            saved = DEFAULT_MENU
-        slots = {}
-        for direction in DIRECTIONS:
-            key = saved.get(direction)
-            slots[direction] = key if isinstance(key, str) and key in self.buttons else ""
-        return slots
-
-    def menu_labels(self):
-        saved = read_setting(MENU_LABELS)
-        return {direction: not isinstance(saved, dict) or saved.get(direction) is not False
-                for direction in DIRECTIONS}
-
     def edit_menu(self):
         if self.dialog is not None:
             self.dialog.show()
@@ -445,6 +317,8 @@ class Customization(QtCore.QObject):
         dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         dialog.finished.connect(self.editor_closed)
         dialog.setWindowTitle("Model Pack · Круговое меню")
+        dialog.setStyleSheet(self.window.styleSheet())
+        dialog.setFixedWidth(300)
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addWidget(QtWidgets.QLabel("Сочетание в 3D-виде"))
         binding_row = QtWidgets.QHBoxLayout()
@@ -461,57 +335,64 @@ class Customization(QtCore.QObject):
             mouse.addItem(text, value)
         mouse.setCurrentIndex(mouse.findData(self.binding["button"]))
         binding_row.addWidget(mouse)
-        layout.addWidget(QtWidgets.QLabel("Перетащите кнопку из Model Pack в нужное направление."))
-        ring = QtWidgets.QGridLayout()
-        layout.addLayout(ring)
-        captions = ("↑", "↗", "→", "↘", "↓", "↙", "←", "↖")
-        current = self.menu_layout()
-        labels = self.menu_labels()
-        fields = {}
-        name_fields = {}
-        for direction, caption, (row, column) in zip(DIRECTIONS, captions, RING_CELLS):
-            field = MenuSlot(self)
-            field.setAccessibleName(direction)
-            field.addItem("—", "")
-            for key, button in self.buttons.items():
-                field.addItem(button.icon(), button.text(), key)
-            field.setCurrentIndex(field.findData(current[direction]))
-            show_name = QtWidgets.QCheckBox("Подпись")
-            show_name.setAccessibleName(f"Подпись {direction}")
-            show_name.setChecked(labels[direction])
-            ring.addWidget(QtWidgets.QLabel(caption), row * 2, column)
-            slot = QtWidgets.QVBoxLayout()
-            slot.addWidget(field)
-            slot.addWidget(show_name)
-            ring.addLayout(slot, row * 2 + 1, column)
-            fields[direction] = field
-            name_fields[direction] = show_name
-        box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Apply |
-                                         QtWidgets.QDialogButtonBox.Close)
-        box.rejected.connect(dialog.reject)
-        layout.addWidget(box)
         status = QtWidgets.QLabel()
+        status.setWordWrap(True)
+        status.hide()
         layout.addWidget(status)
+
+        def fill(binding):
+            for key, check in modifiers.items():
+                check.setChecked(binding[key])
+            mouse.setCurrentIndex(mouse.findData(binding["button"]))
 
         def apply_settings():
             binding = {key: check.isChecked() for key, check in modifiers.items()}
             if not any(binding.values()):
                 status.setText("Выберите хотя бы один модификатор.")
+                status.show()
                 return
             binding["button"] = mouse.currentData()
-            write_setting(MENU, {direction: field.currentData() for direction, field in fields.items()})
-            write_setting(MENU_LABELS, {direction: field.isChecked()
-                                        for direction, field in name_fields.items()})
             if binding != self.binding:
                 self.delete_menus()
                 self.binding = binding
                 write_setting(BINDING, binding)
                 if not cmds.about(batch=True):
                     self.refresh_menus()
-            status.setText("Настройки сохранены.")
+            status.setText("Сочетание сохранено.")
+            status.show()
 
-        box.button(QtWidgets.QDialogButtonBox.Apply).clicked.connect(apply_settings)
-        dialog.adjustSize()
+        def restore_defaults():
+            # The layout is saved at once; the shortcut still waits for Apply.
+            fill(MENU_BINDING)
+            pie.publish(pie.default_layout(legacy=False))
+            status.setText("Нажмите «Применить сочетание», чтобы сохранить сочетание.")
+            status.show()
+
+        apply_button = QtWidgets.QPushButton("Применить сочетание")
+        apply_button.clicked.connect(apply_settings)
+        layout.addWidget(apply_button)
+        reset = QtWidgets.QPushButton("Восстановить по умолчанию")
+        reset.setToolTip("Вернуть сочетание и раскладку меню по умолчанию.")
+        reset.clicked.connect(restore_defaults)
+        layout.addWidget(reset)
+        editor = pie.InlinePieEditor(dialog)
+        layout.addWidget(editor)
+        editor.set_editing(True)
+        hint = QtWidgets.QLabel("Перетаскивайте пункты мышью. ПКМ — действия, двойной щелчок — "
+                                "переименовать. Изменения сохраняются сразу.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #92a3a6;")
+        layout.addWidget(hint)
+        def fit_editor():
+            # The canvas changes its fixed height and the hint wraps at this width;
+            # sizing from the unwrapped hint would squeeze the canvas and clip its "+".
+            layout.activate()
+            width = dialog.width()
+            dialog.resize(width, max(layout.totalHeightForWidth(width), layout.totalMinimumSize().height()))
+
+        dialog.setFixedWidth(max(300, layout.totalMinimumSize().width()))
+        dialog.adjust_popup_size = fit_editor
+        fit_editor()
         bounds = self.window.screen().availableGeometry()
         origin = self.window.mapToGlobal(QtCore.QPoint())
         x = origin.x() - dialog.width() - 8
@@ -578,14 +459,16 @@ class Customization(QtCore.QObject):
         QtCore.QTimer.singleShot(0, self, show)
 
     def open_popup(self, point, mouse_button):
-        labels = self.menu_labels()
-        entries = {direction: (self.buttons[key], labels[direction])
-                   for direction, key in self.menu_layout().items() if key}
-        if not entries:
+        if not pie.radial_entries() and not pie.layout()["items"]:
             return
         if self.popup is not None:
             self.popup.close()
-        popup = self.popup = MarkingPopup(self.window, entries, mouse_button)
+        import maya.OpenMayaUI as omui
+        from shiboken6 import wrapInstance
+        pointer = omui.MQtUtil.mainWindow()
+        parent = wrapInstance(int(pointer), QtWidgets.QWidget) if pointer else self.window.window()
+        popup = self.popup = pie.PiePopup(parent, mouse_button)
+        popup.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         popup.destroyed.connect(lambda: self.clear_popup(popup))
         popup.open_at(point)
 

@@ -58,13 +58,18 @@ def scan(path):
     return scores
 
 
-def world_surface(path):
+def world_mesh(path):
     # Bake world positions into private mesh data for Euclidean distances
     # under nonuniform scale and shear. Keep the data alive during queries.
     holder = om.MFnMeshData().create()
     copy = om.MFnMesh()
     geometry = copy.copy(path.node(), holder)
     om.MFnMesh(geometry).setPoints(om.MFnMesh(path).getPoints(om.MSpace.kWorld))
+    return holder, geometry
+
+
+def world_surface(path):
+    holder, geometry = world_mesh(path)
     surface = om.MMeshIntersector()
     surface.create(geometry, om.MMatrix())
     return holder, surface

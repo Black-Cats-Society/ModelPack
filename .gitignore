@@ -10,6 +10,7 @@ __pycache__/
 /.maya-preview/
 /.maya-tests/*
 !/.maya-tests/check_draft.py
+!/.maya-tests/check_lp_maker.py
 /.modelpack_updates/
 /repaired_scenes/
 /dist/
@@ -17,3 +18,4 @@ __pycache__/
 /ModelPack_0.1.0-beta/
 /ModelPack_ReCurve_0.1.*/
 /*.zip
+!/ModelPack_ReCurve/vendor/manifold/**/*.pyd

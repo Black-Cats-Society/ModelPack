@@ -1,4 +1,6 @@
 """Exercise two persistent Control Curves with Blend and zero influence."""
+import json
+import math
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -45,7 +47,7 @@ def run(normal_locks, linear=False):
         for i in range(2):
             shape = editor.curves.item(i).data(QtCore.Qt.UserRole)[2]
             curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
-            assert (curve.degree, curve.numCVs) == ((1, 2) if linear else (3, 4))
+            assert (curve.degree, curve.numCVs) == ((1, 2) if linear else (2, 3))
         minimum = 2 if linear else 3
         assert editor.cv_count.minimum() == minimum
         editor.cv_count.setValue(5)
@@ -107,6 +109,72 @@ def run(normal_locks, linear=False):
         app.processEvents()
 
 
+def check_selected_curves_influence():
+    cmds.file(new=True, force=True)
+    cmds.optionVar(intValue=(CURVE_TYPE_OPTION, 0))
+    mesh = cmds.polyPlane(width=8, height=8, subdivisionsX=8, subdivisionsY=8)[0]
+    fn = host.ENGINE.mesh(mesh)
+    original = fn.getPoints()
+    edges = [i for i in range(fn.numEdges)
+             if any(all(abs(original[v].z - z) < 1e-6
+                        for v in fn.getEdgeVertices(i)) for z in (-2, 2))]
+    cmds.select([f'{mesh}.e[{i}]' for i in edges])
+    window = tube_resection.ModelPackToolbox(parent=None)
+    view = QtWidgets.QWidget()
+    window.show()
+    try:
+        with patch.object(host, 'resolve_view', return_value=view):
+            window.control_curve_button.click()
+            host.ENGINE.run_idle()
+            app.processEvents()
+        editor = window._control_curve_editor
+        guides = [editor.curves.item(i).data(QtCore.Qt.UserRole) for i in range(2)]
+        for node, index, shape in guides:
+            cmds.move(0, 2, 0, shape + '.cv[1]', relative=True, objectSpace=True)
+        cmds.select([shape + '.cv[1]' for _, _, shape in guides])
+        app.processEvents()
+        assert len(editor.curves.selectedItems()) == 2
+        neighbors = [next(i for i, point in enumerate(original) if point.x == 0 and point.z == z)
+                     for z in (-1, 1)]
+
+        def heights():
+            points = host.ENGINE.mesh(mesh).getPoints()
+            return [points[i].y for i in neighbors]
+
+        assert max(map(abs, heights())) < 1e-6
+        for mode, field, extent in ((0, editor.distance, 2.5), (1, editor.edges, 2),
+                                    (2, editor.percent, 90)):
+            editor.mode.setCurrentIndex(mode)
+            field.setValue(extent)
+            linear = heights()
+            assert min(linear) > .1, (mode, linear, editor.status.text())
+            editor.profile.setCurrentIndex(2)
+            assert all(after - before > .05 for before, after in zip(linear, heights()))
+            editor.profile.setCurrentIndex(0)
+            field.setValue(0)
+            assert max(map(abs, heights())) < 1e-6, (mode, heights())
+        for node, index, _ in guides:
+            settings = json.loads(cmds.getAttr(node + '.binding'))['guides'][str(index)]
+            assert settings['influence']['percent'] == 0
+        # Typing the displayed value can still change another selected curve.
+        cmds.select(guides[1][2] + '.cv[1]')
+        app.processEvents()
+        editor.percent.setValue(90)
+        assert max(heights()) > .1
+        cmds.select([shape + '.cv[1]' for _, _, shape in guides])
+        app.processEvents()
+        assert editor.percent.value() == 0
+        editor.percent.lineEdit().textEdited.emit('0')
+        editor.percent.editingFinished.emit()
+        assert max(map(abs, heights())) < 1e-6
+        editor.finish(False)
+        print('PASS smooth multi-curve influence on neighboring vertices', flush=True)
+    finally:
+        window.close()
+        view.close()
+        app.processEvents()
+
+
 def check_closed_curve():
     cmds.file(new=True, force=True)
     cmds.optionVar(intValue=(CURVE_TYPE_OPTION, 1))
@@ -126,7 +194,55 @@ def check_closed_curve():
         curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
         assert (curve.form, curve.degree, curve.numCVs - curve.degree) == (curve.kPeriodic, 1, 3)
         assert editor.cv_count.minimum() == 3
+        editor.cv_count.setValue(7)
+        app.processEvents()
+        curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+        assert (curve.form, curve.degree, curve.numCVs - curve.degree) == (curve.kPeriodic, 1, 7)
         editor.finish(False)
+    finally:
+        window.close()
+        view.close()
+        app.processEvents()
+
+
+def check_refit_follows_bent_edges(linear):
+    cmds.file(new=True, force=True)
+    cmds.optionVar(intValue=(CURVE_TYPE_OPTION, int(linear)))
+    mesh = cmds.polyPlane(width=8, height=2, subdivisionsX=16, subdivisionsY=2)[0]
+    fn = host.ENGINE.mesh(mesh)
+    points = fn.getPoints()
+    edges = [edge for edge in range(fn.numEdges)
+             if all(abs(points[v].z) < 1e-6 for v in fn.getEdgeVertices(edge))]
+    for vertex, point in enumerate(points):
+        y = 2 * math.sin((point.x + 4) * math.pi / 8)
+        cmds.move(0, y, 0, f'{mesh}.vtx[{vertex}]', relative=True, objectSpace=True)
+    original = host.ENGINE.mesh(mesh).getPoints()
+    cmds.select([f'{mesh}.e[{edge}]' for edge in edges])
+    window = tube_resection.ModelPackToolbox(parent=None)
+    view = QtWidgets.QWidget()
+    window.show()
+    try:
+        with patch.object(host, 'resolve_view', return_value=view):
+            window.control_curve_button.click()
+            host.ENGINE.run_idle()
+            app.processEvents()
+        editor = window._control_curve_editor
+        shape = editor.active[2]
+        uuid = cmds.ls(shape, uuid=True)[0]
+        curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+        assert (curve.degree, curve.numCVs) == ((1, 2) if linear else (2, 3))
+        if linear:
+            assert max(abs(point.y) for point in curve.cvPositions()) < 1e-5
+        editor.cv_count.setValue(9)
+        app.processEvents()
+        curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
+        assert curve.numCVs == 9 and cmds.ls(shape, uuid=True)[0] == uuid
+        start, end = curve.knotDomain
+        assert curve.getPointAtParam((start + end) / 2).y > 1.9
+        actual = host.ENGINE.mesh(mesh).getPoints()
+        assert max((a - b).length() for a, b in zip(original, actual)) < 2e-5
+        editor.finish(False)
+        print('PASS refit follows bent edges, linear:', linear, flush=True)
     finally:
         window.close()
         view.close()
@@ -185,9 +301,12 @@ def check_apply_choices():
 
 try:
     run(False)
+    check_selected_curves_influence()
     run(True)
     run(True, linear=True)
     check_closed_curve()
+    check_refit_follows_bent_edges(True)
+    check_refit_follows_bent_edges(False)
     check_apply_choices()
 finally:
     maya.standalone.uninitialize()

@@ -49,6 +49,7 @@ from model_pack_linear_shift import ui as linear_shift_ui
 import model_pack_hard_edges as hard_edges
 import model_pack_nonplanar_hp
 import model_pack_retop
+import model_pack_lp_maker
 import model_pack_surface_fit_ui
 import model_pack_recurve
 import model_pack_curve_mesh
@@ -80,7 +81,7 @@ WINDOW_FLOATING = "floating"
 
 def get_maya_main_window():
     for widget in QtWidgets.QApplication.topLevelWidgets():
-        if widget.objectName() == 'MayaWindow':
+        if QtCore.QObject.objectName(widget) == 'MayaWindow':
             return widget
     return None
 
@@ -1215,6 +1216,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         buttons_data = [
             ("Combine", "combine.png", self.tool_combine, None),
             ("Separate", "Separate.png", self.tool_separate, None),
+            ("Boolean", None, self.show_boolean_menu, None),
             ("Extract Faces", "extract_faces.png", self.tool_extract_faces, None),
             ("Detach Faces", "detach_faces.png", self.tool_detach_faces, None),
             ("Mirror Cut", "mirror.png", self.tool_mirror, None),
@@ -1249,6 +1251,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
             ("Nonplanar HP", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
             ("Retop", None, lambda: model_pack_retop.toggle(self), None),
+            ("LP Maker", None, lambda: model_pack_lp_maker.toggle(self), None),
         ]
         positions = [(i // 2, i % 2) for i in range(len(buttons_data))]
 
@@ -1263,6 +1266,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                     btn.setIconSize(QtCore.QSize(30, 30) if label in ("Clone Slide", "Slide Bevel")
                                     else QtCore.QSize(24, 24))
             btn.clicked.connect(lambda checked=False,command=cmd,name=label:self._run_tool(name,command))
+            if label == "Boolean":
+                self.boolean_button = btn
+                btn.setToolTip("Выбрать Union или Difference. Для Difference выделите сначала базу, затем резаки.")
             if label in ('Mirror Cut','Mirror Dup','Reset Tube'):btn.setCheckable(True)
             if label == 'Fast Draft':
                 self.fast_draft_button = btn;btn.setCheckable(True)
@@ -1352,6 +1358,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if label == "Nonplanar HP":
                 self.nonplanar_hp_button = btn
                 btn.setCheckable(True)
+            if label == "LP Maker":
+                self.lp_maker_button = btn
+                btn.setCheckable(True)
+                btn.setToolTip("Автоматический LP: слияние плоских граней и сокращение "
+                               "с проверкой отклонения и площади силуэта.")
             if label == "Clean History":
                 btn.setObjectName("modelPackCleanHistory")
                 btn.setIcon(QtGui.QIcon(":/clearHistory.png"))
@@ -1510,7 +1521,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         group_tools(self, buttons_data)
 
     def _run_tool(self, name, command):
-        if name in ('Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'Select', 'Retop'):return command()
+        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -1550,6 +1561,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 ('curve_mesh', lambda: model_pack_curve_mesh.close(self)),
                 (model_pack_nonplanar_hp.TOOL_KIND, lambda: model_pack_nonplanar_hp.close(self)),
                 (model_pack_retop.KIND, lambda: model_pack_retop.close(self)),
+                (model_pack_lp_maker.TOOL_KIND, lambda: model_pack_lp_maker.close(self)),
                 (self._edit_kind or 'edit_panel', lambda: self._close_edit_panel(interrupted=interrupted)),
                 ('hard_edges', self._clear_hard_edges),
                 ('bevel', lambda: self._stop_gesture_bevel(interrupted)),
@@ -1634,65 +1646,26 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     # TOOLS — Model Pack
     # ------------------------------------------------------------------ #
     def tool_combine(self):
-        sel = cmds.ls(sl=True, l=True)
-        if not sel or len(sel) < 2:
-            cmds.warning("Select at least two objects to combine.")
-            return
-        first_obj_name = sel[0].split('|')[-1]
-        target_parent = self.get_parent(sel[0])
-        completed = False
-        cmds.undoInfo(openChunk=True, chunkName="ModelPack_Combine")
+        from model_pack_repeat_tools import combine
         try:
-            combined = cmds.polyUnite(sel, ch=True)[0]
-            cmds.delete(combined, ch=True)
-            combined = cmds.rename(combined, f"{first_obj_name}_Combined")
-            if target_parent:
-                combined = cmds.parent(combined, target_parent)[0]
-            cmds.select(combined, r=True)
-            completed = True
+            combined = combine()
         except Exception as e:
             cmds.warning(f"Combine failed: {e}")
-        finally:
-            cmds.undoInfo(closeChunk=True)
-        if completed:
+            return
+        if combined:
             from model_pack_repeat import remember
-            from model_pack_repeat_tools import combine as repeat_combine
-            remember("Combine", repeat_combine)
+            remember("Combine", combine)
 
     def tool_separate(self):
-        sel = cmds.ls(sl=True, l=True)
-        if not sel:
-            cmds.warning("Select an object to separate.")
-            return
-        completed = False
-        cmds.undoInfo(openChunk=True, chunkName="ModelPack_Separate")
+        from model_pack_repeat_tools import separate
         try:
-            final_selection = []
-            for obj in sel:
-                base_name = obj.split('|')[-1]
-                target_parent = self.get_parent(obj)
-                cmds.polySeparate(obj, ch=True)
-                cmds.delete(ch=True)
-                parts = cmds.ls(sl=True, l=True)
-                for i, part in enumerate(parts):
-                    new_name = cmds.rename(part, f"{base_name}_Part{i+1}")
-                    if target_parent:
-                        new_name = cmds.parent(new_name, target_parent)[0]
-                    else:
-                        if self.get_parent(new_name):
-                            new_name = cmds.parent(new_name, world=True)[0]
-                    final_selection.append(new_name)
-            if final_selection:
-                cmds.select(final_selection, r=True)
-                completed = True
+            parts = separate()
         except Exception as e:
             cmds.warning(f"Separate failed: {e}")
-        finally:
-            cmds.undoInfo(closeChunk=True)
-        if completed:
+            return
+        if parts:
             from model_pack_repeat import remember
-            from model_pack_repeat_tools import separate as repeat_separate
-            remember("Separate", repeat_separate)
+            remember("Separate", separate)
 
     def tool_extract_faces(self):
         faces = cmds.filterExpand(sm=34)
@@ -2443,6 +2416,28 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def tool_auto_merge(self):
         self._auto_merge.set_enabled(self.auto_merge_button.isChecked())
 
+    def show_boolean_menu(self):
+        from model_pack_tool_icons import icon
+
+        button = self.boolean_button
+        menu = QtWidgets.QMenu(button)
+        menu.setObjectName("modelPackBooleanMenu")
+        for operation in ("union", "difference"):
+            label = operation.title()
+            action = menu.addAction(icon(f"Boolean {label}"), label)
+            action.setData(operation)
+        try:
+            action = menu.exec(button.mapToGlobal(QtCore.QPoint(0, button.height())))
+            if action is not None:
+                self.tool_boolean(action.data())
+        finally:
+            menu.deleteLater()
+
+    def tool_boolean(self, operation):
+        import model_pack_boolean
+        self._prepare_tool(None)
+        return model_pack_boolean.run(operation)
+
     def _auto_merge_menu(self):
         menu=QtWidgets.QMenu(self);widget=QtWidgets.QWidget(menu)
         row=QtWidgets.QHBoxLayout(widget);row.setContentsMargins(10,5,10,5)
@@ -2651,13 +2646,13 @@ def close_toolbox():
     """Close embedded panels before deleting/reloading their Python classes."""
     from shiboken6 import isValid
     for widget in QtWidgets.QApplication.allWidgets():
-        if isValid(widget) and widget.objectName() == WORKSPACE_WINDOW_NAME:
+        if isValid(widget) and QtCore.QObject.objectName(widget) == WORKSPACE_WINDOW_NAME:
             widget.close()
     if cmds.workspaceControl(DOCK_NAME, exists=True):
         cmds.deleteUI(DOCK_NAME)
     # Older builds could orphan these top-level windows if closeEvent raised.
     for widget in QtWidgets.QApplication.topLevelWidgets():
-        if isValid(widget) and widget.objectName() in (
+        if isValid(widget) and QtCore.QObject.objectName(widget) in (
                 'modelPackRetopPalette', 'modelPackSelectionPalette'):
             dispose_tool_palette(widget)
 
@@ -2665,7 +2660,7 @@ def close_toolbox():
 def close_docked_toolbox():
     from shiboken6 import isValid
     for panel in QtWidgets.QApplication.allWidgets():
-        if (isValid(panel) and panel.objectName() == WORKSPACE_WINDOW_NAME
+        if (isValid(panel) and QtCore.QObject.objectName(panel) == WORKSPACE_WINDOW_NAME
                 and getattr(panel, "_dock_scroll", None) is not None):
             panel.close()
 
@@ -2774,6 +2769,8 @@ def _show_toolbox_window(panel):
 
 
 def launch_toolbox():
+    from shiboken6 import isValid
+
     close_toolbox()
     model_pack_extrudex.shutdown()
     model_pack_fast_draft.shutdown()
@@ -2791,7 +2788,7 @@ def launch_toolbox():
     elif cmds.window(WORKSPACE_WINDOW_NAME, exists=True):
         cmds.deleteUI(WORKSPACE_WINDOW_NAME)
     for widget in QtWidgets.QApplication.topLevelWidgets():
-        if widget.objectName() == WORKSPACE_WINDOW_NAME:
+        if isValid(widget) and QtCore.QObject.objectName(widget) == WORKSPACE_WINDOW_NAME:
             widget.close()
             widget.deleteLater()
     import model_pack_mirror_session
@@ -2803,7 +2800,7 @@ def launch_toolbox():
     linear_shift_ui.shutdown()
     for name in ("model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session","model_pack_bevel.unbevel_regions","model_pack_bevel.unbevel_triangles","model_pack_bevel.unbevel_faces","model_pack_bevel.search_cache","model_pack_bevel.unbevel","model_pack_bevel.bevel_detection","model_pack_bevel.seeded_detection",
                  "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
-                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop","model_pack_tool_icons","model_pack_customize","model_pack_release_check",
+                 "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop","model_pack_lp_profile","model_pack_lp_radial","model_pack_lp_shading","model_pack_lp_join","model_pack_lp_core","model_pack_lp_maker","model_pack_tool_icons","model_pack_pie","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
                  "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):

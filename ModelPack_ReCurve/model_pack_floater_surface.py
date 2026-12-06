@@ -1,7 +1,7 @@
 """A quad groove following a mesh, including the normal field of its skirts."""
 import math
 from maya.api import OpenMaya as om
-from model_pack_floater_geometry import OffsetError,skirt_support
+from model_pack_floater_geometry import OffsetError,simplify,skirt_support
 
 
 class Surface:
@@ -170,10 +170,10 @@ class Surface:
                 for edge in shared:
                     i,j=self.fn.getEdgeVertices(edge);p,q=self.points[i],self.points[j];vector=q-p;squared=vector*vector
                     point=p+vector*max(0.,min(1.,((sample[0]-p)*vector)/squared)) if squared else p
-                    candidates.append(((point-sample[0]).length(),point,vector))
-                distance,point,edge_direction=min(candidates,key=lambda item:item[0])
+                    candidates.append(((point-sample[0]).length(),point))
+                distance,point=min(candidates,key=lambda item:item[0])
                 if distance<=max(length*.01,epsilon*10) and low+1e-6<t<high-1e-6:
-                    normal=self.closest(point)[1];result.append((t,point,normal,a+(b-a)*t,edge_direction))
+                    normal=self.closest(point)[1];result.append((t,point,normal,a+(b-a)*t))
                 return
             if depth>=18 or (high-low)*length<=epsilon*4:return
             visit(low,middle,left,center,depth+1);visit(middle,high,center,right,depth+1)
@@ -236,6 +236,67 @@ def _simple(points,closed,epsilon):
     return True
 
 
+def _surface_grid(rows,laterals,traces,bends,anchors,limits,surface,width,height,epsilon,reverse):
+    half=width*.5;outer=anchors[-1]
+    profiles=[]
+    for negative,positive in limits:
+        sides=[]
+        for limit in (negative,positive):
+            if outer>half:
+                # Leave space for distinct lip, support and outer loops.
+                lip_scale=min(1.,limit/(half+(outer-half)*.02))
+                skirt_scale=(limit-half*lip_scale)/(outer-half)
+            else:
+                lip_scale=skirt_scale=limit/outer
+            sides.append((lip_scale,skirt_scale))
+        profiles.append(sides)
+
+    def nominal(distance,profile):
+        lip_scale,skirt_scale=profile[int(distance>=0)]
+        magnitude=abs(distance)/lip_scale
+        if magnitude>half:
+            magnitude=half+(abs(distance)-half*lip_scale)/skirt_scale
+        return math.copysign(magnitude,distance)
+
+    # Match the physical bends across rows without retaining triangulation
+    # diagonals. Distances here use the uncompressed profile for UVs and height.
+    row_distances=[[anchors[0]] for _ in rows]
+    bend_distances=[[nominal(d,profile) for d in row_bends]
+                    for row_bends,profile in zip(bends,profiles)]
+    for a,b in zip(anchors,anchors[1:]):
+        sections=[[a]+[d for d in bends if a+epsilon<d<b-epsilon]+[b] for bends in bend_distances]
+        divisions=max(len(section)-1 for section in sections)
+        if divisions>32:raise OffsetError('Floater: юбка слишком велика для кривизны поверхности.')
+        for distances,section in zip(row_distances,sections):
+            while len(section)<divisions+1:
+                i=max(range(len(section)-1),key=lambda j:section[j+1]-section[j])
+                section.insert(i+1,(section[i]+section[i+1])*.5)
+            distances.extend(section[1:])
+
+    clearance=max(width*1e-5,1e-7)
+    direction=-1 if reverse else 1
+    vertices=[];normals=[]
+    for row,lateral,trace,distances,profile in zip(rows,laterals,traces,row_distances,profiles):
+        segment=0
+        for distance in distances:
+            lip_scale,skirt_scale=profile[int(distance>=0)]
+            magnitude=abs(distance)
+            travel=min(magnitude,half)*lip_scale+max(0.,magnitude-half)*skirt_scale
+            travel=math.copysign(travel,distance)
+            while segment<len(trace)-2 and travel>trace[segment+1][0]+epsilon:segment+=1
+            a,p,_=trace[segment];b,q,_=trace[segment+1]
+            t=max(0.,min(1.,(travel-a)/(b-a))) if b>a else 0.
+            base=p+(q-p)*t
+            n=surface.closest(base)[1]
+            if n*row[1]<.1:raise OffsetError('Floater: ширина или юбка переходит на другую сторону меша.')
+            h=height*.5*(1-math.cos(math.tau*distance/width)) if magnitude<half else height
+            slope=height*math.pi/width*math.sin(math.tau*distance/width) if magnitude<half else 0.
+            side=(lateral-n*(lateral*n)).normal()
+            vertices.append(base+n*((h+clearance)*direction))
+            normals.append((n*direction-side*(slope/(lateral.length()*lip_scale))).normal())
+    return vertices,normals,row_distances
+
+
 def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False):
     if not all(math.isfinite(v) for v in (width,height,skirt)) or width<=0 or min(height,skirt)<0:
         raise ValueError('Floater: неверные размеры.')
@@ -246,7 +307,7 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
     if closed:
         tolerance=max(max(abs(p[k]) for p in points for k in range(3))*2e-7,1e-7)
         vertices=surface.fn.getPoints()
-        from model_pack_floater_geometry import build as cap_profile,sampling_tolerance,simplify
+        from model_pack_floater_geometry import build as cap_profile,sampling_tolerance
         path_tolerance=sampling_tolerance(points,width)
         for face in range(surface.fn.numPolygons):
             ring=[vertices[i] for i in surface.fn.getPolygonVertices(face)]
@@ -263,20 +324,29 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
                 return cap_profile(points,closed,width,height,skirt,surface.fn.getPolygonNormal(face)*(-1 if reverse else 1))
     span=max(max(p[k] for p in points)-min(p[k] for p in points) for k in range(3));epsilon=max(span*1e-8,1e-8)
     rows=[];projected=[surface.detail(p) for p in points]
+    # Source stations define the outline. Insert support stations only when
+    # omitting them would visibly change the projected segment.
+    path_tolerance=max(width*.1,span*1e-7,1e-7)
+    profile_tolerance=max(width*.025,span*1e-7,1e-7)
     def refine(a,b,pa,pb,depth=0):
         middle=a+(b-a)*.5;pm=surface.detail(middle);vector=pb[0]-pa[0];squared=vector*vector
         nearest=pa[0]+vector*max(0.,min(1.,((pm[0]-pa[0])*vector)/squared)) if squared else pa[0]
-        if (pm[0]-nearest).length()<=max(width*.01,span*1e-6,1e-7) or depth>=12:
-            rows.append((*pa[:2],a,None));return
-        refine(a,middle,pa,pm,depth+1);refine(middle,b,pm,pb,depth+1)
+        if (pm[0]-nearest).length()<=path_tolerance or depth>=12:
+            return [(*pa[:2],a)]
+        return refine(a,middle,pa,pm,depth+1)+refine(middle,b,pm,pb,depth+1)
     for i in range(len(points) if closed else len(points)-1):
         nxt=(i+1)%len(points)
-        if _fallback:refine(points[i],points[nxt],projected[i],projected[nxt])
+        a,b=points[i],points[nxt]
+        pa,pb=projected[i],projected[nxt]
+        if _fallback:segment=refine(a,b,pa,pb)
         else:
-            rows.append((*projected[i][:2],points[i],None))
-            rows.extend((p,n,source,edge) for t,p,n,source,edge in surface.breaks(points[i],points[nxt],projected[i],projected[nxt]))
+            segment=[(*pa[:2],a)]
+            segment.extend((p,n,source) for _,p,n,source in surface.breaks(a,b,pa,pb))
+        centers=[row[0] for row in segment]+[pb[0]]
+        kept={id(p) for p in simplify(centers,False,path_tolerance)}
+        rows.extend(row for row in segment if id(row[0]) in kept)
         if len(rows)>4096:raise ValueError('Floater: кривая пересекает слишком много граней поверхности.')
-    if not closed:rows.append((*projected[-1][:2],points[-1],None))
+    if not closed:rows.append((*projected[-1][:2],points[-1]))
     compact=[]
     for row in rows:
         if not compact or (row[0]-compact[-1][0]).length()>epsilon*10:compact.append(row)
@@ -284,7 +354,7 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
     if count<(3 if closed else 2):raise ValueError('Floater: проекция кривой на меш имеет нулевой размер.')
     if not _simple([row[0] for row in rows],closed,epsilon):raise ValueError('Floater: проекция кривой на меш пересекает сама себя.')
     laterals=[]
-    for i,(point,normal,source,edge) in enumerate(rows):
+    for i,(_,normal,source) in enumerate(rows):
         directions=[]
         if closed or i>0:directions.append(source-rows[(i-1)%count][2])
         if closed or i<count-1:directions.append(rows[(i+1)%count][2]-source)
@@ -299,61 +369,58 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
     if skirt>epsilon:
         support=skirt_support(width,skirt)
         anchors=[-half-skirt,-half-support]+anchors+[half+support,half+skirt]
-    traces=[]
-    for (point,normal,_,_),lateral in zip(rows,laterals):
-        length=lateral.length();sides=[]
+    traces=[];bends=[]
+    for (point,_,_),lateral in zip(rows,laterals):
+        length=lateral.length();sides=[];row_bends=[]
         for sign in (-1.,1.):
             trace=surface.walk(point,lateral*sign,anchors[-1]*length)
-            trace=_compact_trace(trace,max(width*.001,span*1e-7,1e-7),[abs(a)*length for a in anchors if a*sign>0])
+            stops=[abs(a)*length for a in anchors if a*sign>0]
+            geometric_stops={d for d,_,_ in trace}
+            trace=_compact_trace(trace,profile_tolerance,stops)
+            row_bends.extend(sign*d/length for d,_,_ in trace[1:-1] if d in geometric_stops)
             sides.append([(sign*d/length,p,n) for d,p,n in trace])
         traces.append(list(reversed(sides[0]))+sides[1][1:])
-    def at(trace,distance):
-        for (a,p,n),(b,q,m) in zip(trace,trace[1:]):
-            if distance<=b+epsilon:
-                t=max(0.,min(1.,(distance-a)/(b-a))) if b>a else 0.
-                point=p+(q-p)*t
-                return point,surface.closest(point)[1]
-        return trace[-1][1:]
-    # Each row walks across the actual support faces. Match the minimal
-    # number of physical bends per band without inserting triangle diagonals.
-    row_distances=[[anchors[0]] for _ in rows]
-    for a,b in zip(anchors,anchors[1:]):
-        sections=[[a]+[d for d,p,n in trace if a+epsilon<d<b-epsilon]+[b] for trace in traces]
-        divisions=max(len(section)-1 for section in sections)
-        if divisions>32:raise OffsetError('Floater: юбка слишком велика для кривизны поверхности.')
-        for distances,section in zip(row_distances,sections):
-            while len(section)<divisions+1:
-                i=max(range(len(section)-1),key=lambda j:section[j+1]-section[j]);section.insert(i+1,(section[i]+section[i+1])*.5)
-            distances.extend(section[1:])
-    columns=len(row_distances[0]);vertices=[];normals=[];clearance=max(width*1e-5,1e-7)
-    for i,((point,normal,_,_),lateral) in enumerate(zip(rows,laterals)):
-        for distance in row_distances[i]:
-            base,n=at(traces[i],distance)
-            if n*normal<.1:raise OffsetError('Floater: ширина или юбка переходит на другую сторону меша.')
-            h=height*.5*(1-math.cos(math.tau*distance/width)) if abs(distance)<half else height
-            slope=height*math.pi/width*math.sin(math.tau*distance/width) if abs(distance)<half else 0.
-            side=(lateral-n*(lateral*n)).normal()
-            vertices.append(base+n*((h+clearance)*(-1 if reverse else 1)));normals.append((n*(-1 if reverse else 1)-side*(slope/lateral.length())).normal())
-    # Check every quad, not just the outer rails: a folded interior strip
-    # would still have four indices but is not a usable quad skirt.
-    for i in range(count if closed else count-1):
-        nxt=(i+1)%count
-        for j in range(columns-1):
-            ids=[i*columns+j,nxt*columns+j,nxt*columns+j+1,i*columns+j+1]
-            if reverse:ids.reverse()
-            p,q,r,s=[vertices[k] for k in ids];a=(q-p)^(r-p);b=(r-p)^(s-p)
-            n=sum((normals[k] for k in ids),om.MVector())
-            if a*b<=0 or min(a*n,b*n)<=0:
-                if not _fallback:return build(points,closed,width,height,skirt,surface,True,reverse=reverse)
-                raise OffsetError('Floater: ширина или юбка складывает квады на этом изгибе.')
-    # Reject folded strips, including a width which overtakes a tight bend.
-    for j in (0,columns-1):
-        ring=[vertices[i*columns+j] for i in range(count)]
+        bends.append(sorted(row_bends))
+    # Keep the groove anchors where possible. First shorten the skirt on
+    # the affected side, then compress the groove only if the lip also folds.
+    outer=anchors[-1]
+    limits=[[outer,outer] for _ in rows]
+    for _ in range(13):
+        vertices,normals,row_distances=_surface_grid(
+            rows,laterals,traces,bends,anchors,limits,surface,width,height,epsilon,reverse)
+        columns=len(row_distances[0])
+        center=row_distances[0].index(0.)
+        repairs={}
         for i in range(count if closed else count-1):
             nxt=(i+1)%count
-            if (ring[nxt]-ring[i])*(rows[nxt][0]-rows[i][0])<=epsilon*epsilon:
-                if not _fallback:return build(points,closed,width,height,skirt,surface,True,reverse=reverse)
-                raise OffsetError('Floater: ширина или юбка слишком велики для этого изгиба.')
+            for j in range(columns-1):
+                ids=[i*columns+j,nxt*columns+j,nxt*columns+j+1,i*columns+j+1]
+                if reverse:ids.reverse()
+                p,q,r,s=[vertices[k] for k in ids]
+                a=(q-p)^(r-p);b=(r-p)^(s-p)
+                n=sum((normals[k] for k in ids),om.MVector())
+                if a*b>0 and min(a*n,b*n)>0:continue
+                side=int(j>=center)
+                in_groove=min(abs(row_distances[0][j]),abs(row_distances[0][j+1]))<half
+                for row in (i,nxt):
+                    key=row,side
+                    repairs[key]=repairs.get(key,False) or in_groove
+            for side,j in enumerate((0,columns-1)):
+                if (vertices[nxt*columns+j]-vertices[i*columns+j])*(rows[nxt][0]-rows[i][0])<=epsilon*epsilon:
+                    for row in (i,nxt):
+                        repairs.setdefault((row,side),False)
+        if not repairs:break
+        for (row,side),in_groove in repairs.items():
+            limit=limits[row][side]
+            if not in_groove and limit>half+epsilon*10:
+                limits[row][side]=max(half,limit*.85)
+            else:
+                limits[row][side]=min(half,limit)*.85
+    else:
+        if not _fallback:return build(points,closed,width,height,skirt,surface,True,reverse=reverse)
+        raise OffsetError('Floater: ширина или юбка складывает квады на этом изгибе.')
+    for j in (0,columns-1):
+        ring=[vertices[i*columns+j] for i in range(count)]
         if not _simple(ring,closed,epsilon):
             if not _fallback:return build(points,closed,width,height,skirt,surface,True,reverse=reverse)
             raise OffsetError('Floater: юбка пересекает сама себя.')

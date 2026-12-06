@@ -1412,9 +1412,17 @@ class _PlanGeometry:
             ends = (tuple(center)[:3],) * len(starts)
         else:
             ends = []
+            normal_rails = dict(plan.normal_rails)
             for index,(vertex, target, face) in enumerate(zip(plan.vertices, plan.targets, plan.guide_faces)):
                 if target >= 0:
-                    ends.append(tuple(points[target])[:3])
+                    end = points[target]
+                    if index in normal_rails:
+                        origin = points[vertex]
+                        direction = om.MVector(*normal_rails[index])
+                        span = min(math.dist(plan.starts[index], plan.ends[index]),
+                                   (end - origin) * direction)
+                        end = origin + direction * max(span, _EPS)
+                    ends.append(tuple(end)[:3])
                     continue
                 polygon, normal = self.guides[face]
                 origin = points[vertex]
@@ -1425,9 +1433,7 @@ class _PlanGeometry:
                     if index<len(plan.vertices)-1 or plan.cyclic:
                         following=(points[plan.vertices[(index+1)%len(plan.vertices)]]-origin).normal();direction+=normal^following
                 else:
-                    center=om.MPoint()
-                    for member in polygon:center+=points[member]
-                    direction=center/len(polygon)-origin
+                    direction = (om.MPoint(*plan.ends[index]) - om.MPoint(*plan.starts[index])).normal()
                 intersections = []
                 for index, first in enumerate(polygon):
                     second = polygon[(index + 1) % len(polygon)]
@@ -1597,7 +1603,8 @@ class LiveMultiple:
             self._merged|=joined
             cmds.select([f'{self.mesh}.e[{e}]' for e in self.new_edges],replace=True)
         if building or self.new_edges != previous_edges:
-            _soften_vertex_edges(self.mesh, self.original_vertex_count, self._undoable)
+            if self.bevel:
+                _soften_vertex_edges(self.mesh, self.original_vertex_count, self._undoable)
             _harden_segments(self.mesh, self.hard_segments, self._undoable)
         self.actual = self.stages[-1][0].actual if self.bevel else outer
         return self.actual

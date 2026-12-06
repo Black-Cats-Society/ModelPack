@@ -44,9 +44,11 @@ def launch():
     if old_toolbox is not None and hasattr(old_toolbox, 'close_toolbox'):
         old_toolbox.close_toolbox()
     if old_toolbox is not None:
-        from PySide6 import QtWidgets
+        from PySide6 import QtCore, QtWidgets
+        from shiboken6 import isValid
         for widget in QtWidgets.QApplication.topLevelWidgets():
-            if widget.objectName()==old_toolbox.WORKSPACE_WINDOW_NAME:widget.close()
+            if isValid(widget) and QtCore.QObject.objectName(widget)==old_toolbox.WORKSPACE_WINDOW_NAME:
+                widget.close()
     old_recurve = sys.modules.get('model_pack_recurve')
     if old_recurve is not None and 'recurve' in sys.modules:
         # A canonical path and an unchanged build label do not mean Python is
@@ -70,8 +72,13 @@ def launch():
     # a new theme symbol is visible to every dependent panel.
     if "model_pack_repeat" in sys.modules:
         _reload_module("model_pack_repeat")
+    if "model_pack_repeat_tools" in sys.modules:
+        _reload_module("model_pack_repeat_tools")
     if "model_pack_theme" in sys.modules:
         _reload_module("model_pack_theme")
+    for name in ("model_pack_boolean_geometry", "model_pack_boolean"):
+        if name in sys.modules:
+            _reload_module(name)
     for name in ("model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern","model_pack_crease","model_pack_extrudex","model_pack_paths","model_pack_help","slide_for_maya.core","slide_for_maya.bevel","slide_for_maya.multiple","slide_for_maya.edit_session",
                  "slide_for_maya.ui","slide_for_maya","model_pack_bevel.profiles",
                  "model_pack_bevel.graph","model_pack_bevel.collision","model_pack_bevel.corner_rows","model_pack_bevel.surface","model_pack_bevel.geometry","model_pack_bevel.interaction","model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session",
@@ -80,7 +87,7 @@ def launch():
                  "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.ui","model_pack_selection","model_pack_hard_edges","model_pack_edge_flow","model_pack_auto_merge",
                  "model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","model_pack_linear_shift","recurve_faces","recurve_colors","recurve_saved_curves","model_pack_recurve",
-                 "model_pack_tool_icons","model_pack_customize","model_pack_retop","model_pack_nonplanar_hp","model_pack_selection.repeat","recurve_controls","model_pack_control_editor","model_pack_curve_mesh",
+                 "model_pack_tool_icons","model_pack_pie","model_pack_customize","model_pack_nonplanar_hp","model_pack_retop","model_pack_lp_profile","model_pack_lp_radial","model_pack_lp_shading","model_pack_lp_join","model_pack_lp_loops","model_pack_lp_features","model_pack_lp_quads","model_pack_lp_simplify","model_pack_lp_core","model_pack_lp_maker","model_pack_selection.repeat","recurve_controls","model_pack_control_editor","model_pack_curve_mesh",
                  "model_pack_draft.core","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
                  "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):
         if name in sys.modules:

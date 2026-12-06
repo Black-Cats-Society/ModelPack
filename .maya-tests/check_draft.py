@@ -227,12 +227,12 @@ class DraftIntegration(unittest.TestCase):
             self.assertEqual(engine.footprint.dimensions(),(2,3,1,1.5))
             self.assertEqual(list(engine.preview.mesh.getPoints()),snapshot)
 
-    def test_escape_then_q_removes_preview_and_filter(self):
+    def test_escape_removes_preview_and_filter(self):
         engine=self.begin_preview()
         QtWidgets.QApplication.sendEvent(self.host.hint,QtGui.QKeyEvent(QtCore.QEvent.KeyPress,QtCore.Qt.Key_Escape,QtCore.Qt.NoModifier))
         app.processEvents()
-        self.assertEqual(engine.phase,'ready');self.assertTrue(draft.active())
-        self.context[0]='selectSuperContext';self.window._sync_slide_button();app.processEvents()
+        self.assertEqual(engine.phase,'ready');self.assertFalse(draft.active())
+        self.assertEqual(self.context[0], 'selectSuperContext')
         self.assertIsNone(draft._HOST);self.assertFalse(self.window.fast_draft_button.isChecked())
         self.assertIsNone(self.window._active_tool)
 
@@ -241,6 +241,10 @@ class DraftIntegration(unittest.TestCase):
         points=cmds.xform(target+'.vtx[*]',q=True,ws=True,t=True)
         undo=cmds.undoInfo(q=True,undoName=True)
         for phase in ('base_drag','depth_ready','depth_drag'):
+            if not draft.active():
+                self.window.tool_fast_draft()
+                app.processEvents()
+                self.host = draft._HOST
             engine=self.begin_preview(depth=-2);engine.phase=phase;engine.dragging=phase!='depth_ready'
             self.wheel(120,flush=False)
             override=QtGui.QKeyEvent(QtCore.QEvent.ShortcutOverride,QtCore.Qt.Key_Escape,QtCore.Qt.NoModifier)
@@ -251,7 +255,7 @@ class DraftIntegration(unittest.TestCase):
                 self.assertEqual(engine.phase,'ready');self.assertFalse(engine.dragging)
                 self.assertIsNone(engine.footprint);self.assertIsNone(engine.preview.mesh);self.assertIsNone(engine.preview.snap)
                 engine.release();app.processEvents();commit.assert_not_called()
-            self.assertEqual(self.host.pending,0);self.assertTrue(draft.active())
+            self.assertEqual(self.host.pending,0);self.assertFalse(draft.active())
             self.assertTrue(self.window.isVisible());self.assertFalse(cmds.ls('fdPreview*',type='transform'))
         self.assertEqual(cmds.xform(target+'.vtx[*]',q=True,ws=True,t=True),points)
         self.assertEqual(cmds.undoInfo(q=True,undoName=True),undo)
@@ -328,7 +332,7 @@ class DraftIntegration(unittest.TestCase):
             self.assertTrue(self.host.eventFilter(main,QtGui.QKeyEvent(QtCore.QEvent.ShortcutOverride,QtCore.Qt.Key_Escape,QtCore.Qt.NoModifier)))
             self.assertTrue(self.host.eventFilter(main,QtGui.QKeyEvent(QtCore.QEvent.KeyPress,QtCore.Qt.Key_Escape,QtCore.Qt.NoModifier)))
             self.assertIsNone(engine.footprint);self.assertIsNone(engine.preview.mesh)
-            engine.release();self.assertTrue(draft.active())
+            engine.release();self.assertFalse(draft.active())
         finally:main.deleteLater()
 
     def test_tool_switch_discards_queued_wheel(self):
@@ -394,7 +398,11 @@ from square_drawing_checks import SquareDrawingChecks
 from draft_snapping_checks import SnapChecks,SnapHostChecks
 from draft_topology_checks import DraftTopologyChecks
 from draft_hotkey_checks import NativeSnapChecks,NativeSnapHostChecks
-suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(c) for c in (Upstream,DraftIntegration,DepthDirectionChecks,CylinderCapsChecks,CapMenuChecks,BridgeChecks,SquareDrawingChecks,SnapChecks,SnapHostChecks,DraftTopologyChecks,NativeSnapChecks,NativeSnapHostChecks))
+from cursor_popup_checks import CursorPopupChecks
+from shortcut_checks import ShortcutChecks,ToolboxShortcutChecks,RecurveShortcutChecks
+from popup_contract_checks import PopupContractChecks
+from repeat_checks import RepeatChecks
+suite=unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(c) for c in (Upstream,DraftIntegration,DepthDirectionChecks,CylinderCapsChecks,CapMenuChecks,BridgeChecks,SquareDrawingChecks,SnapChecks,SnapHostChecks,DraftTopologyChecks,NativeSnapChecks,NativeSnapHostChecks,CursorPopupChecks,ShortcutChecks,ToolboxShortcutChecks,RecurveShortcutChecks,PopupContractChecks,RepeatChecks))
 result=unittest.TextTestRunner(verbosity=2).run(suite)
 print('CHECKS',result.testsRun,'FAILURES',len(result.failures),'ERRORS',len(result.errors),flush=True)
 draft.shutdown()

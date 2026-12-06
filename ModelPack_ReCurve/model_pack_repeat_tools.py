@@ -25,10 +25,11 @@ def combine():
     cmds.undoInfo(openChunk=True, chunkName='ModelPack_Combine')
     try:
         combined = cmds.polyUnite(selection, ch=True)[0]
+        if parent:
+            # Baking can prune the original parent if the inputs were its only children.
+            combined = cmds.parent(combined, parent)[0]
         cmds.delete(combined, ch=True)
         combined = cmds.rename(combined, first_name + '_Combined')
-        if parent:
-            combined = cmds.parent(combined, parent)[0]
         cmds.select(combined, replace=True)
         return combined
     finally:
@@ -45,16 +46,19 @@ def separate():
         for obj in selection:
             base_name = obj.split('|')[-1]
             parent = _parent(obj)
-            cmds.polySeparate(obj, ch=True)
-            cmds.delete(ch=True)
-            parts = cmds.ls(selection=True, long=True) or []
-            for index, part in enumerate(parts):
-                new_name = cmds.rename(part, base_name + '_Part' + str(index + 1))
-                if parent:
-                    new_name = cmds.parent(new_name, parent)[0]
-                elif _parent(new_name):
-                    new_name = cmds.parent(new_name, world=True)[0]
-                final_selection.append(new_name)
+            result = cmds.polySeparate(obj, ch=True)
+            parts = cmds.ls(result, long=True, type='transform') or []
+            if not parts:
+                continue
+            cmds.delete(parts, ch=True)
+            for index, part in enumerate(parts, 1):
+                if _parent(part) != parent:
+                    part = cmds.parent(part, parent)[0] if parent else cmds.parent(part, world=True)[0]
+                name = cmds.rename(part, f'{base_name}_Part{index}')
+                final_selection.append(f"{parent or ''}|{name.rsplit('|', 1)[-1]}")
+            # Maya reuses the inputs as wrappers. Keep any additional DAG children.
+            if cmds.objExists(obj) and not cmds.listRelatives(obj, children=True):
+                cmds.delete(obj)
         if final_selection:
             cmds.select(final_selection, replace=True)
         return final_selection

@@ -1,4 +1,4 @@
-"""Replace a selected planar disk; split an odd rim through adjacent quads."""
+"""Replace a selected polygonal disk; split an odd rim through adjacent quads."""
 from collections import defaultdict
 import math
 import numpy as np
@@ -64,7 +64,8 @@ class Mesh:
             self.boundary_corners.append((face,j));current=other
         if current!=first or len(self.boundary)!=len(outgoing):raise ValueError('Quad Dome: нужен один контур без отверстий.')
         if not 3<=len(self.boundary)<=128:raise ValueError('Quad Dome: поддерживаются контуры от 3 до 128 сторон.')
-        normal=sum((fn.getPolygonNormal(f,om.MSpace.kWorld) for f in self.selected),om.MVector())
+        face_normals=[fn.getPolygonNormal(f,om.MSpace.kWorld) for f in self.selected]
+        normal=sum(face_normals,om.MVector())
         if normal.length()<1e-9:raise ValueError('Quad Dome: поверхность не плоская.')
         self.normal=normal.normal();self.shaders,self.materials=fn.getConnectedShaders(path.instanceNumber())
         selected_materials={self.materials[f] for f in self.selected}
@@ -74,6 +75,11 @@ class Mesh:
         points=[tuple(self.original[v])[:3] for v in self.boundary]
         if len(points)%2:points.insert(1,tuple((self.original[self.boundary[0]]+ (self.original[self.boundary[1]]-self.original[self.boundary[0]])*.5))[:3])
         self.patch=Patch(points,tuple(self.normal));self.default_height=self.patch.radius*.6
+        if self.patch.radial_crown:
+            self.normal=om.MVector(*self.patch.normal)
+            # A folded side and top must not be treated as one gently bent cap.
+            if any(face*self.normal<.8 for face in face_normals):
+                raise ValueError('Quad Dome: выберите одну поверхность без резких сгибов.')
 
     def validate(self):
         if not self.handle.isValid() or not self.handle.isAlive():raise ValueError('Quad Dome: исходный меш удалён.')
@@ -90,22 +96,25 @@ class Mesh:
             # Longest rim edge avoids creating another unnecessarily short edge.
             start=max(range(len(boundary)),key=lambda i:(points[boundary[i]]-points[boundary[(i+1)%len(boundary)]]).length())
             a,b=boundary[start],boundary[(start+1)%len(boundary)];edge=tuple(sorted((a,b)))
-            top_mid=points[a]+(points[b]-points[a])*.5
-            delta=top_mid-om.MPoint(*self.patch.origin)
-            xy=np.array([delta*om.MVector(*self.patch.u),delta*om.MVector(*self.patch.v)])
-            rho=math.sqrt(float(xy@self.patch.metric@xy))
-            correction=(om.MVector(*self.patch.u)*xy[0]+om.MVector(*self.patch.v)*xy[1])*(1/max(rho,1e-12)-1)
-            top_axis=(points[b]-points[a]).normal();top_perpendicular=self.normal^top_axis
-            edge_length=(points[b]-points[a]).length()
+            correction=None
+            if self.patch.round_rim:
+                top_mid=points[a]+(points[b]-points[a])*.5
+                delta=top_mid-om.MPoint(*self.patch.origin)
+                xy=np.array([delta*om.MVector(*self.patch.u),delta*om.MVector(*self.patch.v)])
+                rho=math.sqrt(float(xy@self.patch.metric@xy))
+                correction=(om.MVector(*self.patch.u)*xy[0]+om.MVector(*self.patch.v)*xy[1])*(1/max(rho,1e-12)-1)
+                top_axis=(points[b]-points[a]).normal();top_perpendicular=self.normal^top_axis
+                edge_length=(points[b]-points[a]).length()
             def midpoint(pair):
                 if pair not in splits:
                     p=points[pair[0]]+(points[pair[1]]-points[pair[0]])*.5
-                    axis=(points[pair[1]]-points[pair[0]]).normal()
-                    if axis*top_axis<0:axis=-axis
-                    perpendicular=self.normal^axis
-                    if abs(axis*self.normal)<1e-5:
-                        ratio=(points[pair[1]]-points[pair[0]]).length()/edge_length
-                        p+=(axis*(correction*top_axis)+perpendicular*(correction*top_perpendicular))*ratio
+                    if correction is not None:
+                        axis=(points[pair[1]]-points[pair[0]]).normal()
+                        if axis*top_axis<0:axis=-axis
+                        perpendicular=self.normal^axis
+                        if abs(axis*self.normal)<1e-5:
+                            ratio=(points[pair[1]]-points[pair[0]]).length()/edge_length
+                            p+=(axis*(correction*top_axis)+perpendicular*(correction*top_perpendicular))*ratio
                     splits[pair]=len(points);points.append(p)
                 return splits[pair]
             new=midpoint(edge);boundary.insert(start+1,new)

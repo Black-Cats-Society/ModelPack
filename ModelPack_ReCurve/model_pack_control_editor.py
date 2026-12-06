@@ -112,6 +112,8 @@ class Editor(QtWidgets.QWidget):
         self.engine = engine
         self.view = view
         self.active = None
+        self.editable_guides = []
+        self.typed_influence = set()
         self.closed = False
         self.updating = False
         self.graph_chunk = False
@@ -227,12 +229,16 @@ class Editor(QtWidgets.QWidget):
         self.cv_count.hide()
         self.cv_count.valueChanged.connect(self.change_count)
         for field in (self.distance, self.edges, self.percent):
-            field.valueChanged.connect(self.write_settings)
+            field.valueChanged.connect(lambda _, field=field: self.change_influence_value(field))
+            field.lineEdit().textEdited.connect(lambda _, field=field: self.typed_influence.add(field))
+            field.editingFinished.connect(lambda field=field: self.finish_influence_edit(field))
         self.mode.currentIndexChanged.connect(self.change_influence_mode)
-        self.align.toggled.connect(self.write_settings)
-        self.profile.currentIndexChanged.connect(self.write_settings)
+        self.mode.activated.connect(self.change_influence_mode)
+        self.align.toggled.connect(lambda value: self.write_settings(align=value))
+        self.profile.currentIndexChanged.connect(self.change_profile)
+        self.profile.activated.connect(self.change_profile)
         self.ramp.started.connect(self.start_graph)
-        self.ramp.changed.connect(self.write_settings)
+        self.ramp.changed.connect(lambda: self.write_settings(falloff=self.ramp.knots))
         self.ramp.finished.connect(self.end_graph)
         layout.addWidget(self.form)
         self.blend = QtWidgets.QCheckBox('Blend Overlap')
@@ -459,10 +465,7 @@ class Editor(QtWidgets.QWidget):
                     item.setSelected(True)
             if not selected and self.curves.currentItem() is None and entries:
                 self.curves.setCurrentRow(0)
-        items = self.curves.selectedItems()
-        self.load_item(items[0] if len(items) == 1 else None)
-        self.status.setText('Select one curve to edit its settings.' if len(selected) > 1 else
-                            '' if entries else 'Select mesh edges, then add a curve.')
+        self.load_selection(self.curves.selectedItems())
 
     def rename_curve(self, item):
         node, index, shape = item.data(QtCore.Qt.UserRole)
@@ -480,7 +483,7 @@ class Editor(QtWidgets.QWidget):
 
     def choose(self):
         items = self.curves.selectedItems()
-        self.load_item(items[0] if len(items) == 1 else None)
+        self.load_selection(items)
         if not items:
             return
         components = []
@@ -498,20 +501,35 @@ class Editor(QtWidgets.QWidget):
         cmds.select(components, replace=True)
         cmds.setToolTo('Move')
 
-    def load_item(self, item):
-        self.active = tuple(item.data(QtCore.Qt.UserRole)) if item else None
-        invalid = bool(item) and item.text().endswith('Needs Rebind')
-        self.form.setEnabled(bool(item) and not invalid)
-        self.rebind.setVisible(invalid)
-        if not item:
-            self.update_display()
-            return
-        node, index, shape = self.active
-        state = json.loads(cmds.getAttr(node + '.binding'))
-        settings = state.get('guides', {}).get(str(index), state)
-        influence = settings.get('influence', state.get('influence', {}))
+    def load_selection(self, items):
+        self.typed_influence.clear()
+        keys = [tuple(item.data(QtCore.Qt.UserRole)) for item in items]
+        self.active = keys[0] if len(keys) == 1 else None
+        invalid = any(item.text().endswith('Needs Rebind') for item in items)
+        states = {node: json.loads(cmds.getAttr(node + '.binding'))
+                  for node in dict.fromkeys(key[0] for key in keys)}
+        self.editable_guides = keys if not invalid and all(
+            state.get('region') is None for state in states.values()) else []
+        editable = bool(self.editable_guides)
+        if len(keys) > 1:
+            self.status.setText('Changes apply to selected curves. Showing settings for ' + items[0].text() + '.'
+                                if editable else 'Select curves with valid edge bindings to edit Influence.')
+        else:
+            self.status.setText('' if self.curves.count() else 'Select mesh edges, then add a curve.')
         self.updating = True
         try:
+            for widget in (self.form, self.influence_label, self.mode, self.influence_fields,
+                           self.align, self.profile):
+                widget.setEnabled(editable)
+            self.cv_count.setEnabled(editable and self.active is not None)
+            self.rebind.setVisible(invalid and self.active is not None)
+            if not keys:
+                self.update_display()
+                return
+            node, index, shape = keys[0]
+            state = states[node]
+            settings = state.get('guides', {}).get(str(index), state)
+            influence = settings.get('influence', state.get('influence', {}))
             distance = om.MDistance(influence.get('distance', 0), om.MDistance.kCentimeters)
             self.distance.setValue(distance.asUnits(om.MDistance.uiUnit()))
             self.edges.setValue(influence.get('edges', 0))
@@ -523,10 +541,7 @@ class Editor(QtWidgets.QWidget):
             curve = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
             self.cv_count.setMinimum(2 if curve.degree == 1 and curve.form == curve.kOpen else 3)
             self.cv_count.setValue(curve.numCVs - (curve.degree if curve.form == curve.kPeriodic else 0))
-            self.cv_count.setEnabled(True)
             self.update_display()
-            if state.get('region') is not None:
-                self.form.setEnabled(False)
         finally:
             self.updating = False
 
@@ -602,27 +617,64 @@ class Editor(QtWidgets.QWidget):
 
     def change_influence_mode(self, mode):
         self.update_display()
-        self.write_settings()
-        if not self.updating and self.active is not None and mode == 2 and self.blend.isEnabled():
+        if self.write_settings(influence_mode=mode) and mode == 2 and self.blend.isEnabled():
             self.blend.setChecked(True)
 
-    def write_settings(self, *_):
-        if self.updating or self.active is None:
-            return
+    def change_influence_value(self, field):
+        self.typed_influence.discard(field)
+        if field is self.influence_fields.currentWidget():
+            self.write_settings(influence_mode=self.mode.currentIndex())
+
+    def finish_influence_edit(self, field):
+        if field in self.typed_influence:
+            self.change_influence_value(field)
+
+    def change_profile(self, profile):
         self.update_display()
-        node, index, _ = self.active
-        state = json.loads(cmds.getAttr(node + '.binding'))
-        mesh = self.mesh_path()
-        data = om.MFnDependencyNode(om.MSelectionList().add(node).getDependNode(0)).findPlug('inputMesh', False).asMObject()
-        if topology(om.MFnMesh(data)) != state['topology']:
+        self.write_settings(smooth=profile)
+
+    def write_settings(self, influence_mode=None, **changes):
+        if self.updating or not self.editable_guides:
             return
-        binding, influence = self.influence_binding(data, state['rows'][index], node, index, mesh)
-        state.setdefault('guides', {})[str(index)] = dict(
-            align=self.align.isChecked(), smooth=self.profile.currentIndex(),
-            falloff=self.ramp.knots, lateral=binding,
-            influence=influence,
-        )
-        cmds.setAttr(node + '.binding', json.dumps(state, separators=(',', ':')), type='string')
+        mesh = self.mesh_path()
+        by_node = {}
+        for node, index, _ in self.editable_guides:
+            by_node.setdefault(node, []).append(index)
+        if influence_mode is not None:
+            field = ('distance', 'edges', 'percent')[influence_mode]
+            distance = om.MDistance(self.distance.value(), om.MDistance.uiUnit()).asCentimeters()
+            value = (distance, self.edges.value(), self.percent.value())[influence_mode]
+        updated = False
+        for node, indices in by_node.items():
+            state = json.loads(cmds.getAttr(node + '.binding'))
+            fn = om.MFnDependencyNode(om.MSelectionList().add(node).getDependNode(0))
+            data = fn.findPlug('inputMesh', False).asMObject()
+            if data.isNull() or state.get('region') is not None or topology(om.MFnMesh(data)) != state['topology']:
+                continue
+            guides = state.setdefault('guides', {})
+            dirty = False
+            for index in indices:
+                settings = guides.setdefault(str(index), {})
+                if influence_mode is None and all(settings.get(key, state.get(key)) == value
+                                                  for key, value in changes.items()):
+                    continue
+                if influence_mode is not None:
+                    influence = settings.get('influence', state.get('influence', {}))
+                    previous = dict(distance=0., edges=0, percent=100)
+                    previous.update(influence)
+                    previous.setdefault('mode', int(previous.get('by_edges', False)))
+                    if previous['mode'] == influence_mode and previous[field] == value:
+                        continue
+                    previous.update(mode=influence_mode)
+                    previous[field] = value
+                    settings['lateral'], settings['influence'] = self.influence_binding(
+                        data, state['rows'][index], node, index, mesh, previous)
+                settings.update(changes)
+                dirty = True
+            if dirty:
+                cmds.setAttr(node + '.binding', json.dumps(state, separators=(',', ':')), type='string')
+                updated = True
+        return updated
 
     def change_count(self, count):
         if self.updating or not self.active:

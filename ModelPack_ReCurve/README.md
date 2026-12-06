@@ -22,6 +22,33 @@
 
 Зажмите **Ctrl + Shift + Alt + ПКМ** в 3D-виде и выберите команду движением мыши. Шестерёнка рядом с кнопкой обновления открывает редактор восьми направлений кругового меню. Редактор открывается отдельно. Перетащите в него кнопку, выберите модификаторы и кнопку мыши, затем нажмите Apply. Флажок «Подпись» у каждого направления включает название рядом с иконкой.
 
+### LP Maker: чистка рёбер High (0.1.182)
+
+LP Maker сохраняет рёбра излома High и удаляет остальные, как ручной приём
+«харды по 1° → инвертировать выделение → удалить», но аккуратно:
+- излом больше 10° (`FEATURE_CREASE`) всегда остаётся границей грани;
+- поддерживающие петли каркаса (пучок узких полос вдоль угла, уже 2% размера детали,
+  `BEVEL_REACH`) удаляются целиком, как Delete Edge Loop, вместе с концами. Остаётся ребро,
+  где сглаженный High (Catmull-Clark, 2 уровня) поворачивает сильнее всего; вершины не
+  сдвигаются. Если такой Low не проходит проверку формы, узкие фаски сворачиваются, как в
+  0.1.181 (пока Low отходит от High не больше чем на 0,8% размера, `BEVEL_CAP`); широкие
+  фаски, дуги и скругления сохраняют свои сегменты;
+- ступенька (бортик, уступ между параллельными гранями) не считается фаской и сохраняет
+  высоту, если она не уже 0,2% размера (`STEP_TURN`, `BEVEL_TINY`);
+- точки на прямых рёбрах фасок и на плоскостях не остаются, дополнительные точки внутрь
+  граней не вставляются;
+- круглые и вытянутые крышки закрываются параллельными полосами квадов;
+- цвета вершин High больше не отключают чистку (на Low они не переносятся);
+- мелкие изломы на почти плоских панелях удаляются, если слитая грань отходит от
+  плоскости не больше чем на 0,2% диагонали (`FEATURE_FLAT`);
+- удаление никогда не режет дырку и не склеивает грань саму с собой;
+- вершины на прямых удаляются, углы контура остаются;
+- n-гоны режутся на выпуклые квады и треугольники без повторяющихся рёбер;
+- рёбра с изломом больше 30° становятся жёсткими, остальные мягкими.
+Для мешей из нескольких оболочек работает так же. Если специальная стадия
+(замкнутый профиль, круглая оболочка) даёт меньше вершин и проходит проверку формы,
+выбирается она.
+
 ### Nonplanar HP
 
 Откройте **Model Pack → Mesh → Nonplanar HP**. Кнопка **Set LP** назначает редактируемый меш.
@@ -247,8 +274,10 @@ segment changes use the same topology. Saved
 histories made with the former forced-quad corner fill retain their layout until
 explicit re-edit; opening them in Bevel and applying uses the native layout.
 
-**Quad Dome** replaces a selected flat convex face or connected coplanar patch
-with a rounded all-quad cap. Its standard-width button sits next to Offset.
+**Quad Dome** replaces a selected face or connected patch with a rounded all-quad
+cap. Gently bent patches and concave outlines are supported when the entire rim
+is visible from one interior point in projection. The rim keeps its original
+vertex positions. The Quad Dome button sits next to Offset.
 **Height** uses scene units (three decimals): positive values create a dome,
 negative values create a recess. Dragging can cross zero in either direction.
 At zero the original surface is restored, without new geometry or an Undo step.
@@ -394,6 +423,23 @@ quad joins stop or reject the repetition. Closed loops are traversed once,
 keeping complete copies; an incomplete step remains at the seam. Separate
 connected groups/meshes are independent. Selection stays in face/edge mode and
 each action supports one native Undo/Redo; geometry, UVs and normals are unchanged.
+
+Click **Mesh → Boolean** to choose **Union** or **Difference**. Select objects in
+the viewport. For Difference, select the base first,
+followed by one or more closed cutters. A new mesh is selected and the source
+shapes are hidden. Ctrl+Z restores the original shapes and selection. G repeats
+the operation on the current selection.
+
+The tool keeps the original cutter corners on the intersection and reconnects
+nearby base faces to those corners along nearly straight spans. It rebuilds the
+walls from the source faces and retains extra seam vertices where they are
+needed to follow a bend or preserve a valid mesh. In narrow strips it splits
+the adjacent base edge in both incident faces and connects the new vertex to
+the seam. Very short connections are welded into the existing seam corner
+when the adjacent faces can be rebuilt safely. An open base is supported when
+its existing boundary can be preserved.
+The editable result carries UV sets, face materials, hard edges and interpolated
+face-vertex normals from the operands, including authored normals.
 
 **Auto Merge** toggles automatic welding for the entire active mesh when it is
 selected and after geometry/transform edits. With several meshes selected, only
