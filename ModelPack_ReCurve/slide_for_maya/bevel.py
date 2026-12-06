@@ -156,6 +156,41 @@ class _BoxSupports:
         self.tweaked = set()
 
 
+def _triangulated_caps(fn, selected_edges):
+    """Find flat triangle disks whose entire rim is selected."""
+    selected = set(selected_edges)
+    adjacent = _edge_faces(fn)
+    candidates = {face for edge in selected for face in adjacent[edge]}
+    visited = set()
+    for seed in sorted(candidates):
+        if seed in visited or len(fn.getPolygonVertices(seed)) != 3:
+            continue
+        normal = fn.getPolygonNormal(seed, om.MSpace.kWorld)
+        faces = {seed}
+        pending = [seed]
+        visited.add(seed)
+        while pending:
+            face = pending.pop()
+            for edge in _polygon_edges(fn, face):
+                if edge in selected or len(adjacent[edge]) != 2:
+                    continue
+                for other in adjacent[edge]:
+                    if (other not in visited and len(fn.getPolygonVertices(other)) == 3
+                            and normal * fn.getPolygonNormal(other, om.MSpace.kWorld) > .999999):
+                        visited.add(other)
+                        faces.add(other)
+                        pending.append(other)
+        if len(faces) < 2:
+            continue
+        edges = {edge for face in faces for edge in _polygon_edges(fn, face)}
+        interior = {edge for edge in edges - selected if set(adjacent[edge]) <= faces
+                    and len(adjacent[edge]) == 2}
+        rim = edges - interior
+        if not rim <= selected or len(interior) != len(faces) - 1:
+            continue
+        yield interior
+
+
 def _prepare_planar_fans(plan):
     """Cut a flat triangle fan as sectors bounded by the selected spokes.
 
@@ -170,6 +205,11 @@ def _prepare_planar_fans(plan):
     iterator = om.MItMeshVertex(fn.dagPath())
     remove = set()
     fans = []
+    for interior in _triangulated_caps(fn, plan.edge_ids):
+        remove.update(interior)
+        for edge in sorted(interior):
+            source, target = fn.getEdgeVertices(edge)
+            fans.append((source, (target,)))
     points = fn.getPoints(om.MSpace.kWorld)
     for source, selected in selected_neighbors.items():
         if len(selected) < 2:

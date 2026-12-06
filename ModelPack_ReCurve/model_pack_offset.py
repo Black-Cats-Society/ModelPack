@@ -383,7 +383,10 @@ class Session:
             cmds.setAttr(self.preview+'.visibility',self.visible)
             cmds.setAttr(self.mesh+'.visibility',False)
             hilite=om.MSelectionList();hilite.add(self.preview);om.MGlobal.setHiliteList(hilite)
-            sel=om.MSelectionList();sel.add(self.preview);om.MGlobal.setActiveSelectionList(sel)
+            sel = om.MSelectionList()
+            for face in self.faces:
+                sel.add(self.preview + f".f[{face}]")
+            om.MGlobal.setActiveSelectionList(sel)
         return self.amount
 
     def clear_native(self):

@@ -277,7 +277,6 @@ class ToolPanels:
         token=getattr(self,'_mirror_session',None)
         retop_mirror = getattr(self, '_retop_mirror', False)
         self._retop_mirror = False
-        reset_group=getattr(self,'_reset_tube_chunk',False);self._reset_tube_chunk=False
         panel_group=getattr(self,'_panel_undo',None);self._panel_undo=None
         kind=self._edit_kind or self._active_tool
         panel=self._edit_panel;nodes=list(self._modifier_nodes)
@@ -310,7 +309,6 @@ class ToolPanels:
                 try:modifiers.finish_reset_tubes(nodes)
                 finally:cmds.undoInfo(closeChunk=True)
         finally:
-            if reset_group:cmds.undoInfo(closeChunk=True)
             if panel_group is not None:panel_group.close()
             if kind=='edge_flow' and hasattr(self,'edge_flow_button'):self.edge_flow_button.setChecked(False)
             if panel is not None:
@@ -375,6 +373,9 @@ class ToolPanels:
                 button.setObjectName('edgeFlow'+label);button.setToolTip(tip)
                 button.clicked.connect(lambda checked=False,value=mode:self._edge_flow_action(value))
                 row.addWidget(button);setattr(panel,mode,button)
+            panel.preserve_shape = QtWidgets.QCheckBox('Preserve Shape', panel)
+            panel.preserve_shape.setToolTip('При Relax сглаживает контур, удерживая вершины на исходной поверхности меша.')
+            layout.addWidget(panel.preserve_shape)
             row=QtWidgets.QHBoxLayout();layout.addLayout(row);panel.reference=None
             panel.set_reference=QtWidgets.QPushButton('Set Reference',panel)
             panel.set_reference.setObjectName('edgeFlowSetReference')
@@ -516,7 +517,8 @@ class ToolPanels:
     def _edge_flow_action(self,mode):
         from model_pack_edge_flow import apply
         self._edit_panel.edge_length.reset()
-        try:apply(mode,reference=getattr(self._edit_panel,'reference',None))
+        try:apply(mode,reference=getattr(self._edit_panel,'reference',None),
+                  preserve_shape=self._edit_panel.preserve_shape.isChecked())
         except (ValueError,RuntimeError) as error:cmds.warning('Edge Flow: '+str(error))
 
     def _edge_flow_reference(self):
@@ -543,7 +545,6 @@ class ToolPanels:
         if kind=='mirror_dup':
             from model_pack_theme import UndoGroup
             duplicate_group=UndoGroup('Mirror Dup',self._close_edit_panel)
-        if kind=='reset_tube':cmds.undoInfo(openChunk=True,chunkName='Reset Tube')
         if kind!='mirror_cut':cmds.undoInfo(openChunk=True,chunkName=kind)
         nodes=[];failure=None
         shared_frames=None
@@ -631,14 +632,12 @@ class ToolPanels:
             if kind!='mirror_cut':cmds.undoInfo(closeChunk=True)
         if failure is not None:
             if duplicate_group is not None:duplicate_group.close()
-            if kind=='reset_tube':cmds.undoInfo(closeChunk=True)
             if kind=='reset_tube':QtWidgets.QMessageBox.warning(self,'Reset Tube',failure)
             return False
         self._read_modifier_options(kind,nodes[0])
         token=getattr(self,'_mirror_session',None)
         self._mirror_session=None
         self._show_edit_panel(kind);self._mirror_session=token
-        self._reset_tube_chunk=kind=='reset_tube'
         if duplicate_group is not None:self._panel_undo=duplicate_group
         self._modifier_nodes=nodes;self._sync_slide_button()
         self._mirror_frames=shared_frames

@@ -207,6 +207,17 @@ def _interior_edges(mesh, edges):
 def _prepare_edges(mesh, edges, transverse_cuts=0, *, sharp=False):
     """Subdivide only when requested; preserve the input edge layout by default."""
     fn = _mesh_fn(mesh)
+    from slide_for_maya.bevel import _triangulated_caps
+
+    diagonals = sorted({edge for cap in _triangulated_caps(fn, edges) for edge in cap})
+    nodes = []
+    if diagonals:
+        pairs = [frozenset(fn.getEdgeVertices(edge)) for edge in edges]
+        nodes.append(cmds.polyDelEdge([f"{mesh}.e[{edge}]" for edge in diagonals],
+                                     cleanVertices=False, constructionHistory=True)[0])
+        fn = _mesh_fn(mesh)
+        edge_map = {frozenset(fn.getEdgeVertices(edge)): edge for edge in range(fn.numEdges)}
+        edges = [edge_map[pair] for pair in pairs]
     original = fn.getPoints(om.MSpace.kWorld)
     pairs = {e: fn.getEdgeVertices(e) for e in edges}
     graph = EdgeGraph(original, pairs.items())
@@ -226,9 +237,8 @@ def _prepare_edges(mesh, edges, transverse_cuts=0, *, sharp=False):
                             for v in safe for n in safe[v]["rails"][str(v)])
         reference = max(reference, min(precision * 256., shortest_rail * .04))
     if not transverse_cuts:
-        return sorted(edges), safe, reference, []
+        return sorted(edges), safe, reference, nodes
     division_counts = {edge: transverse_cuts for edge in edges}
-    nodes = []
     for divisions in sorted(set(division_counts.values()) - {0}):
         current = _mesh_fn(mesh)
         edge_map = {frozenset(current.getEdgeVertices(e)):e for e in range(current.numEdges)}
@@ -1051,14 +1061,14 @@ class BevelSession:
                                       s=True,d=False,plugs=True)[0]
         while source != previous_base:
             owner = source.split(".")[0]
-            if cmds.nodeType(owner) != "polySubdEdge":
+            if cmds.nodeType(owner) not in ("polySubdEdge", "polyDelEdge"):
                 break
             old.append(owner)
             source = cmds.listConnections(owner+".inputPolymesh",s=True,d=False,plugs=True)[0]
         if replacement:
             stage, temporary, nodes = replacement
             native = [n for n in nodes if cmds.nodeType(n)=="polyBevel3"]
-            subdivisions = [n for n in nodes if cmds.nodeType(n)=="polySubdEdge"]
+            subdivisions = [n for n in nodes if cmds.nodeType(n) in ("polySubdEdge", "polyDelEdge")]
             template_source = cmds.listConnections(temporary+".templateSource",s=True,d=False)[0]
             destination = (subdivisions[0] if subdivisions else template_source) + ".inputPolymesh"
             if not cmds.isConnected(base,destination):

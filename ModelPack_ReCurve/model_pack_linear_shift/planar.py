@@ -228,14 +228,73 @@ def _fitted_circle(points):
     return [origin + axis * point.real + side * point.imag for point in circle]
 
 
+def _circulize_edges():
+    """Resolve edges, selected face boundaries, or connected vertex loops."""
+    selection = om.MGlobal.getActiveSelectionList()
+    types = {om.MFn.kMeshEdgeComponent: 'edge', om.MFn.kMeshPolygonComponent: 'face',
+             om.MFn.kMeshVertComponent: 'vertex'}
+    targets = {}
+    message = "Выделите замкнутый контур рёбер, вершины контура или область полигонов."
+    for index in range(selection.length()):
+        try:
+            path, component = selection.getComponent(index)
+        except (RuntimeError, TypeError):
+            raise ValueError(message) from None
+        kind = types.get(component.apiType())
+        if kind is None:
+            raise ValueError(message)
+        if path.node().hasFn(om.MFn.kTransform):
+            path.extendToShape()
+        mesh = path.fullPathName()
+        if path.isInstanced() or cmds.referenceQuery(mesh, isNodeReferenced=True):
+            raise ValueError("Для Circulize нужен локальный меш без экземпляров.")
+        fn = om.MFnMesh(path)
+        limit = {'edge': fn.numEdges, 'face': fn.numPolygons, 'vertex': fn.numVertices}[kind]
+        elements = om.MFnSingleIndexedComponent(component)
+        ids = range(limit) if elements.isComplete else elements.getElements()
+        if any(not 0 <= item < limit for item in ids):
+            raise ValueError("Выделение устарело. Выделите компоненты заново.")
+        groups = targets.setdefault(mesh, {})
+        groups.setdefault(kind, set()).update(ids)
+    if not targets:
+        raise ValueError(message)
+    for mesh, groups in targets.items():
+        fn = core._mesh_fn(mesh)
+        edges = set(groups.get('edge', ()))
+        if 'face' in groups:
+            selected_faces = groups['face']
+            counts = defaultdict(int)
+            polygons = om.MItMeshPolygon(fn.dagPath())
+            for face in selected_faces:
+                polygons.setIndex(face)
+                for edge in polygons.getEdges():
+                    counts[edge] += 1
+            edges.update(edge for edge, count in counts.items() if count == 1)
+        if 'vertex' in groups:
+            vertices = groups['vertex']
+            iterator = om.MItMeshVertex(fn.dagPath())
+            linked = set()
+            for vertex in vertices:
+                iterator.setIndex(vertex)
+                for edge in iterator.getConnectedEdges():
+                    endpoints = fn.getEdgeVertices(edge)
+                    if all(v in vertices for v in endpoints):
+                        edges.add(edge)
+                        linked.update(endpoints)
+            if vertices - linked:
+                raise ValueError(message)
+        if not edges:
+            raise ValueError(message)
+        yield mesh, edges
+
+
 def circulize():
     """Circularize selected closed edge loops in place, with one native Undo."""
-    from model_pack_edge_flow import selected_edges
     from recurve import selected_chains
 
     scale = om.MDistance(1., om.MDistance.kCentimeters).asUnits(om.MDistance.uiUnit())
     moves = []
-    for mesh, edges in selected_edges("Circulize").items():
+    for mesh, edges in _circulize_edges():
         fn = core._mesh_fn(mesh)
         for chain in selected_chains(fn, sorted(edges)):
             if len(chain) < 4 or chain[0] != chain[-1]:

@@ -24,6 +24,48 @@ def maya_useNewAPI():
     pass
 
 
+def _restore_cap_diagonals(result, source, base, anchors):
+    """Project the original cap diagonals onto the matching bevel face."""
+    if base.numPolygons <= source.numPolygons:
+        return
+    original = {frozenset(base.getEdgeVertices(edge)) for edge in range(base.numEdges)}
+    prepared = {frozenset(source.getEdgeVertices(edge)) for edge in range(source.numEdges)}
+    removed = sorted(tuple(sorted(pair)) for pair in original - prepared)
+    if not removed:
+        return
+    cuts = []
+    for face in range(result.numPolygons):
+        ring = list(result.getPolygonVertices(face))
+        if len(ring) < 4 or max(ring) >= len(anchors):
+            continue
+        mapping = {anchors[v]: v for v in ring if anchors[v] is not None}
+        if len(mapping) != len(ring):
+            continue
+        for a, b in removed:
+            if a in mapping and b in mapping:
+                cuts.append((mapping[a], mapping[b]))
+    for a, b in cuts:
+        incident = {a: [], b: []}
+        for edge in range(result.numEdges):
+            pair = result.getEdgeVertices(edge)
+            if set(pair) == {a, b}:
+                break
+            for index, vertex in enumerate(pair):
+                if vertex in incident:
+                    incident[vertex].append((om.MFnMesh.kOnEdge, edge, float(index)))
+        else:
+            for first in incident[a]:
+                for second in incident[b]:
+                    try:
+                        result.split((first, second))
+                    except RuntimeError:
+                        continue
+                    break
+                else:
+                    continue
+                break
+
+
 class GestureBevelNode(om.MPxNode):
     def __init__(self):
         super().__init__()
@@ -144,6 +186,7 @@ class GestureBevelNode(om.MPxNode):
             cached = om.MFnMesh(om.MFnMesh().copy(flat,self._template_mesh))
             self._rim_cap_points = append_rim_caps(cached, fn_source, self._template.rim_caps)
             self._key = key
+            self._cap_cache = {}
             self._limits = None
         weights = {int(k): v for k, v in json.loads(data.inputValue(cls.widthWeights).asString()).items()}
         limit_text = data.inputValue(cls.widthLimits).asString()
@@ -196,6 +239,26 @@ class GestureBevelNode(om.MPxNode):
         self._welded_faces = None
         if sharp and meta.get("weld_contacts"):
             self._welded_faces = self._template.weld_sharp_contacts(result)
+        if fn.hasAttribute("baseMesh") and result.numVertices == len(self._template.anchors):
+            base = data.inputValue(fn.attribute("baseMesh")).asMesh()
+            if not base.isNull():
+                base_mesh = om.MFnMesh(base)
+                if base_mesh.numPolygons > fn_source.numPolygons:
+                    cache = getattr(self, "_cap_cache", {})
+                    self._cap_cache = cache
+                    counts, vertices = result.getVertices()
+                    cap_key = (om.MObjectHandle(base).hashCode(), tuple(counts), tuple(vertices))
+                    if cap_key not in cache:
+                        _restore_cap_diagonals(result, fn_source, base_mesh, self._template.anchors)
+                        restored = om.MFnMeshData().create()
+                        om.MFnMesh().copy(output, restored)
+                        cache.clear()
+                        cache[cap_key] = restored
+                    else:
+                        updated_points = result.getPoints()
+                        output = om.MFnMeshData().create()
+                        restored = om.MFnMesh(om.MFnMesh().copy(cache[cap_key], output))
+                        restored.setPoints(updated_points)
         data.outputValue(cls.outputMesh).setMObject(output)
         data.setClean(plug)
 

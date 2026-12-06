@@ -12,7 +12,7 @@ def style_palette_button(button):
 
 
 GROUPS={
- 'Mesh':('Combine','Separate','Boolean','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Retop','Nonplanar HP','Clean History','LP Maker'),
+ 'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','LP Maker','Retop','Boolean','Nonplanar HP','Clean History'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}

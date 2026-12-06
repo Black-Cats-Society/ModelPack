@@ -588,8 +588,10 @@ def flow_paths(fn, edges):
     return result
 
 
-def positions_for(fn, edges, mode):
+def positions_for(fn, edges, mode, *, preserve_shape=False):
     points=fn.getPoints(om.MSpace.kWorld);positions={}
+    surface_vertices = (om.MItMeshVertex(fn.dagPath())
+                        if preserve_shape and mode == 'relax' else None)
     for vertices,closed in flow_paths(fn,edges):
         path=list(vertices)+([vertices[0]] if closed else [])
         lengths=[0.]
@@ -598,13 +600,40 @@ def positions_for(fn, edges, mode):
         if not math.isfinite(total) or total<=1e-12:raise ValueError('У цепочки рёбер нулевая длина.')
         count=len(vertices) if closed else len(vertices)-1
         for index,vertex in enumerate(vertices):
-            if index==0 or not closed and index==len(vertices)-1:continue
-            if mode=='relax':
-                # Average along this contour only. Never include the opposite
-                # end of a wall edge: that would pull its top/bottom off plane.
-                before=points[vertices[index-1]];after=points[vertices[(index+1)%len(vertices)]]
-                point=points[vertex]+((before-points[vertex])+(after-points[vertex]))*.25
+            if not closed and index in (0, len(vertices) - 1):
+                continue
+            if mode == 'relax':
+                start = points[vertex]
+                previous = start - points[vertices[index - 1]]
+                following = points[vertices[(index + 1) % len(vertices)]] - start
+                step = (following.length() - previous.length()) * .25
+                direction = (previous.normal() + following.normal()).normal()
+                point = start + direction * step
+                bend = following - previous
+                if closed or 1 < index < len(vertices) - 2:
+                    before = points[vertices[index - 2]]
+                    after = points[vertices[(index + 2) % len(vertices)]]
+                    left_bend = previous - (start - previous - before)
+                    right_bend = (after - (start + following)) - following
+                    # Correct deviations from the neighboring curvature.
+                    expected = (left_bend + right_bend) * .5
+                    deviation = bend - expected
+                    if deviation.length() <= .2 * max(bend.length(), expected.length()):
+                        deviation = om.MVector()
+                else:
+                    deviation = bend
+                point += (deviation - direction * (deviation * direction)) * .2
+                if surface_vertices is not None:
+                    projected, face = fn.getClosestPoint(point, om.MSpace.kWorld)
+                    surface_vertices.setIndex(vertex)
+                    if face in surface_vertices.getConnectedFaces():
+                        point = projected
+                    else:
+                        rail = following if step > 0 else previous
+                        point = start + rail.normal() * step
             else:
+                if index == 0:
+                    continue
                 distance=total*index/count
                 segment=min(bisect.bisect_right(lengths,distance)-1,len(path)-2)
                 span=lengths[segment+1]-lengths[segment]
@@ -615,7 +644,7 @@ def positions_for(fn, edges, mode):
     return positions
 
 
-def apply(mode,reference=None):
+def apply(mode,reference=None,*,preserve_shape=False):
     if mode not in ('relax','space','parallel'):raise ValueError('Неизвестное действие Edge Flow.')
     selection=om.MGlobal.getActiveSelectionList();targets=selected_edges();jobs=[]
     if mode=='parallel':direction,protected=(reference or last_reference()).resolve()
@@ -624,7 +653,7 @@ def apply(mode,reference=None):
         if mode=='parallel':
             reference_edges=protected.get(mesh,set())
             positions=parallel_positions(fn,edges-reference_edges,direction,reference_edges)
-        else:positions=positions_for(fn,edges,mode)
+        else:positions=positions_for(fn,edges,mode,preserve_shape=preserve_shape)
         if positions:jobs.append((mesh,positions))
     if not jobs:return 0
     # Prepare every target first. A later native command failure rolls back

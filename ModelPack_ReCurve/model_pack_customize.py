@@ -100,7 +100,21 @@ class Customization(QtCore.QObject):
             body.setAcceptDrops(True)
             body.setMinimumHeight(34)
             body.installEventFilter(self)
-        self.apply_order(read_setting(ORDER))
+        saved = read_setting(ORDER)
+        mesh_order_revision = 'ModelPack_MeshOrder20261206'
+        if not cmds.optionVar(exists=mesh_order_revision):
+            if isinstance(saved, list):
+                labels = iter(saved)
+                saved = {group: [next(labels, None) for _ in defaults]
+                         for group, defaults in self.groups.items()}
+            if isinstance(saved, dict):
+                mesh_tools = set(self.groups['Mesh'])
+                saved = {group: [label for label in labels if isinstance(label, str) and label not in mesh_tools]
+                         for group, labels in saved.items() if isinstance(labels, list)}
+                saved['Mesh'] = list(self.groups['Mesh'])
+                write_setting(ORDER, saved)
+            cmds.optionVar(intValue=(mesh_order_revision, 1))
+        self.apply_order(saved)
         if not cmds.about(batch=True):
             self.timer.start()
             self.refresh_menus()
@@ -309,16 +323,19 @@ class Customization(QtCore.QObject):
         return False
 
     def edit_menu(self):
+        from model_pack_theme import cursor_popup_for
+
         if self.dialog is not None:
-            self.dialog.show()
-            self.dialog.raise_()
+            cursor_popup_for(self.window, self.dialog).reveal()
             return
-        dialog = self.dialog = QtWidgets.QDialog(self.window, QtCore.Qt.Tool)
+        dialog = self.dialog = QtWidgets.QWidget(self.window)
         dialog.setAttribute(QtCore.Qt.WA_DeleteOnClose)
-        dialog.finished.connect(self.editor_closed)
-        dialog.setWindowTitle("Model Pack · Круговое меню")
-        dialog.setStyleSheet(self.window.styleSheet())
-        dialog.setFixedWidth(300)
+        dialog.destroyed.connect(self.editor_closed)
+        dialog.setWindowTitle("Круговое меню")
+        dialog._model_pack_popup_relative_top = .14
+        dialog._model_pack_close = dialog.close
+        dialog._model_pack_cancel = dialog.close
+        dialog.setMinimumWidth(300)
         layout = QtWidgets.QVBoxLayout(dialog)
         layout.addWidget(QtWidgets.QLabel("Сочетание в 3D-виде"))
         binding_row = QtWidgets.QHBoxLayout()
@@ -383,24 +400,10 @@ class Customization(QtCore.QObject):
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #92a3a6;")
         layout.addWidget(hint)
-        def fit_editor():
-            # The canvas changes its fixed height and the hint wraps at this width;
-            # sizing from the unwrapped hint would squeeze the canvas and clip its "+".
-            layout.activate()
-            width = dialog.width()
-            dialog.resize(width, max(layout.totalHeightForWidth(width), layout.totalMinimumSize().height()))
-
-        dialog.setFixedWidth(max(300, layout.totalMinimumSize().width()))
-        dialog.adjust_popup_size = fit_editor
-        fit_editor()
-        bounds = self.window.screen().availableGeometry()
-        origin = self.window.mapToGlobal(QtCore.QPoint())
-        x = origin.x() - dialog.width() - 8
-        if x < bounds.left():
-            x = origin.x() + self.window.width() + 8
-        dialog.move(min(max(bounds.left(), x), bounds.right() - dialog.width() + 1),
-                    min(max(bounds.top(), origin.y()), bounds.bottom() - dialog.height() + 1))
-        dialog.show()
+        dialog._model_pack_apply = apply_button
+        popup = cursor_popup_for(self.window, dialog)
+        dialog.adjust_popup_size = popup._schedule_fit
+        popup.reveal()
 
     def editor_closed(self):
         self.dialog = None
