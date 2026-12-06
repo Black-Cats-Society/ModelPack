@@ -45,11 +45,15 @@ def refresh_plugin():
         for kind,implementation in (('modelPackResetTube',module.ResetTubeNode),('modelPackSlideResult',module.SlideResultNode),
                                     ('modelPackCylinderCaps',module.CylinderCapsNode)):
             if kind not in (cmds.pluginInfo(PLUGIN_NAME,q=True,dependNode=True) or []):continue
+            # The registered creator can retain an earlier class even when the
+            # scene has no instances of this node type yet.
+            for cls in gc.get_objects():
+                if (type(cls) is type and cls.__name__ == implementation.__name__
+                        and issubclass(cls, om.MPxNode) and getattr(cls, 'name', None) == kind):
+                    cls.compute = implementation.compute
+                    if kind == 'modelPackResetTube':
+                        cls.setDependentsDirty = implementation.setDependentsDirty
             for node in cmds.ls(type=kind) or []:
-                sel=om.MSelectionList();sel.add(node)
-                cls=type(om.MFnDependencyNode(sel.getDependNode(0)).userNode())
-                cls.compute=implementation.compute
-                if kind=='modelPackResetTube':cls.setDependentsDirty=implementation.setDependentsDirty
                 cmds.dgdirty(node)
     if cmds.pluginInfo(MIRROR_PLUGIN_NAME,q=True,loaded=True):
         from maya import OpenMayaMPx as legacy_mpx
@@ -97,9 +101,9 @@ def find(kind,mesh):
                  and cmds.getAttr(node+'.modelPackTool')==kind),None)
 
 
-def mirror_cut(mesh,axis,space,direction,threshold,pivot):
+def mirror_cut(mesh,axis,space,direction,threshold,pivot,*,preview_node=None):
     ensure_plugin(MIRROR_PLUGIN)
-    node=find('mirror_cut',mesh)
+    node=preview_node or find('mirror_cut',mesh)
     if node is None:
         # A native identity modifier moves pre-existing tweaks into history
         # and creates the original shape without baking earlier operations.
@@ -170,6 +174,51 @@ def mirror_cut(mesh,axis,space,direction,threshold,pivot):
             if source:cmds.disconnectAttr(source,target)
         if tuple(cmds.getAttr(destination)[0])!=tuple(pivot):cmds.setAttr(destination,*pivot,type='double3')
     return node
+
+
+def retop_mirror_preview(mesh, axis, space, direction, threshold, pivot):
+    """Keep the live mirror downstream of the editable LP shape."""
+    ensure_plugin(MIRROR_PLUGIN)
+    source = _mesh_fn(mesh).fullPathName()
+    parent = source.rsplit('|', 1)[0]
+    preview = cmds.createNode('transform', name='retopMirrorPreview#', parent=parent, skipSelect=True)
+    node = None
+    try:
+        shape = cmds.createNode('mesh', parent=preview, skipSelect=True)
+        node = cmds.createNode('modelPackMirrorCut', skipSelect=True)
+        cmds.connectAttr(source+'.outMesh', node+'.inputMesh')
+        cmds.connectAttr(node+'.outputMesh', shape+'.inMesh')
+        cmds.setAttr(preview+'.overrideEnabled', True)
+        cmds.setAttr(preview+'.overrideDisplayType', 2)
+        cmds.setAttr(preview+'.overrideShading', False)
+        cmds.setAttr(preview+'.hiddenInOutliner', True)
+        tag(node, 'retop_mirror_preview', parent, preview)
+        mirror_cut(parent, axis, space, direction, threshold, pivot, preview_node=node)
+        mark_retop_mirror_preview(node)
+        return node, preview
+    except Exception:
+        cmds.delete([item for item in (node, preview) if item and cmds.objExists(item)])
+        raise
+
+
+def retop_mirror_helpers(node):
+    helpers = []
+    for attr in ('localFrame', 'pivotLocalFrame'):
+        if cmds.objExists(node+'.'+attr):
+            helpers.extend(cmds.listConnections(node+'.'+attr, s=True, d=False) or [])
+    helpers.extend(cmds.listConnections(node, s=True, d=False, type='unitConversion') or [])
+    return helpers
+
+
+def mark_retop_mirror_preview(node):
+    preview = related(node)
+    names = [node, *retop_mirror_helpers(node)]
+    if preview:
+        names.extend([preview, *(cmds.listRelatives(preview, shapes=True, fullPath=True) or [])])
+    for name in names:
+        selection = om.MSelectionList()
+        selection.add(name)
+        om.MFnDependencyNode(selection.getDependNode(0)).setDoNotWrite(True)
 
 
 def freeze_mirror_frame(nodes):

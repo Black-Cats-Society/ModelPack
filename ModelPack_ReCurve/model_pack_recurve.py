@@ -11,7 +11,7 @@ from shiboken6 import isValid
 from maya import cmds
 from maya.api import OpenMaya as om
 import recurve_colors
-from model_pack_theme import adopt_cursor_panel, show_cursor_panel
+from model_pack_theme import show_cursor_panel
 
 ROOT = Path(__file__).resolve().parent
 OWNER = None
@@ -56,6 +56,8 @@ def ensure_runtime():
                   not isinstance(getattr(sys.modules['recurve'].Session, 'source', None), property) or
                   not callable(getattr(sys.modules['recurve'].WheelListener,'wheel_action',None)) or
                   not callable(getattr(sys.modules['recurve'], 'transfer_face_groups', None)) or
+                  not hasattr(sys.modules['recurve'].Session, 'rebuild_face_grid') or
+                  not getattr(sys.modules['recurve'], 'FACE_GRID_TOPOLOGY_MODE', False) or
                   not getattr(sys.modules['recurve'],'VERTEX_COLOR_SUPPORT',False)):
         reload_runtime()
     if not ready or not cmds.pluginInfo('recurve', query=True, loaded=True):
@@ -98,7 +100,7 @@ class CountField(QtWidgets.QFrame):
         self.setMinimumHeight(34)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         row = QtWidgets.QHBoxLayout(self);row.setContentsMargins(8, 2, 5, 2);row.setSpacing(3)
-        mark = QtWidgets.QLabel(self);mark.setPixmap(icon(name).pixmap(20, 20));row.addWidget(mark)
+        self.mark = QtWidgets.QLabel(self);self.mark.setPixmap(icon(name).pixmap(20, 20));row.addWidget(self.mark)
         self.minus = QtWidgets.QToolButton(self);self.minus.setText('−')
         self.plus = QtWidgets.QToolButton(self);self.plus.setText('+')
         for button, text in ((self.minus, 'Уменьшить значение на один шаг.'), (self.plus, 'Увеличить значение на один шаг.')):
@@ -112,6 +114,16 @@ class CountField(QtWidgets.QFrame):
         row.addWidget(self.spin, 1);row.addWidget(self.plus)
         self.minus.clicked.connect(self.spin.stepDown);self.plus.clicked.connect(self.spin.stepUp)
         self.setToolTip(tooltip);self.spin.setToolTip(tooltip)
+
+    def set_compact(self, compact):
+        self.mark.setVisible(not compact)
+        row = self.layout()
+        margins = (3, 2, 3, 2) if compact else (8, 2, 5, 2)
+        row.setContentsMargins(*margins)
+        row.setSpacing(1 if compact else 3)
+        for button in (self.minus,self.plus):
+            button.setFixedWidth(16 if compact else 22)
+        self.spin.setMinimumWidth(28 if compact else 35)
 
 
 class Feedback(QtWidgets.QLabel):
@@ -138,6 +150,8 @@ def panel_type():
     if PANEL_BASE is recurve.RecurveMenu:return PANEL_TYPE
 
     class EmbeddedPanel(recurve.RecurveMenu):
+        segment_faces = True
+
         def __init__(self, window, view):
             QtWidgets.QDialog.__init__(self, window, QtCore.Qt.Widget)
             self.setWindowFlags(QtCore.Qt.Widget)
@@ -146,15 +160,27 @@ def panel_type():
             self.window_ref = weakref.ref(window)
             self.view = view;self.section = 'segments'
             self.closed = False;self.control_request_generation = 0;self.control_wheel = 0
+            self.selection_callback = None;self.selection_pending = False
+            self.grid_request = None
             self.segment_undo = [];self.segment_redo = [];self.undo_session = None;self.restoring_segments = False
             layout = QtWidgets.QVBoxLayout(self);layout.setContentsMargins(0, 5, 0, 0);layout.setSpacing(6)
             self.settings = QtWidgets.QHBoxLayout();self.settings.setSpacing(6);layout.addLayout(self.settings)
             self.segment_field = CountField('resegments', 1, 1000, 4,
                                            'Segments per selected chain · Shift+Wheel · Ctrl+Z: undo · Ctrl+Y: redo', self)
-            self.curve_field = CountField('control_curve', 3, 32, 3,
+            self.curve_field = CountField('control_curve', 3, 32, 4,
                                          'Control points per curve · Ctrl+Shift+Wheel', self)
             self.count = self.segment_field.spin;self.control_points = self.curve_field.spin
-            self.settings.addWidget(self.segment_field, 1);self.settings.addWidget(self.curve_field, 1)
+            self.axis_u = QtWidgets.QLabel('U', self)
+            self.axis_u.setToolTip('Сегменты вдоль первой оси сетки.')
+            self.settings.addWidget(self.axis_u)
+            self.settings.addWidget(self.segment_field, 1)
+            self.axis_v = QtWidgets.QLabel('V', self)
+            self.axis_v.setToolTip('Сегменты вдоль второй оси сетки.')
+            self.segment_v = CountField('resegments', 1, 1000, 1, self.axis_v.toolTip(), self)
+            self.segment_v.set_compact(True)
+            self.settings.addWidget(self.axis_v)
+            self.settings.addWidget(self.segment_v, 1)
+            self.settings.addWidget(self.curve_field, 1)
             self.mode = QtWidgets.QComboBox(self)
             self.mode.addItem(icon('ngons'), 'N-gons');self.mode.addItem(icon('triangles'), 'Triangles')
             self.mode.setMinimumHeight(34);self.mode.setMinimumWidth(100)
@@ -251,12 +277,13 @@ def panel_type():
             for button in (self.apply, self.cancel):
                 button.setMinimumHeight(32);button.setAutoDefault(False);button.setFocusPolicy(QtCore.Qt.NoFocus)
                 actions.addWidget(button)
-            self.apply.setToolTip('Применить предпросмотр: Enter. Пробел закрепляет плавающее меню.')
+            self.apply.setToolTip('Применить предпросмотр: Space или Enter.')
             self.cancel.setToolTip('Восстановить исходный меш: Esc.')
             self.feedback = Feedback(self);layout.addWidget(self.feedback)
-            self.apply.clicked.connect(lambda: self.defer(self.apply_and_close))
-            self.cancel.clicked.connect(lambda: self.defer(self.cancel_and_close))
-            self.count.valueChanged.connect(lambda value: self.defer(lambda: self.change_count(value)))
+            self.apply.clicked.connect(lambda: self.defer(lambda: recurve.handle_finish(True)))
+            self.cancel.clicked.connect(lambda: self.defer(lambda: recurve.handle_finish(False)))
+            self.count.valueChanged.connect(lambda value: self.queue_segment_count(0,value))
+            self.segment_v.spin.valueChanged.connect(lambda value: self.queue_segment_count(1,value))
             self.control_points.valueChanged.connect(self.queue_control_points)
             self.align_curve.toggled.connect(lambda enabled: self.defer(lambda: self.change_curve_alignment(enabled)))
             self.save_curves.clicked.connect(lambda: self.defer(self.save_control_curves))
@@ -271,28 +298,68 @@ def panel_type():
                     callback()
             recurve.queue_idle(run)
 
-        def apply_and_close(self):
-            recurve.handle_finish(True)
-            self.cancel_and_close()
-
-        def cancel_and_close(self):
-            window = self.window_ref()
-            if window is not None and isValid(window):
-                close_panel(window)
-
         def mode_toggled(self, connected):
             with QtCore.QSignalBlocker(self.mode):self.mode.setCurrentIndex(1 if connected else 0)
             self.defer(lambda: self.change_mode(connected))
 
+        def watch_selection(self):
+            if self.selection_callback is None:
+                self.selection_callback = om.MEventMessage.addEventCallback('SelectionChanged', self.selection_changed)
+
+        def stop_watching_selection(self):
+            if self.selection_callback is not None:
+                om.MMessage.removeCallback(self.selection_callback)
+                self.selection_callback = None
+            self.selection_pending = False
+
+        def selection_changed(self, *_):
+            session = recurve.SESSION
+            if self.selection_pending or (session is not None and (session.changed or session._source is not None)):
+                return
+            self.selection_pending = True
+            recurve.queue_idle(self.use_current_selection)
+
+        def use_current_selection(self):
+            self.selection_pending = False
+            if not isValid(self) or recurve.MENU is not self or self.isHidden():
+                return
+            selected = om.MGlobal.getActiveSelectionList()
+            session = recurve.SESSION
+            if session is not None:
+                names = tuple(selected.getSelectionStrings())
+                if (session.changed or session._source is not None or session.controls is not None
+                        or names == session.selection_names):
+                    return
+                session.finish(False)
+                om.MGlobal.setActiveSelectionList(selected)
+            if selected.length()==1:
+                try:
+                    _,component = selected.getComponent(0)
+                    if component.apiType() in (om.MFn.kMeshPolygonComponent,om.MFn.kMeshEdgeComponent):
+                        self.begin_preview()
+                        return
+                except RuntimeError:
+                    pass
+            self.feedback.setText('Выберите рёбра или прямоугольную область полигонов.')
+            self.sync_controls()
+
         def sync(self, count, error=''):
-            if recurve.SESSION:self.closed = recurve.SESSION.chain[0] == recurve.SESSION.chain[-1]
+            session = recurve.SESSION
+            grid = session.segment_grid if session is not None else None
+            if session:self.closed = bool(grid.periods[0]) if grid is not None else session.chain[0] == session.chain[-1]
             with QtCore.QSignalBlocker(self.count):
                 self.count.setMinimum(3 if self.closed else 1);self.count.setValue(count)
+            if session is not None and session.face_counts is not None:
+                with QtCore.QSignalBlocker(self.segment_v.spin):
+                    self.segment_v.spin.setMinimum(3 if grid.periods[1] else 1)
+                    self.segment_v.spin.setValue(session.face_counts[1])
             self.feedback.setText(error);self.sync_controls()
 
         def sync_controls(self):
             session = recurve.SESSION
+            self.sync_segment_fields()
             if session is None:
+                self.grid_request = None
                 self.segment_undo.clear();self.segment_redo.clear();self.undo_session = None
                 self.falloff_undo.clear();self.falloff_redo.clear();self.falloff_session = None
             self.apply.setEnabled(session is not None);self.cancel.setEnabled(session is not None)
@@ -337,13 +404,13 @@ def panel_type():
             if recurve.SESSION is not None and recurve.SESSION.face_region is not None:
                 if section == 'segments':self.feedback.setText('ReSegments: выделите рёбра. Для полигонов используйте Control Curve.')
                 section = 'controls'
-            if self.section!=section:self.control_request_generation+=1
+            if self.section!=section:
+                self.control_request_generation+=1
+                self.grid_request = None
             self.section = section
-            popup = getattr(self, '_model_pack_cursor_popup', None)
-            if popup is not None:
-                popup.set_title('Control Curve' if section == 'controls' else 'ReSegments')
             self.segment_field.setVisible(section == 'segments')
-            self.mode.setVisible(section == 'segments');self.curve_field.setVisible(section == 'controls')
+            self.sync_segment_fields()
+            self.curve_field.setVisible(section == 'controls')
             self.align_curve.setVisible(section == 'controls' and (recurve.SESSION is None or recurve.SESSION.face_region is None))
             self.save_curves.setVisible(section == 'controls')
             self.cv_soft_panel.setVisible(section == 'controls')
@@ -351,6 +418,14 @@ def panel_type():
             self.fit_owner()
             window = self.window_ref()
             if window is not None and isValid(window):sync_buttons(window)
+
+        def sync_segment_fields(self):
+            session = recurve.SESSION
+            grid = self.section == 'segments' and session is not None and session.segment_grid is not None
+            self.mode.setVisible(self.section == 'segments')
+            self.segment_field.set_compact(grid)
+            for widget in (self.axis_u,self.axis_v,self.segment_v):
+                widget.setVisible(grid)
 
         def change_cv_soft_selection(self, *_):
             session = recurve.SESSION
@@ -447,21 +522,52 @@ def panel_type():
             except Exception as exc:
                 recurve.record_error('save_curves',exc)
                 self.feedback.setText(str(exc));self.sync_controls()
-            else:
-                self.cancel_and_close()
 
         def adjust_control_points(self, delta, build=False):
+            if recurve.SESSION is not None and recurve.SESSION.segment_grid is not None:
+                return
             self.set_section('controls')
             super().adjust_control_points(delta, build)
 
         def toggle_mode(self):
-            if self.section=='segments':super().toggle_mode()
+            if self.section=='segments' and not self.mode.isHidden():super().toggle_mode()
 
         def change_count(self,value):
             if self.section=='segments':super().change_count(value)
 
+        def queue_segment_count(self,axis,value):
+            session = recurve.SESSION
+            if session is None or session.segment_grid is None:
+                if axis==0:self.defer(lambda: self.change_count(value))
+                return
+            request = self.grid_request
+            if request is None or request[0] is not session:
+                request = (session,list(session.face_counts))
+                self.grid_request = request
+                self.defer(lambda: self.change_grid_counts(request))
+            request[1][axis] = value
+
+        def change_grid_counts(self, request):
+            if self.grid_request is not request:
+                return
+            self.grid_request = None
+            session,counts = request
+            if recurve.SESSION is not session or tuple(counts)==session.face_counts:
+                return
+            try:
+                session.rebuild_preview(tuple(counts))
+            except (ValueError,RuntimeError) as error:
+                self.sync(session.count,str(error))
+
         def change_mode(self,value):
-            if self.section=='segments':super().change_mode(value)
+            if self.section!='segments':return
+            super().change_mode(value)
+            session = recurve.SESSION
+            if session is not None and session.segment_grid is not None and session.connect!=value:
+                recurve.CONNECT_NEW = session.connect
+                with QtCore.QSignalBlocker(self.mode), QtCore.QSignalBlocker(self.connect), QtCore.QSignalBlocker(self.ngons):
+                    (self.connect if session.connect else self.ngons).setChecked(True)
+                    self.mode.setCurrentIndex(int(session.connect))
 
         def fit_owner(self):
             window = self.window_ref()
@@ -500,6 +606,8 @@ def panel_type():
             if native_z and self.section != 'segments':
                 return False
             stack = self.segment_redo if redo else self.segment_undo
+            if not session.changed and not stack:
+                return False
             if session.controls is not None:
                 signature = session.controls.signature()
                 if stack:
@@ -528,6 +636,8 @@ def panel_type():
             self.hide();event.accept()
 
         def hideEvent(self, event):
+            self.grid_request = None
+            self.stop_watching_selection()
             super().hideEvent(event)
             # Qt updates the hidden widget's layout minimum after hideEvent.
             QtCore.QTimer.singleShot(0, self.after_hide)
@@ -596,14 +706,13 @@ def open_panel(window, section='segments', view=None):
         return editor
     if editor is not None:
         editor.finish(True)
-    window._prepare_tool('recurve')
+    window._prepare_tool('recurve', keep_retop=True)
     recurve = ENGINE
     lock_width(window)
     panel = getattr(window, '_recurve_panel', None)
     if panel is None or not isValid(panel):
         panel = panel_type()(window, view or resolve_view())
         window._recurve_panel = panel
-        adopt_cursor_panel(window, panel)
     elif view is not None:panel.view = view
     if recurve.MENU is not panel:
         if recurve.SESSION is not None:recurve.SESSION.finish(False)
@@ -613,11 +722,26 @@ def open_panel(window, section='segments', view=None):
     if panel.isHidden():window._recurve_compact_size = QtCore.QSize(window.size())
     panel._model_pack_cancel = lambda: close_panel(window)
     title = 'Control Curve' if section == 'controls' else 'ReSegments'
-    window.show();window.raise_();show_cursor_panel(window,panel,title)
+    window.show();window.raise_()
+    if getattr(window, '_retop_panel', None) is not None:
+        popup = getattr(panel, '_model_pack_cursor_popup', None)
+        if popup is not None and isValid(popup):
+            panel.removeEventFilter(popup)
+            popup.suspend()
+            panel._model_pack_cursor_popup = None
+            panel.setParent(window)
+            popup.deleteLater()
+        else:
+            panel.setParent(window)
+        window.layout().addWidget(panel, window._panel_row+1, 0, 1, 2)
+        panel.show()
+    else:
+        show_cursor_panel(window,panel,title)
     panel.set_section(section)
     if recurve.SESSION is None:
         panel.refresh_selection();panel.begin_preview(controls=section == 'controls')
     else:panel.sync(recurve.SESSION.count)
+    panel.watch_selection()
     panel.set_section(section)
     if section == 'controls':panel.create_control_curves()
     panel.fit_owner();sync_buttons(window)
@@ -636,7 +760,8 @@ def request(window, section):
         panel = getattr(window, '_recurve_panel', None)
         if panel is not None and isValid(panel) and not panel.isHidden() and panel.section == section:
             close_panel(window)
-            if window._active_tool == 'recurve':window._active_tool = None
+            if window._active_tool == 'recurve':
+                window._active_tool = 'retop' if getattr(window, '_retop_panel', None) is not None else None
         else:open_panel(window, section)
     ENGINE.queue_idle(run)
 
@@ -663,7 +788,7 @@ def close_panel(window):
     size = getattr(window, '_recurve_compact_size', None)
     if was_visible and size is not None:window.resize(size)
     if window._active_tool == 'recurve':
-        window._active_tool = None
+        window._active_tool = 'retop' if getattr(window, '_retop_panel', None) is not None else None
     sync_buttons(window)
 
 

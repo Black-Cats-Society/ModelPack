@@ -1,7 +1,485 @@
-"""Face-region contours and smooth interior displacement, without retopology."""
-from collections import defaultdict
+"""Face-region controls and topology for rectangular ReSegments selections."""
+from collections import Counter, defaultdict, deque
+from math import floor, gcd, nextafter
 import numpy as np
 from maya.api import OpenMaya as om
+from recurve_bulk import ints, native, splice
+
+
+def polygon_edges(vertices):
+    return zip(vertices, vertices[1:] + vertices[:1])
+
+
+def edge_key(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+def append_faces(original, counts, replacements, patch):
+    counts, ids = splice(original, counts, replacements)
+    patch_counts = np.fromiter(map(len, patch), dtype=np.int32, count=len(patch))
+    patch_ids = np.fromiter((index for face in patch for index in face), dtype=np.int32)
+    return np.concatenate((counts, patch_counts)), np.concatenate((ids, patch_ids))
+
+
+def resample_grid_axis(points, samples, axis, closed):
+    rows = np.moveaxis(points,axis,0)
+    if closed:
+        controls = np.concatenate((rows[-2:-1],rows,rows[1:2]))
+    else:
+        controls = np.concatenate((2*rows[:1]-rows[1:2],rows,2*rows[-1:]-rows[-2:-1]))
+    index = np.minimum(np.floor(samples).astype(int),len(rows)-2)
+    t = (np.asarray(samples)-index)[:,None,None]
+    a,b,c,d = (controls[index+offset] for offset in range(4))
+    result = b + .5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(-a+3*b-3*c+d)))
+    return np.moveaxis(result,0,axis)
+
+
+class GridSource:
+    """Bulk arrays from the immutable mesh snapshot used by each preview."""
+
+    def __init__(self, source):
+        self.source = source
+        self.fn = om.MFnMesh(source)
+        self.counts, self.indices = map(ints, self.fn.getVertices())
+        self.offsets = np.concatenate(([0], np.cumsum(self.counts, dtype=np.int64)))
+        self.vertex_count = self.fn.numVertices
+        self.vertex_uses = np.bincount(self.indices, minlength=self.vertex_count)
+        following = np.roll(self.indices, -1)
+        following[self.offsets[1:]-1] = self.indices[self.offsets[:-1]]
+        keys = np.minimum(self.indices, following).astype(np.int64)*self.vertex_count
+        keys += np.maximum(self.indices, following)
+        keys, uses = np.unique(keys, return_counts=True)
+        self.edge_counts = dict(zip(keys.tolist(), uses.tolist()))
+        self.hard_edges = {edge_key(*self.fn.getEdgeVertices(edge)) for edge in range(self.fn.numEdges)
+                           if not self.fn.isEdgeSmooth(edge)}
+        self.uv_sets = {}
+        for name in self.fn.getUVSetNames():
+            us, vs = self.fn.getUVs(name)
+            counts, ids = map(ints, self.fn.getAssignedUVs(name))
+            self.uv_sets[name] = (list(us), list(vs), counts, ids)
+
+    def polygon(self, face):
+        return self.indices[self.offsets[face]:self.offsets[face+1]].tolist()
+
+    def edge_uses(self, key):
+        a,b = key
+        return self.edge_counts.get(a*self.vertex_count+b,0) if b<self.vertex_count else 0
+
+
+class GridSelectionError(ValueError):
+    """The current face selection does not yet describe a rectangular grid."""
+
+
+class SegmentGrid:
+    """A rectangular quad lattice, optionally wrapped along one axis."""
+
+    def __init__(self, fn, faces):
+        self.faces = sorted(set(faces))
+        selected = {face: list(fn.getPolygonVertices(face)) for face in self.faces}
+        if not selected:
+            raise GridSelectionError('ReSegments: выделите полигоны.')
+        if any(len(vertices)!=4 for vertices in selected.values()):
+            raise GridSelectionError('ReSegments: выделите прямоугольную область из четырёхугольников.')
+        uses = defaultdict(list)
+        for face,vertices in selected.items():
+            for index, (a, b) in enumerate(polygon_edges(vertices)):
+                uses[edge_key(a, b)].append((face, index, a, b))
+        if any(len(pairs) > 2 for pairs in uses.values()):
+            raise GridSelectionError('ReSegments: сетка должна быть многообразной.')
+
+        first = self.faces[0]
+        positions = {first: [(0, 0), (1, 0), (1, 1), (0, 1)]}
+        queue = deque([first])
+        periods = [0,0]
+        while queue:
+            face = queue.popleft()
+            vertices = selected[face]
+            coords = positions[face]
+            for i, (a, b) in enumerate(polygon_edges(vertices)):
+                for other, j, c, d in uses[edge_key(a, b)]:
+                    if face == other:
+                        continue
+                    if (a, b) != (d, c):
+                        raise GridSelectionError('ReSegments: исправьте ориентацию полигонов сетки.')
+                    x, y = coords[i]
+                    u, v = coords[(i+1)%4]
+                    oriented = [(u,v), (x,y), (x+v-y,y+x-u), (u+v-y,v+x-u)]
+                    aligned = [oriented[(k-j)%4] for k in range(4)]
+                    if other not in positions:
+                        positions[other] = aligned
+                        queue.append(other)
+                    elif positions[other] != aligned:
+                        offsets = [(a-c,b-d) for (a,b),(c,d) in zip(aligned,positions[other])]
+                        du,dv = offsets[0]
+                        if any(offset!=(du,dv) for offset in offsets) or (du and dv):
+                            raise GridSelectionError('ReSegments: направление сетки меняется на стыке.')
+                        periods = [gcd(periods[0],du),gcd(periods[1],dv)]
+        if all(periods) or any(0<period<3 for period in periods):
+            raise GridSelectionError('ReSegments: выделите прямоугольную сетку или один замкнутый пояс квадов.')
+        self.periods = tuple(periods)
+
+        xmin = min(x for coords in positions.values() for x, _ in coords)
+        ymin = min(y for coords in positions.values() for _, y in coords)
+        lattice = {}
+        vertex_coords = {}
+        self.cells = {}
+        self.sample_axes = {}
+        for face, coords in positions.items():
+            vertices = selected[face]
+            coords = [(x-xmin,y-ymin) for x,y in coords]
+            lower = (min(x for x,_ in coords), min(y for _,y in coords))
+            cell = self.wrap(*lower)
+            coords = [(x+cell[0]-lower[0],y+cell[1]-lower[1]) for x,y in coords]
+            lower = cell
+            if lower in self.cells:
+                raise GridSelectionError('ReSegments: ячейки выделенной сетки перекрываются.')
+            self.cells[lower] = face
+            (x,y),(s,t),_,(p,q) = coords
+            self.sample_axes[face] = (x,y,s-x,t-y,p-x,q-y)
+            for vertex, uv in zip(vertices,coords):
+                uv = self.wrap(*uv)
+                if lattice.setdefault(uv,vertex) != vertex or vertex_coords.setdefault(vertex,uv) != uv:
+                    raise GridSelectionError('ReSegments: выделите сетку без разрывов и полюсов.')
+        self.counts = (periods[0] or max(u for u,_ in lattice),periods[1] or max(v for _,v in lattice))
+        nu,nv = self.counts
+        if len(positions) != len(selected) or len(self.cells) != nu*nv:
+            raise GridSelectionError('ReSegments: выделите один прямоугольник без пропусков.')
+        self.lattice = lattice
+        self.vertex_coords = vertex_coords
+        self.polygons = selected
+        self.points = fn.getPoints()
+        self.mesh_data = None
+
+    def wrap(self, u, v):
+        pu,pv = self.periods
+        return (u%pu if pu else u, v%pv if pv else v)
+
+    def owner(self, u, v):
+        nu,nv = self.counts
+        u,v = self.wrap(floor(u),floor(v))
+        return self.cells[min(u,nu-1),min(v,nv-1)]
+
+    def sample(self, u, v, face):
+        """Interpolate on the source quad's surface in its local coordinates."""
+        x,y,ux,uy,vx,vy = self.sample_axes[face]
+        pu,pv = self.periods
+        if pu and abs(u-x)>1:u += pu if u<x else -pu
+        if pv and abs(v-y)>1:v += pv if v<y else -pv
+        dx,dy = u-x,v-y
+        s,t = dx*ux+dy*uy,dx*vx+dy*vy
+        if t<=s:
+            weights = ((0,1-s),(1,s-t),(2,t))
+        else:
+            weights = ((0,1-t),(2,s),(3,t-s))
+        return tuple((corner,weight) for corner,weight in weights if weight>1e-12)
+
+    def rebuild(self, source, counts, triangulate=False):
+        from recurve import transfer_face_groups, triangulate_corners
+
+        if self.mesh_data is None or self.mesh_data.source!=source:
+            self.mesh_data = GridSource(source)
+        mesh = self.mesh_data
+        nu,nv = self.counts
+        cu,cv = counts
+        if any(period and count<3 for period,count in zip(self.periods,counts)):
+            raise ValueError('ReSegments: замкнутому направлению нужно минимум три сегмента.')
+        us = [i*nu/cu for i in range(cu+1)]
+        vs = [i*nv/cv for i in range(cv+1)]
+        points = om.MPointArray(self.points)
+        grid_points = np.array([[tuple(self.points[self.lattice[self.wrap(u,v)]])[:3]
+                                 for v in range(nv+1)] for u in range(nu+1)])
+        if cu!=nu:grid_points = resample_grid_axis(grid_points,us,0,self.periods[0])
+        if cv!=nv:grid_points = resample_grid_axis(grid_points,vs,1,self.periods[1])
+        u_index = {value:index for index,value in enumerate(us)}
+        v_index = {value:index for index,value in enumerate(vs)}
+        vertices = dict(self.lattice)
+        boundary = {}
+        boundary_coords = {}
+        splits = {}
+        protected = {}
+        hard_edges = set()
+        polygons = dict(self.polygons)
+        selected = set(self.faces)
+        seam_uses = {}
+        samples_cache = {}
+
+        def sample(u,v,face):
+            key = u,v,face
+            if key not in samples_cache:
+                samples_cache[key] = self.sample(u,v,face)
+            return samples_cache[key]
+
+        def vertex(u,v):
+            uv = self.wrap(u,v)
+            if uv not in vertices:
+                vertices[uv] = len(points)
+                points.append(om.MPoint(*grid_points[u_index[u],v_index[v]].tolist()))
+            return vertices[uv]
+
+        # Collapse or split each side into the new sample chain. Remapping the
+        # old vertices also updates the surrounding fan, including faces that
+        # meet the selection only at a vertex.
+        for fixed,limit,samples,transpose in ((0,nu,us,False),(nv,nu,us,False),
+                                              (0,nv,vs,True),(nu,nv,vs,True)):
+            if self.periods[0 if transpose else 1]:
+                continue
+            def coord(value):
+                return (fixed,value) if transpose else (value,fixed)
+            old = [self.lattice[self.wrap(*coord(i))] for i in range(limit+1)]
+            new = [vertex(*coord(value)) for value in samples]
+            count = len(samples)-1
+            buckets = [(2*i*count+limit)//(2*limit) for i in range(limit+1)]
+            boundary.update((old_id,new[bucket]) for old_id,bucket in zip(old,buckets))
+            boundary_coords.update((old_id,coord(samples[bucket])) for old_id,bucket in zip(old,buckets)
+                                   if old_id!=new[bucket])
+            for i,(a,b) in enumerate(zip(old,old[1:])):
+                lo,hi = buckets[i:i+2]
+                source_edge = edge_key(a,b)
+                uses = mesh.edge_uses(source_edge)
+                if uses>2:
+                    raise ValueError('ReSegments: на границе выделения есть немногообразное ребро.')
+                splits[a,b] = [(new[j],samples[j]-i) for j in range(lo+1,hi)]
+                splits[b,a] = [(index,1-weight) for index,weight in reversed(splits[a,b])]
+                if hi-lo>1:
+                    protected[a,b] = protected[b,a] = frozenset(new[lo:hi+1])
+                hard = source_edge in mesh.hard_edges
+                for x,y in zip(new[lo:hi],new[lo+1:hi+1]):
+                    key = edge_key(x,y)
+                    seam_uses[key] = uses
+                    if hard:hard_edges.add(key)
+        for a,b in mesh.hard_edges:
+            if (a,b) in splits:
+                continue
+            x,y = boundary.get(a,a),boundary.get(b,b)
+            if x!=y:
+                hard_edges.add(edge_key(x,y))
+
+        affected = set()
+        incident = om.MItMeshVertex(source)
+        edited_vertices = boundary_coords.keys() | {a for (a,_),samples in splits.items() if samples}
+        for index in edited_vertices:
+            incident.setIndex(index)
+            affected.update(incident.getConnectedFaces())
+        replacements = {face:[] for face in selected}
+        for face in sorted(affected-selected):
+            polygon = mesh.polygon(face)
+            polygons[face] = polygon
+            corners = []
+            for i,(a,b) in enumerate(polygon_edges(polygon)):
+                corners.append((boundary.get(a,a),face,((i,1.),)))
+                for index,weight in splits.get((a,b),()):
+                    corners.append((index,face,((i,1-weight),((i+1)%len(polygon),weight))))
+            rebuilt = [corner for i,corner in enumerate(corners) if corner[0]!=corners[i-1][0]]
+            if len(rebuilt)<3:
+                # A triangle with two seam vertices collapsed onto one sample
+                # becomes an edge shared by the remaining exterior faces.
+                replacements[face] = []
+                continue
+            indices = [corner[0] for corner in rebuilt]
+            if len(set(indices))!=len(indices):
+                raise ValueError('ReSegments: это число сегментов стянуло бы соседний полигон в одной вершине.')
+            if indices!=polygon:
+                if triangulate and len(rebuilt)>3 and any(splits.get(edge) for edge in polygon_edges(polygon)):
+                    spans = [protected[edge] for edge in polygon_edges(polygon) if edge in protected]
+                    source_corners = [(v,i,i,0.) for i,(v,_,_) in enumerate(rebuilt)]
+                    replacements[face] = [[rebuilt[i] for _,i,_,_ in part]
+                                          for part in triangulate_corners(source_corners,points,spans)]
+                else:
+                    replacements[face] = [rebuilt]
+
+        patch = []
+        patch_owners = []
+        for v0,v1 in zip(vs,vs[1:]):
+            for u0,u1 in zip(us,us[1:]):
+                u,v = (u0+u1)/2,(v0+v1)/2
+                owner = self.owner(u,v)
+                corners = []
+                for x,y in ((u0,v0),(u1,v0),(u1,v1),(u0,v1)):
+                    # Prefer the UV side belonging to this cell at exact seams.
+                    probe = self.owner(nextafter(x,u),nextafter(y,v))
+                    corners.append((vertex(x,y),probe,sample(x,y,probe)))
+                patch.append(corners)
+                patch_owners.append(owner)
+
+        old_faces = [polygons[face] for face in replacements]
+        neighbors = {face:[[v for v,_,_ in corners] for corners in pieces]
+                     for face,pieces in replacements.items()}
+        patch_faces = [[v for v,_,_ in corners] for corners in patch]
+        new_faces = [face for parts in neighbors.values() for face in parts]+patch_faces
+        edge_delta = Counter(edge_key(a,b) for face in new_faces for a,b in polygon_edges(face))
+        edge_delta.subtract(edge_key(a,b) for face in old_faces for a,b in polygon_edges(face))
+        if (any(mesh.edge_uses(edge)+edge_delta[edge]!=uses for edge,uses in seam_uses.items())
+                or any(delta>0 and mesh.edge_uses(edge)+delta>2 for edge,delta in edge_delta.items())):
+            raise ValueError('ReSegments: с этим числом сегментов нельзя состыковать соседние полигоны.')
+        used = {vertex for face in new_faces for vertex in face}
+        old_uses = Counter(vertex for face in old_faces for vertex in face)
+        removed = sorted(v for v in self.vertex_coords.keys()-used if old_uses[v]==mesh.vertex_uses[v])
+        keep = np.ones(len(points),dtype=bool)
+        keep[removed] = False
+        kept = np.flatnonzero(keep)
+        mapping = np.zeros(len(points),dtype=np.int32)
+        mapping[kept] = np.arange(len(kept),dtype=np.int32)
+        if len(removed)>1024:
+            points = om.MPointArray([points[index] for index in kept.tolist()])
+        else:
+            for index in reversed(removed):
+                points.remove(index)
+        out_counts, connections = append_faces(mesh.indices,mesh.counts,neighbors,patch_faces)
+        connections = mapping[connections]
+        data = om.MFnMeshData().create()
+        out = om.MFnMesh()
+        out.create(points,native(out_counts),native(connections),parent=data)
+        actual_counts,actual_indices = out.getVertices()
+        if (out.numVertices!=len(points) or not np.array_equal(ints(actual_counts),out_counts)
+                or not np.array_equal(ints(actual_indices),connections)):
+            raise ValueError('ReSegments: Maya не смогла сохранить связность сетки.')
+        if hard_edges:
+            hard = {edge_key(int(mapping[a]),int(mapping[b])) for a,b in hard_edges if keep[a] and keep[b]}
+            candidates = range(out.numEdges)
+            if len(hard)*8<out.numEdges:
+                # Sparse seams and open borders do not require a full edge scan.
+                incident = om.MItMeshVertex(data)
+                candidates = set()
+                for index in {a for a,_ in hard}:
+                    incident.setIndex(index)
+                    candidates.update(incident.getConnectedEdges())
+            edges = [edge for edge in candidates if edge_key(*out.getEdgeVertices(edge)) in hard]
+            if edges:
+                out.setEdgeSmoothings(edges,[False]*len(edges))
+                out.cleanupEdgeSmoothing()
+        face_counts = np.ones(len(mesh.counts),dtype=np.int32)
+        for face,pieces in replacements.items():
+            face_counts[face] = len(pieces)
+        first_patch = len(out_counts)-len(patch)
+        data = self.transfer_attributes(mesh,data,out,points,mapping.tolist(),face_counts,
+                                        polygons,replacements,patch,boundary_coords)
+        owners = np.repeat(np.arange(len(face_counts),dtype=np.int32),face_counts).tolist()+patch_owners
+        data = transfer_face_groups(source,data,owners)
+        return data, list(range(first_patch,len(out_counts)))
+
+    def transfer_attributes(self, mesh, data, out, points, mapping, face_counts,
+                            polygons, replacements, patch, boundary_coords):
+        from recurve_normals import NormalTransfer
+        from recurve_colors import ColorTransfer
+        from recurve_uv import assign_uv_sets
+
+        fn = mesh.fn
+        normals = NormalTransfer(fn,points)
+        if normals.enabled:
+            target = 0
+            for face,count in enumerate(face_counts):
+                if face not in replacements:
+                    for index,vertex in enumerate(mesh.polygon(face)):
+                        normals.add(target,mapping[vertex],face,index,index,0.)
+                else:
+                    for offset,part in enumerate(replacements[face]):
+                        for vertex,donor,weights in part:
+                            if len(weights)==1:
+                                index = weights[0][0]
+                                normals.add(target+offset,mapping[vertex],donor,index,index,0.)
+                target += int(count)
+            for offset,part in enumerate(patch):
+                for vertex,face,weights in part:
+                    if len(weights)==1:
+                        index = weights[0][0]
+                        normals.add(target+offset,mapping[vertex],face,index,index,0.)
+            normals.apply(out)
+
+        selected_corners = defaultdict(list)
+        uv_samples = {}
+        if mesh.uv_sets and boundary_coords:
+            for face in self.faces:
+                for corner,vertex in enumerate(polygons[face]):
+                    if vertex in boundary_coords:
+                        selected_corners[vertex].append((face,corner))
+            for vertex,(u,v) in boundary_coords.items():
+                face = self.owner(u,v)
+                uv_samples[vertex] = face,self.sample(u,v,face)
+
+        uvsets = {}
+        for name,(us,vs,uv_counts,uv_ids) in mesh.uv_sets.items():
+            values = [us.copy(),vs.copy()]
+            cache = {}
+            moved_uvs = {}
+            sampled_uvs = {}
+
+            def sample_uvs(corners):
+                output = []
+                try:
+                    for _,face,weights in corners:
+                        sample_key = face,weights
+                        if sample_key in sampled_uvs:
+                            output.append(sampled_uvs[sample_key])
+                            continue
+                        ids = [(fn.getPolygonUVid(face,corner,name),weight) for corner,weight in weights]
+                        if any(i<0 for i,_ in ids):
+                            raise RuntimeError('Missing UV')
+                        if face not in self.polygons and len(weights)==1:
+                            old_vertex = polygons[face][weights[0][0]]
+                            if old_vertex in uv_samples:
+                                old_uv = ids[0][0]
+                                key = old_vertex,old_uv
+                                if key not in moved_uvs:
+                                    # A welded UV follows the same seam sample; a
+                                    # UV split on the exterior keeps its own ID.
+                                    moved_uvs[key] = ids
+                                    for donor,corner in selected_corners[old_vertex]:
+                                        try:
+                                            if fn.getPolygonUVid(donor,corner,name)==old_uv:
+                                                src,sample = uv_samples[old_vertex]
+                                                moved_uvs[key] = [(fn.getPolygonUVid(src,i,name),w) for i,w in sample]
+                                                break
+                                        except RuntimeError:
+                                            continue
+                                ids = moved_uvs[key]
+                                if any(i<0 for i,_ in ids):
+                                    raise RuntimeError('Missing UV')
+                        index = weighted_id(ids,cache,values,columns=True)
+                        sampled_uvs[sample_key] = index
+                        output.append(index)
+                except RuntimeError:
+                    return []
+                return output
+            changed_uvs = {face:[sample_uvs(part) for part in pieces] for face,pieces in replacements.items()}
+            counts,ids = append_faces(uv_ids,uv_counts,changed_uvs,[sample_uvs(part) for part in patch])
+            uvsets[name] = (*values,native(counts),native(ids))
+        data = assign_uv_sets(data,uvsets,fn.currentUVSetName())
+
+        colors = ColorTransfer(fn)
+        for record in colors.sets.values():
+            def sample_colors(corners):
+                result = []
+                for _,face,weights in corners:
+                    ids = [(record['source'][colors.offsets[face]+corner],weight) for corner,weight in weights]
+                    result.append(-1 if any(i<0 for i,_ in ids) else weighted_id(ids,record['cache'],record['colors']))
+                return result
+            changed_colors = {face:[sample_colors(part) for part in pieces] for face,pieces in replacements.items()}
+            _,ids = append_faces(np.array(record['source'],dtype=np.int32),mesh.counts,
+                                 changed_colors,[sample_colors(part) for part in patch])
+            record['ids'] = ids.tolist()
+        return colors.apply(data)
+
+
+def weighted_id(ids, cache, values, *, columns=False):
+    if len(ids)==1:
+        return ids[0][0]
+    weights = defaultdict(float)
+    for index,weight in ids:
+        weights[index] += weight
+    if len(weights)==1:
+        return next(iter(weights))
+    key = tuple(sorted((index,round(weight,12)) for index,weight in weights.items()))
+    if key not in cache:
+        if columns:
+            cache[key] = len(values[0])
+            for column in values:
+                column.append(sum(column[index]*weight for index,weight in weights.items()))
+        else:
+            cache[key] = len(values)
+            channels = zip(*(values[index] for index in weights))
+            values.append(tuple(sum(channel*weight for channel,weight in zip(row,weights.values()))
+                                for row in channels))
+    return cache[key]
 
 
 class FaceRegion:

@@ -19,3 +19,4 @@ __pycache__/
 /ModelPack_ReCurve_0.1.*/
 /*.zip
 !/ModelPack_ReCurve/vendor/manifold/**/*.pyd
+/ModelPack_ReCurve/vendor/extrudeX/

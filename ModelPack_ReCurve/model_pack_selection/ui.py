@@ -1,8 +1,9 @@
 """Maya entry points and a click-to-fill polygon region context."""
 from maya import cmds,mel
 from maya.api import OpenMaya as om,OpenMayaUI as omui
+from PySide6 import QtCore,QtGui,QtWidgets
+from shiboken6 import isValid,wrapInstance
 from model_pack_bevel.session import without_undo
-from model_pack_repeat import remember
 from slide_for_maya.core import _mesh_fn
 from . import core,path_mode,repeat
 
@@ -12,8 +13,8 @@ _IDENTITIES={}
 _ANCHOR=None
 _BUTTON=1
 _MODIFIERS=None
-_KEEP_BOUNDARY=None
 _MOVED=False
+_HOVER=None
 _GROW_MODE=None
 _GROW_IDENTITIES={}
 _GROW_STATES={}
@@ -89,7 +90,6 @@ def path():
         # Failed/ambiguous requests leave selection, context and Undo intact.
         shutdown()
         _apply({mesh:selected},'Selection Path',kind=kind)
-        remember('Selection Path', path)
         return True
     except (ValueError,RuntimeError) as error:
         cmds.warning('Выделение: '+str(error));return False
@@ -111,14 +111,12 @@ def grow(*,shrink=False,modifiers=None):
     try:
         modifiers=cmds.getModifiers() if modifiers is None else modifiers
         if modifiers&4 and modifiers&1:raise ValueError("Ctrl — широкое направление, Shift — узкое. Зажмите один из них.")
-        kind,components=periodic_targets() if cmds.filterExpand(selectionMask=(31,32)) else (None,{})
-        if kind in ('vertex','edge'):
+        kind,components=periodic_targets() if cmds.filterExpand(selectionMask=(31,32)) else ('face',{})
+        if kind != 'face' and not modifiers&5:
             _reset_growth()
             results={mesh:repeat.grow_components(core.Mesh(mesh),ids,kind,shrink=shrink,
                      narrow=bool(modifiers&1) if modifiers&5 else None) for mesh,ids in components.items()}
             _apply(results,'Selection shrink' if shrink else 'Selection grow',kind=kind)
-            if results != components:
-                remember('Selection Shrink' if shrink else 'Selection Grow', grow, shrink=shrink, modifiers=modifiers & 5)
             return True
         if not modifiers&5:
             _reset_growth()
@@ -139,27 +137,26 @@ def grow(*,shrink=False,modifiers=None):
                     mel.eval(state);om.MGlobal.setActiveSelectionList(original)
             if selected:cmds.select(selected,replace=True)
             else:cmds.select(clear=True)
-            changed = set(original.getSelectionStrings()) != set(om.MGlobal.getActiveSelectionList().getSelectionStrings())
         else:
-            selection=targets(faces_only=True)
+            selection=components or targets(faces_only=True)
             data={mesh:core.Mesh(mesh) for mesh in selection}
             identities={mesh:mesh_data.identity for mesh,mesh_data in data.items()}
-            narrow=bool(modifiers&1);key=_growth_key(selection)
+            narrow=bool(modifiers&1);key=_growth_key(selection);mode=(kind,narrow)
             # Keep recent selections so Undo/Redo can resume the same axes.
-            states=_GROW_STATES.copy() if narrow==_GROW_MODE and identities==_GROW_IDENTITIES else {}
+            states=_GROW_STATES.copy() if mode==_GROW_MODE and identities==_GROW_IDENTITIES else {}
             if key not in states:states={}
             directions={mesh:dict(states.get(key,{}).get(mesh,{})) for mesh in selection}
-            results={mesh:core.grow(data[mesh],faces,narrow=narrow,shrink=shrink,directions=directions[mesh])
-                     for mesh,faces in selection.items()}
-            _apply(results,"Selection shrink" if shrink else "Selection grow")
+            results={}
+            for mesh,ids in selection.items():
+                options=dict(narrow=narrow,shrink=shrink,directions=directions[mesh])
+                results[mesh]=(core.grow(data[mesh],ids,**options) if kind=='face'
+                               else repeat.grow_components(data[mesh],ids,kind,**options))
+            _apply(results,"Selection shrink" if shrink else "Selection grow",kind=kind)
             states.setdefault(key,{mesh:{f:axis for f,axis in directions[mesh].items() if f in selection[mesh]}
                                    for mesh in selection})
             states[_growth_key(results)]={mesh:{f:directions[mesh][f] for f in faces} for mesh,faces in results.items()}
             while len(states)>32:states.pop(next(iter(states)))
-            _GROW_MODE=narrow;_GROW_IDENTITIES=identities;_GROW_STATES=states
-            changed = results != selection
-        if changed:
-            remember('Selection Shrink' if shrink else 'Selection Grow', grow, shrink=shrink, modifiers=modifiers & 5)
+            _GROW_MODE=mode;_GROW_IDENTITIES=identities;_GROW_STATES=states
         return True
     except (ValueError,RuntimeError) as error:
         cmds.warning("Выделение: "+str(error));return False
@@ -195,8 +192,6 @@ def periodic(*,across=False,skip=1):
         results={mesh:operation(core.Mesh(mesh),ids,across=across,skip=skip) for mesh,ids in selection.items()}
         shutdown()
         _apply(results,"Selection repeat groups",kind=kind)
-        if results != selection:
-            remember('Across Ring' if across else 'Along Loop', periodic, across=across, skip=skip)
         return True
     except (ValueError,RuntimeError) as error:
         cmds.warning("Выделение: "+str(error));return False
@@ -205,47 +200,242 @@ def periodic(*,across=False,skip=1):
 def active():return cmds.currentCtx()==CONTEXT
 
 
-def activate_region(*, keep_boundary=None):
-    global _BOUNDARIES,_IDENTITIES,_KEEP_BOUNDARY
+def activate_region():
+    global _BOUNDARIES,_IDENTITIES
     path_mode.shutdown()
     _reset_growth()
-    if active():
-        shutdown()
-        if keep_boundary is None:return False
+    if active():shutdown();return False
     cmds.setToolTo("selectSuperContext")
     try:
         _BOUNDARIES=targets()
-        _KEEP_BOUNDARY=keep_boundary
         _IDENTITIES={mesh:core.Mesh(mesh).identity for mesh in _BOUNDARIES}
         original=om.MGlobal.getActiveSelectionList()
         with without_undo():
             cmds.selectMode(component=True);cmds.selectType(allComponents=False);cmds.selectType(polymeshFace=True)
-            cmds.hilite(list(_BOUNDARIES),replace=True)
+            parents=[]
+            for mesh in _BOUNDARIES:
+                path=_mesh_fn(mesh).dagPath();path.pop();parents.append(path.fullPathName())
+            cmds.hilite(parents,replace=True)
             om.MGlobal.setActiveSelectionList(original)
         callbacks=dict(pressCommand=_press,dragCommand=_drag,releaseCommand=_release,finalize=_finalize,
                        space="screen",undoMode="none",cursor="crossHair")
         if cmds.draggerContext(CONTEXT,exists=True):cmds.draggerContext(CONTEXT,edit=True,**callbacks)
         else:cmds.draggerContext(CONTEXT,**callbacks)
         cmds.setToolTo(CONTEXT)
-        cmds.inViewMessage(amg="Выберите полигон внутри контура · Shift — сохранить контур",pos="midCenterTop",fade=True)
+        _start_hover()
+        cmds.inViewMessage(amg="ЛКМ — заполнить область · Shift — добавить · Ctrl — вычесть",pos="midCenterTop",fade=True)
         return True
     except (ValueError,RuntimeError) as error:
         _finalize();cmds.warning("Выделение: "+str(error));return False
 
 
-def _pick(point):
-    view=omui.M3dView.active3dView();origin,direction=om.MPoint(),om.MVector()
+def _pick(point,view=None):
+    view=view or omui.M3dView.active3dView();origin,direction=om.MPoint(),om.MVector()
     view.viewToWorld(int(point[0]),int(point[1]),origin,direction)
     hits=[]
     for mesh in _BOUNDARIES:
         if not cmds.objExists(mesh):continue
         fn=_mesh_fn(mesh)
+        if not fn.dagPath().isVisible():continue
         hit=fn.closestIntersection(om.MFloatPoint(origin),om.MFloatVector(direction),
                                    om.MSpace.kWorld,1e10,False,accelParams=fn.autoUniformGridParams())
         if hit is not None:hits.append((hit[1],mesh,hit[2]))
     if not hits:raise ValueError("Кликните по поверхности выбранного меша.")
     _,mesh,face=min(hits)
     return mesh,face
+
+
+def _fill_patch(data,barrier,seed,selected,subtract):
+    if not subtract:
+        return core.region(data,barrier,seed)
+    available=selected & (barrier if seed in barrier else selected-barrier)
+    if seed not in available:return set()
+    return next(patch for patch in core.components(available,data.neighbors) if seed in patch)
+
+
+def _hole_meshes():
+    from model_pack_hard_edges import selected_meshes
+    try:
+        return selected_meshes()
+    except ValueError:
+        return []
+
+
+def _hole_edges(mesh):
+    iterator = om.MItMeshEdge(_mesh_fn(mesh).dagPath())
+    while not iterator.isDone():
+        if iterator.onBoundary():
+            yield iterator
+        iterator.next()
+
+
+def select_holes():
+    kind = 'edge'
+    modes = {'vertex': 'polymeshVertex', 'edge': 'polymeshEdge', 'face': 'polymeshFace'}
+    enabled = [name for name, flag in modes.items() if cmds.selectType(query=True, **{flag: True})]
+    if cmds.selectMode(query=True, component=True) and len(enabled) == 1:
+        kind = enabled[0]
+    else:
+        last = path_mode.snapshot().last
+        if last is not None:
+            kind = last[1]
+    results = {}
+    for mesh in _hole_meshes():
+        ids = set()
+        for edge in _hole_edges(mesh):
+            if kind == 'vertex':
+                ids.update((edge.vertexId(0), edge.vertexId(1)))
+            elif kind == 'face':
+                ids.update(edge.getConnectedFaces())
+            else:
+                ids.add(edge.index())
+        if ids:
+            results[mesh] = ids
+    if not results:
+        cmds.warning('Отверстия: на выбранных мешах нет открытых контуров.')
+        return False
+    _apply(results, 'Select Holes', kind=kind)
+    return True
+
+
+class HoleOverlay:
+    def __init__(self):
+        from model_pack_draft.preview import WireOverlay
+        self.preview = WireOverlay()
+        self.preview.color = (241/255, 62/255, 72/255)
+        self.jobs = []
+        if not cmds.about(batch=True):
+            self.jobs = [cmds.scriptJob(event=(event, self.update))
+                         for event in ('SelectionChanged', 'Undo', 'Redo')]
+        self.update()
+
+    def update(self):
+        points, lines = [], []
+        for mesh in _hole_meshes():
+            fn = _mesh_fn(mesh)
+            if not fn.dagPath().isVisible():
+                continue
+            positions = fn.getPoints(om.MSpace.kWorld)
+            for edge in _hole_edges(mesh):
+                index = len(points)
+                points.extend((om.MPoint(positions[edge.vertexId(0)]),
+                               om.MPoint(positions[edge.vertexId(1)])))
+                lines.append((index, index + 1))
+        if lines:
+            self.preview.points, self.preview.edges = points, lines
+            self.preview.bind(None)
+        else:
+            self.preview.close()
+
+    def close(self):
+        for job in self.jobs:
+            if cmds.scriptJob(exists=job):
+                cmds.scriptJob(kill=job)
+        self.preview.close()
+
+
+def _visible_fill_faces(camera, mesh, faces, points, occluders):
+    eye = camera.eyePoint(om.MSpace.kWorld)
+    forward = camera.viewDirection(om.MSpace.kWorld).normal()
+    near = camera.nearClippingPlane
+    own = mesh.autoUniformGridParams()
+    blockers = [(fn,fn.autoUniformGridParams()) for fn in occluders]
+    for face, vertices in faces:
+        center = om.MPoint(sum((om.MVector(points[v]) for v in vertices),om.MVector())/len(vertices))
+        offset = center-eye
+        depth = offset*forward
+        if not near<depth<camera.farClippingPlane:continue
+        origin = center-forward*(depth-near) if camera.isOrtho else eye+offset*(near/depth)
+        toward = center-origin
+        ray = om.MFloatVector(toward.normal())
+        start = om.MFloatPoint(origin)
+        hit = mesh.closestIntersection(start,ray,om.MSpace.kWorld,1e10,False,accelParams=own)
+        if hit is None or hit[2]!=face:continue
+        limit = hit[1]*(1-1e-5)
+        if not any(fn.closestIntersection(start,ray,om.MSpace.kWorld,limit,False,
+                                          accelParams=params) is not None for fn,params in blockers):
+            yield vertices
+
+
+class RegionHover:
+    def __init__(self):
+        from model_pack_draft.preview import WireOverlay
+        self.data={mesh:core.Mesh(mesh) for mesh in _BOUNDARIES}
+        self.preview=WireOverlay()
+        self.key=None
+        self.timer=QtCore.QTimer()
+        self.timer.setInterval(40)
+        self.timer.timeout.connect(self.update)
+        self.timer.start()
+
+    def clear(self):
+        if self.key is not None:
+            self.preview.close()
+            self.key=None
+
+    def update(self):
+        if not active() or QtWidgets.QApplication.mouseButtons():
+            self.clear();return
+        point=QtGui.QCursor.pos()
+        hit=QtWidgets.QApplication.widgetAt(point)
+        if hit is None:self.clear();return
+        for panel in cmds.getPanel(type='modelPanel') or []:
+            try:
+                view=omui.M3dView.getM3dViewFromModelPanel(panel)
+                widget=wrapInstance(int(view.widget()),QtWidgets.QWidget)
+                if not isValid(widget):continue
+                local=widget.mapFromGlobal(point)
+                if not widget.rect().contains(local) or not (
+                        widget is hit or widget.isAncestorOf(hit) or hit.isAncestorOf(widget)):
+                    continue
+                x=local.x()*view.portWidth()/widget.width()
+                y=view.portHeight()-1-local.y()*view.portHeight()/widget.height()
+                mesh,seed=_pick((x,y),view)
+                subtract=bool(cmds.getModifiers()&4)
+                selected=path_mode.snapshot().components.get((mesh,'face'),set()) if subtract else set()
+                key=(panel,mesh,seed,subtract,frozenset(selected),
+                     tuple(view.modelViewMatrix()),tuple(view.projectionMatrix()))
+                if key==self.key:return
+                data=self.data[mesh]
+                patch=_fill_patch(data,_BOUNDARIES[mesh],seed,selected,subtract)
+                if not patch:self.clear();return
+                self.preview.points=data.fn.getPoints(om.MSpace.kWorld)
+                occluders = []
+                isolated = None
+                if cmds.isolateSelect(panel,query=True,state=True):
+                    group = cmds.isolateSelect(panel,query=True,viewObjects=True)
+                    isolated = set()
+                    for member in cmds.sets(group,query=True) or []:
+                        node = member.split('.',1)[0]
+                        isolated.update(cmds.ls(node,long=True) or [])
+                        isolated.update(cmds.ls(node,dag=True,type='mesh',long=True) or [])
+                for name in cmds.ls(dag=True,allPaths=True,type='mesh',long=True,noIntermediate=True,visible=True) or []:
+                    if name!=mesh and (isolated is None or name in isolated):
+                        fn = _mesh_fn(name)
+                        if fn.dagPath().isVisible():occluders.append(fn)
+                self.preview.faces=list(_visible_fill_faces(
+                    om.MFnCamera(view.getCamera()),data.fn,
+                    ((face,data.faces[face]) for face in sorted(patch)),self.preview.points,occluders))
+                self.preview.edges=sorted({tuple(sorted((a,b))) for face in self.preview.faces
+                                          for a,b in zip(face,face[1:]+face[:1])})
+                self.preview.color=(1.,.38,.25) if subtract else (1.,.72,.18)
+                self.preview.bind(view)
+                self.key=key
+                return
+            except (ValueError,RuntimeError,TypeError):
+                continue
+        self.clear()
+
+    def close(self):
+        self.timer.stop()
+        self.timer.deleteLater()
+        self.preview.close()
+
+
+def _start_hover():
+    global _HOVER
+    if not cmds.about(batch=True) and isinstance(QtWidgets.QApplication.instance(),QtWidgets.QApplication):
+        _HOVER=RegionHover()
 
 
 def _press():
@@ -274,20 +464,27 @@ def _release():
         mesh,seed=_pick(anchor);data=core.Mesh(mesh)
         if data.identity!=_IDENTITIES[mesh]:
             raise ValueError("Сетка изменилась. Снова включите выделение области.")
-        keep=bool((cmds.getModifiers() if modifiers is None else modifiers)&1) if _KEEP_BOUNDARY is None else _KEEP_BOUNDARY
-        selected=core.region(data,_BOUNDARIES[mesh],seed,keep_boundary=keep)
-        results=dict(_BOUNDARIES) if keep else {}
-        results[mesh]=selected
-        _apply(results,"Selection region")
-        shutdown()
-        remember('Selection Region', activate_region, keep_boundary=keep)
+        modifiers=cmds.getModifiers() if modifiers is None else modifiers
+        subtract,keep=bool(modifiers&4),bool(modifiers&1)
+        current={name:faces for (name,kind),faces in path_mode.snapshot().components.items() if kind=='face'}
+        patch=_fill_patch(data,_BOUNDARIES[mesh],seed,current.get(mesh,set()),subtract)
+        selection=[mesh+f'.f[{face}]' for face in sorted(patch)]
+        if subtract:
+            if selection:cmds.select(selection,deselect=True)
+        elif keep:
+            boundaries=[name+f'.f[{face}]' for name,faces in _BOUNDARIES.items() for face in sorted(faces)]
+            cmds.select(boundaries+selection,add=True)
+        else:
+            cmds.select(selection,replace=True)
+        if _HOVER is not None:_HOVER.clear()
     except (ValueError,RuntimeError) as error:cmds.warning("Выделение: "+str(error))
 
 
 def _finalize():
-    global _BOUNDARIES,_IDENTITIES,_ANCHOR,_BUTTON,_MODIFIERS,_MOVED,_KEEP_BOUNDARY
+    global _BOUNDARIES,_IDENTITIES,_ANCHOR,_BUTTON,_MODIFIERS,_MOVED,_HOVER
+    if _HOVER is not None:_HOVER.close();_HOVER=None
     _BOUNDARIES={};_IDENTITIES={};_ANCHOR=None
-    _BUTTON=1;_MODIFIERS=None;_MOVED=False;_KEEP_BOUNDARY=None
+    _BUTTON=1;_MODIFIERS=None;_MOVED=False
 
 
 def shutdown(*,clear_growth=True):

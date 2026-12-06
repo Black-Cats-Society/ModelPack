@@ -12,6 +12,7 @@ from dataclasses import replace
 import maya.cmds as cmds
 from maya.api import OpenMaya as om
 from maya.api import OpenMayaUI as omui
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from .core import LiveEdit, SlideError, _EPS, _edges_for_pairs, _mesh_fn, _normal_distances, analyze_selection, apply, _soften_new_edges
 from .bevel import LiveBevel, analyze_bevel_selection, _use_native_bevel
@@ -893,13 +894,62 @@ def _context_selection():
     hilite = om.MGlobal.getHiliteList()
     component_mode = cmds.selectMode(query=True, component=True)
     try:
-        yield
+        # Tool activation belongs outside the geometry Undo stack.
+        with _without_undo():
+            yield
     finally:
         if component_mode:
             om.MGlobal.setHiliteList(hilite)
         # Mode/mask changes can recall Maya's previous component selection.
         # Use the API so restoring this snapshot adds no separate Undo step.
         om.MGlobal.setActiveSelectionList(selection)
+
+def _undo_in_context(context):
+    if cmds.currentCtx() != context or cmds.undoInfo(query=True, undoQueueEmpty=True):
+        return
+    try:
+        cmds.undo()
+    finally:
+        if cmds.currentCtx() != context:
+            selection = om.MGlobal.getActiveSelectionList()
+            hilite = om.MGlobal.getHiliteList()
+            with _without_undo():
+                cmds.setToolTo(context)
+                om.MGlobal.setHiliteList(hilite)
+                om.MGlobal.setActiveSelectionList(selection)
+
+
+class _SlideUndoFilter(QtCore.QObject):
+    def eventFilter(self, target, event):
+        if event.type() not in (QtCore.QEvent.ShortcutOverride, QtCore.QEvent.KeyPress):
+            return False
+        if not event.matches(QtGui.QKeySequence.Undo):
+            return False
+        editors = (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)
+        if (QtWidgets.QApplication.activeModalWidget() or QtWidgets.QApplication.activePopupWidget() or
+                isinstance(target, editors) or isinstance(QtWidgets.QApplication.focusWidget(), editors)):
+            return False
+        context = cmds.currentCtx()
+        if context not in (_CONTEXT, _BEVEL_CONTEXT):
+            return False
+        if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+            QtCore.QTimer.singleShot(0, lambda: _undo_in_context(context))
+        event.accept()
+        return True
+
+
+def _install_undo_filter():
+    app = QtWidgets.QApplication.instance()
+    if not isinstance(app, QtWidgets.QApplication):
+        return
+    old = getattr(app, '_model_pack_slide_undo_filter', None)
+    if isinstance(old, _SlideUndoFilter):
+        return
+    if old is not None:
+        app.removeEventFilter(old)
+        old.deleteLater()
+    app._model_pack_slide_undo_filter = _SlideUndoFilter(app)
+    app.installEventFilter(app._model_pack_slide_undo_filter)
 
 
 def active():
@@ -956,6 +1006,7 @@ def set_bevel_mode(mode, *, update=True):
 def activate_bevel_drag(mode=None, count=None):
     """Activate the two-sided drag tool, including branching selections."""
     was_active=active_bevel()
+    _install_undo_filter()
     if mode is not None:
         set_bevel_mode(mode, update=False)
     if count is not None:
@@ -1011,6 +1062,7 @@ def activate_drag(mode=None, count=None):
     """Activate a lightweight screen-space drag context in Maya's viewport."""
     global _DRAG_MODE
     was_active=active()
+    _install_undo_filter()
     if mode is not None:
         if mode not in ("relative", "uniform"):
             raise SlideError("Режим должен быть relative или uniform.")

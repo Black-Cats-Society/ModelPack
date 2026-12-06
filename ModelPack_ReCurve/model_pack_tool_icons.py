@@ -1,8 +1,18 @@
 """Compact grouped toolbox and monochrome modelling pictograms."""
 from PySide6 import QtCore,QtGui,QtWidgets,QtSvg
 
+PALETTE_BUTTON_SIZE = 48
+
+
+def style_palette_button(button):
+    button.setIconSize(QtCore.QSize(30, 30))
+    button.setFixedSize(PALETTE_BUTTON_SIZE, PALETTE_BUTTON_SIZE)
+    button.setStyleSheet("QPushButton { min-height: 46px; max-height: 46px; padding: 0; }")
+    button.setFocusPolicy(QtCore.Qt.NoFocus)
+
+
 GROUPS={
- 'Mesh':('Combine','Separate','Boolean','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Clean History','Nonplanar HP','Retop','LP Maker'),
+ 'Mesh':('Combine','Separate','Boolean','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Retop','Nonplanar HP','Clean History','LP Maker'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
@@ -15,30 +25,36 @@ PATHS = {
     'Boolean': '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" fill="currentColor" fill-opacity=".20"/>',
     'Boolean Union': '<path d="M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z" fill="currentColor" fill-opacity=".22"/><path d="M12 9v6m-3-3h6"/>',
     'Boolean Difference': '<path d="M12 6a6 6 0 1 0 0 12 6 6 0 0 1 0-12Z" fill="currentColor" fill-opacity=".22"/><path d="M14 12h6m-8-6a6 6 0 0 1 0 12" stroke-dasharray="2 2"/>',
-    'Retop Полигоны': '<path d="m8 3 13 6-5 12-13-6z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
-    'Retop Snap LP': '<path d="M3 19c4-5 14-5 18 0M12 3v9m-3-3 3 3 3-3"/><circle cx="12" cy="16" r="2" fill="currentColor"/><circle cx="4" cy="6" r="1"/><circle cx="20" cy="6" r="1"/>',
-    'Retop Сдвинуть': '<path d="M4 17l7-9 9 10M13 6h7m-3-3 3 3-3 3"/><circle cx="4" cy="17" r="1.5"/><circle cx="20" cy="18" r="1.5"/><circle cx="11" cy="8" r="2" fill="currentColor"/>',
-    'Retop Pause': '<path d="M8 5v14m8-14v14" stroke-width="3"/>',
-    'Retop Resume': '<path d="m8 5 11 7-11 7z" fill="currentColor" fill-opacity=".32" stroke-width="1.8"/>',
-    'Retop Triangle': '<path d="m12 3 9 17H3z" fill="currentColor" fill-opacity=".28" stroke-width="1.8"/>',
-    'Retop N-gon': '<path d="m9 3 9 2 4 8-6 8-9-1-4-8z" fill="currentColor" fill-opacity=".28" stroke-width="1.8"/>',
-    'Retop Узлы': '<path d="m3 5 17-2-2 16-13 2z"/><path d="m3 5 15 14M20 3 5 21" opacity=".65"/><path d="M3 5h.1M20 3h.1M18 19h.1M5 21h.1" stroke-width="4"/>',
-    'Retop Штрихи': '<path d="M4 4c2 5 1 11 3 16m4-17c2 5 1 11 2 17m6-17c1 5 0 11 0 16" opacity=".65"/><path d="M3 8c6 1 12 0 18-2M4 15c6 1 12 0 17-2" stroke-width="2"/>',
-    'Retop Заполнить': '<path d="M3 3h18v18H3zM8 3v18m8-18v18M3 8h18M3 16h18"/><path d="M8 8h8v8H8z" fill="currentColor" opacity=".65"/>',
-    'Retop Разрезать': '<path d="m3 5 17-2-2 16-13 2z"/><path d="m3 18 18-12" stroke-width="2.6"/><path d="m12 12 4-8 5 2-5 4" fill="currentColor" stroke="none"/>',
-    'Retop Смарт ретопо': '<path d="m4 4 7-2 9 4 2 10-8 6-11-5zM4 4l9 6 7-4M13 10l1 12M3 17l10-7 9 6M8 3l-2 9 2 8m9-15 1 14" />',
-    'Retop Двигать пером': '<path d="m3 6 17-3-2 16-13 2zM5 12l14-2M11 5l1 14" opacity=".65"/><path d="M17 11a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z" stroke-width="2"/><circle cx="12" cy="11" r="1" fill="currentColor"/>',
-    'Retop Коллапс': '<path d="m3 5 17-2-2 16-13 2z"/><path d="M3 5l9 7 8-9M5 21l7-9 6 7m-7-7h2" stroke-width="2"/><circle cx="12" cy="12" r="2" fill="currentColor"/>',
-    'Retop Удалить': '<path d="m3 5 17-2-2 16-13 2z" opacity=".65"/><path d="m8 8 8 8m0-8-8 8" stroke-width="2.4"/>',
-    'Retop Скользить': '<path d="M3 5l17-2-2 16-13 2zM4 10l15-2M5 16l14-3M9 4l1 16m5-17-1 16"/><path d="m6 12 12-2m-9-1-3 3 3 2m6-6 3 2-3 3" stroke-width="2"/>',
-    'Retop Отверстия': '<path d="M12 2l8 5v10l-8 5-8-5V7zM12 2l4 10-4 10-4-10zM4 7l4 5-4 5m16-10-4 5 4 5" />',
+    'Circulize': '<circle cx="12" cy="12" r="8" stroke-dasharray="3 2"/><circle cx="12" cy="12" r="5"/>',
+    'Retop Полигоны': '<g transform="scale(.8) translate(-31 -60)"><polygon points="39.483227,60.568514 60.441022,70.090964 52.516773,89.431486 31.558978,79.909036" fill="#00a8ed" fill-opacity="0.32" stroke="#c69c6d" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Snap LP': '<g transform="scale(.8) translate(-273 -402)"><path d="M276.75 425.75 C281.75 419.5 294.25 419.5 299.25 425.75 M288 405.75 L288 417 M284.25 413.25 L288 417 L291.75 413.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="288" cy="422" r="2.5" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="278" cy="409.5" r="1.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="298" cy="409.5" r="1.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Сдвинуть': '<g transform="scale(.8) translate(-273 -345)"><path d="M278 366.25 L286.75 355 L298 367.5 M291.994461 352.5 L300.744461 352.5 M296.994461 348.75 L300.744461 352.5 L296.994461 356.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="278" cy="366.25" r="1.875" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="298" cy="367.5" r="1.875" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><circle cx="286.75" cy="355" r="2.5" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Pause': '<g transform="scale(.8) translate(-361 -499)"><path d="M371 505.25 L371 522.75 M381 505.25 L381 522.75" fill="none" stroke="#d7a47c" stroke-width="3.75" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Resume': '<g transform="scale(.8) translate(-31 -402)"><polygon points="41,408.25 54.75,417 41,425.75" fill="#d7a47c" fill-opacity="0.32" stroke="#d7a47c" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Reset': '<path d="M5 10a7 7 0 1 1 1 7M5 5v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
+    'Retop Select Vertices': '<g fill="currentColor" stroke="none"><circle cx="4" cy="4" r="2.2"/><circle cx="20" cy="4" r="2.2"/><circle cx="20" cy="20" r="2.2"/><circle cx="4" cy="20" r="2.2"/></g>',
+    'Retop Select Faces': '<rect x="4" y="4" width="16" height="16" fill="#00a8ed" fill-opacity=".45" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    'Retop Select Edges': '<rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+    'Retop Clear Selection': '<path d="m18 3-6.5 9.5m-2.6-.7 5.2 3.2-2.3 6H4l4.9-9.2Zm-1.6 3.2 5.5 3.2m-3.1-1.8-2.5 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+    'Retop Triangle': '<g transform="scale(.8) translate(-31 -499)"><polygon points="46,502.75 57.25,524 34.75,524" fill="#f0a456" fill-opacity="0.28" stroke="#c69c6d" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop N-gon': '<g transform="scale(.8) translate(-196 -499)"><polygon points="207.25,502.75 218.5,505.25 223.5,515.25 216,525.25 204.75,524 199.75,514" fill="#b68af1" fill-opacity="0.28" stroke="#c69c6d" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Узлы': '<g transform="scale(.8) translate(-273 -60)"><polygon points="276.75,66.25 298,63.75 295.5,83.75 279.25,86.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M298 63.75 L279.25 86.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" /><path d="M276.75 66.25 L276.875 66.25 M298 63.75 L298.125 63.75 M295.5 83.75 L295.625 83.75 M279.25 86.25 L279.375 86.25" fill="none" stroke="#d7a47c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Штрихи': '<g transform="scale(.8) translate(-31 -117)"><path d="M32.675855 118.883614 C36.006892 127.211205 34.341373 137.204313 37.67241 145.531904 M44.334482 117.218096 C47.665518 125.545687 46 135.538795 47.665518 145.531904 M57.658627 117.218096 C59.324145 125.545687 57.658627 135.538795 57.658627 143.866386" fill="none" stroke="#a67c52" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" /><path d="M31.010337 125.545687 C41.003446 127.211205 50.996554 125.545687 60.989663 122.214651 M32.675855 137.204313 C42.668964 138.869831 52.662072 137.204313 60.989663 133.873277" fill="none" stroke="#ed1c24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Заполнить': '<g transform="scale(.8) translate(-273 -117)"><path d="M273.218096 117.218096 L302.781904 117.218096 L302.781904 146.781904 L273.218096 146.781904 Z M281.430265 117.218096 L281.430265 146.781904 M294.569735 117.218096 L294.569735 146.781904 M273.218096 125.430265 L302.781904 125.430265 M273.218096 138.569735 L302.781904 138.569735" fill="none" stroke="#826952" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><rect x="281.430265" y="125.430265" width="13.13947" height="13.13947" fill="#ed1c24" stroke="#826952" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" /></g>',
+    'Retop Разрезать': '<g transform="scale(.8) translate(-31 -174)"><polygon points="30.392181,176.755556 60.128687,173.257144 56.630274,201.244444 33.890593,204.742856" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><line x1="33.445628" y1="193.545839" x2="57.772885" y2="182.726612" fill="none" stroke="#ed1c24" stroke-width="3.25" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="32.55555" cy="193.944319" rx="2.623809" ry="2.767187" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="58.768193" cy="182.734401" rx="2.623809" ry="2.767187" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Смарт ретопо': '<g transform="scale(.8) translate(-273 -174)"><path d="M273.815502 176.207884 C277.134756 184.506019 277.498233 193.248188 277.317396 202.761915" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M286.308121 176.751291 C289.627375 185.049425 289.510415 193.626262 288.752144 202.761915" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M298.654288 173.998506 C301.615994 182.719905 301.865564 192.350389 300.563486 200.225259" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M274.415434 176.207884 C284.080306 177.574621 288.403637 177.02487 298.654288 173.998506 M277.498233 202.761915 C287.455995 204.421542 292.576806 203.544513 300.874941 200.225259" fill="none" stroke="#c69c6d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Двигать пером': '<g transform="scale(.8) translate(-31 -231)"><path d="M31.74452 242.985401 L53.865348 236.215098 L49.513849 257.821057 L31.558978 262.982741 Z M31.923596 251.217788 L51.689598 245.612005 M41.225072 240.388489 L41.968617 260.008558" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" /><circle cx="53.351392" cy="237.063841" r="7.435456" fill="none" stroke="#ed1c24" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" /><circle cx="53.351392" cy="237.063841" r="1.487091" fill="#ed1c24" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Коллапс': '<g transform="scale(.8) translate(-273 -231)"><polygon points="286.801339,237.264544 288.947811,237.011138 298.249189,258.550618 279.646433,261.422549" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="287.905267" cy="237.612716" rx="2.861962" ry="2.871931" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M294.726974 236.92044 L303.762095 236.202458 M299.019917 232.612544 L294.726974 236.92044 L299.019917 239.792371" fill="none" stroke="#d7a47c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M281.005955 237.865523 L272.033914 239.153668 M276.992194 242.436435 L281.005955 237.865523 L276.541122 235.27089" fill="none" stroke="#d7a47c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Удалить': '<g transform="scale(.8) translate(-31 -288)"><polygon points="31.010337,290.920053 59.739663,287.468639 56.359742,315.079947 34.390258,318.531361" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" /><path d="M38.249209 295.878118 L52.500791 308.893544 M51.747912 295.109313 L39.002088 309.662349" fill="none" stroke="#ed1c24" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Скользить': '<g transform="scale(.8) translate(-273 -288)"><polygon points="273.76736,292.289477 302.370202,289.044156 299.005161,315.00672 277.1324,318.252041" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M278.7309 305.23938 L296.397361 302.399725 M283.77846 300.371399 L278.7309 305.23938 L283.77846 308.484701 M292.359101 299.013953 L297.406662 302.259273 L292.359101 307.127254" fill="none" stroke="#d7a47c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><line x1="288.590987" y1="293.452328" x2="287.779291" y2="313.845406" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Отверстия': '<g transform="scale(.8) translate(-31 -345)"><polygon points="46,347.5 56,353.75 56,366.25 46,372.5 36,366.25 36,353.75" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><polygon points="46,347.5 51,360 46,372.5 41,360" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><polyline points="36,353.75 41,360 36,366.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><polyline points="56,353.75 51,360 56,366.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
     'Region': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/>',
     'Path': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 3v14h14" stroke-width="2.7"/>',
     'Grow': '<path d="M8 3h8v18H8z" fill="currentColor" stroke="none"/><path d="M8 7h8M8 17h8" stroke="#353b41" stroke-width="1"/><path d="m5 8-3 4 3 4m14-8 3 4-3 4" stroke-width="2"/>',
     'Shrink': '<path d="M8 3h8v18H8z" opacity=".55"/><path d="M8 7h8v10H8z" fill="currentColor" stroke="none"/><path d="m2 8 3 4-3 4m20-8-3 4 3 4" stroke-width="2"/>',
-    'Along Loop': '<path d="M12 2l7 3 3 7-3 7-7 3-7-3-3-7 3-7zM12 7l3.5 1.5L17 12l-1.5 3.5L12 17l-3.5-1.5L7 12l1.5-3.5z" opacity=".68"/><path d="M5 5l7-3v5L8.5 8.5zM19 5l3 7h-5l-1.5-3.5zM19 19l-7 3v-5l3.5-1.5zM5 19l-3-7h5l1.5 3.5z" fill="currentColor" stroke="none"/>',
-    'Across Ring': '<path d="M12 2l6 2 4 5v6l-4 5-6 2-6-2-4-5V9l4-5zM12 2v20M6 4 4 12l2 8m12-16 2 8-2 8" opacity=".68"/><path d="M6 4h12l1 3H5zm-2 6h16v4H4zm1 7h14l-1 3H6z" fill="currentColor" stroke="none"/>',
+    'Along Loop': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M6.2 10.3h4.2v3.4H6.2z M13.6 10.3h4.2v3.4h-4.2z"/></g>',
+    'Across Ring': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M10.3 5.2h3.4v5.2h-3.4z M10.3 13.6h3.4v5.2h-3.4z"/></g>',
     '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
@@ -46,7 +62,6 @@ PATHS = {
 'ExtrudeX': '<path d="M3 14l9 5 9-5-9-5zM12 9V2m-3 3 3-3 3 3"/>',
 'Crease': '<path d="M2.5 8.5 4.5 17 8.5 21h7l4-4 2-8.5M7 11.5 8.5 21m8.5-9.5L15.5 21"/><path d="M4.5 5.5 21.5 8.5M15 3.5l-8 8" stroke-width="0.8" opacity=".55"/><path d="M2.5 8.5 4.5 5.5 9 3.5h6l4.5 2 2 3-4.5 3H7Z" stroke-width="2.4"/>',
 'Make Planar': '<path d="M2 17h20M5 4v9m7-9v9m7-9v9M3 11l2 2 2-2m3 0 2 2 2-2m3 0 2 2 2-2"/>',
-'Circulize': '<circle cx="12" cy="12" r="8"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
 'Nonplanar HP': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
 'Curve Editor': '<path d="M3 19C4 3 20 21 21 5M2 18h3v3H2zM19 3h3v3h-3z"/>',
 'Intersect Curve': '<path d="M3 4l18 16M3 20L21 4M12 3v18"/>',
@@ -83,17 +98,33 @@ _CACHE={}
 def icon(name):
  if name in _CACHE:return _CACHE[name]
  result=QtGui.QIcon()
+ if name not in PATHS:return result
  colors = ('#62c886', '#83dfa2') if name == '_update' else ('#d7a47c', '#e3b38c')
  colors = {
   'Retop Полигоны': ('#00a8ed', '#63d4ff'),
+  'Retop Select Vertices': ('#d7a47c', '#314c47'),
+  'Retop Select Faces': ('#d7a47c', '#314c47'),
+  'Retop Select Edges': ('#d7a47c', '#314c47'),
   'Retop Triangle': ('#f0a456', '#ffd095'),
   'Retop N-gon': ('#b68af1', '#d5b8ff'),
  }.get(name, colors)
  for state,color in zip((QtGui.QIcon.Off, QtGui.QIcon.On), colors):
   body=PATHS[name].replace('currentColor',color)
-  svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>'
+  svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g id="glyph" fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>'
   pix=QtGui.QPixmap(64,64);pix.fill(QtCore.Qt.transparent);p=QtGui.QPainter(pix)
-  QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(p);p.end()
+  renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode()))
+  if name.startswith("Retop "):
+   # VectorCraft edits can extend past the original 24-unit icon canvas.
+   bounds = renderer.boundsOnElement("glyph").adjusted(-1, -1, 1, 1)
+   bounds = bounds.united(QtCore.QRectF(0, 0, 24, 24))
+   side = max(bounds.width(), bounds.height())
+   view_box = QtCore.QRectF(0, 0, side, side)
+   view_box.moveCenter(bounds.center())
+   renderer.setViewBox(view_box)
+   renderer.render(p, QtCore.QRectF(4, 4, 56, 56))
+  else:
+   renderer.render(p)
+  p.end()
   result.addPixmap(pix,QtGui.QIcon.Normal,state)
  _CACHE[name]=result;return result
 
