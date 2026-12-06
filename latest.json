@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.214-recurve-fastdraft",
+  "tag_name": "v0.1.216-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-05T19:52:22Z",
-  "body": "ReSegments supports closed quad belts, smooth resampling and a Triangles / N-gons mode for adjacent faces. Fill preview culls occluded faces by face-center visibility. Updated selection icons and swapped Retop / Clean History buttons.\n\nSlide Bevel endpoints stay on transverse quad edges and Relative follows each rail. Ctrl+Z preserves Clone Slide and Slide Bevel tool contexts.\n\nVerified from the extracted package in Maya 2027 on Windows. All 24 targeted geometry, Undo and offscreen UI checks passed. Partially occluded Fill faces use center visibility.\r\n",
+  "published_at": "2026-12-06T10:00:38Z",
+  "body": "Merges the local 0.1.182 work (LP Maker, Boolean with the bundled Manifold library, Pie menu) into GitHub 0.1.215. Retop uses the 0.1.215 version. Fixes from 0.1.215: the toolbox opens again (the Circulize button was missing and raised KeyError), G repeats the last tool again, and Fast Draft no longer fails on hidden meshes in Maya 2025. The native geometry/offscreen UI checks and the LP Maker checks ran in Maya 2025 on Windows. ExtrudeX vendor files are obtained separately.",
   "assets": [
     {
-      "name": "ModelPack_0.1.214-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.214-recurve-fastdraft/ModelPack_0.1.214-recurve-fastdraft.zip",
-      "size": 1101199,
-      "digest": "sha256:563270f8cddd90cc93761b6bdacb6581e1cf09637252303f8c3c0eea8d946a77"
+      "name": "ModelPack_0.1.216-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.216-recurve-fastdraft/ModelPack_0.1.216-recurve-fastdraft.zip",
+      "size": 3231053,
+      "digest": "sha256:1d41ca8bc019e39502531d66de04171731cd7a51a5cdec70812fc8722b730954"
     }
   ]
 }
