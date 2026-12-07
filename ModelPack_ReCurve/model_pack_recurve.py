@@ -58,7 +58,8 @@ def ensure_runtime():
                   not callable(getattr(sys.modules['recurve'], 'transfer_face_groups', None)) or
                   not hasattr(sys.modules['recurve'].Session, 'rebuild_face_grid') or
                   not getattr(sys.modules['recurve'], 'FACE_GRID_TOPOLOGY_MODE', False) or
-                  not getattr(sys.modules['recurve'],'VERTEX_COLOR_SUPPORT',False)):
+                  not getattr(sys.modules['recurve'],'VERTEX_COLOR_SUPPORT',False) or
+                  not callable(getattr(sys.modules['recurve'], 'finish_from_keyboard', None))):
         reload_runtime()
     if not ready or not cmds.pluginInfo('recurve', query=True, loaded=True):
         runpy.run_path(str(ROOT / 'install_recurve.py'), run_name='__main__')
@@ -702,6 +703,7 @@ def open_panel(window, section='segments', view=None):
             recurve.MENU.hide();recurve.MENU.deleteLater()
         recurve.MENU = panel
     panel._model_pack_cancel = lambda: close_panel(window)
+    panel._model_pack_apply = lambda: apply_panel(window)
     title = 'Control Curve' if section == 'controls' else 'ReSegments'
     window.show();window.raise_()
     show_cursor_panel(window, panel, title)
@@ -732,6 +734,12 @@ def request(window, section):
                 window._active_tool = 'retop' if getattr(window, '_retop_panel', None) is not None else None
         else:open_panel(window, section)
     ENGINE.queue_idle(run)
+
+
+def apply_panel(window):
+    """Enter: commit the preview, then close like Esc does."""
+    if ENGINE is not None and ENGINE.SESSION is not None:ENGINE.SESSION.finish(True)
+    close_panel(window)
 
 
 def close_panel(window):

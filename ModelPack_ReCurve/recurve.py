@@ -1209,11 +1209,19 @@ class WheelListener(QtCore.QObject):
                     event.accept();return True
                 if typ==QtCore.QEvent.KeyPress and event.key() in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
                     focus=QtWidgets.QApplication.focusWidget()
-                    if any(MENU.owns(target) and isinstance(target,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox)) for target in (obj,focus)):
-                        if any(target is MENU.control_points or target is MENU.control_points.lineEdit() for target in (obj,focus)):
+                    field=next((target for target in (obj,focus) if MENU.owns(target) and isinstance(target,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox))),None)
+                    if isinstance(field,QtWidgets.QLineEdit) and isinstance(field.parentWidget(),QtWidgets.QAbstractSpinBox):
+                        field=field.parentWidget()
+                    # A field that merely holds focus has nothing to confirm: Enter applies the tool.
+                    if isinstance(field,(QtWidgets.QSpinBox,QtWidgets.QDoubleSpinBox)) and field.cleanText()==field.textFromValue(field.value()):
+                        field=None
+                    if field is not None:
+                        if field is MENU.control_points:
                             MENU.control_points.interpretText()
                             MENU.queue_control_points(MENU.control_points.value())
-                        return False
+                        if not isinstance(field,QtWidgets.QAbstractSpinBox):return False
+                        # Confirm the typed value and release focus so the next Enter applies.
+                        field.interpretText();field.clearFocus();event.accept();return True
                 if typ==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
                     if event.key()==QtCore.Qt.Key_Alt:
                         self.alt_tap=not bool(event.modifiers() & (QtCore.Qt.ControlModifier|QtCore.Qt.ShiftModifier))
@@ -1239,7 +1247,7 @@ class WheelListener(QtCore.QObject):
                     if modifiers != QtCore.Qt.NoModifier and not (commit and modifiers == QtCore.Qt.KeypadModifier):
                         return False
                     if typ == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
-                        queue_idle(lambda: handle_finish(commit))
+                        queue_idle(lambda: finish_from_keyboard(commit))
                     event.accept()
                     return True
                 if typ == QtCore.QEvent.KeyPress:
@@ -1306,6 +1314,13 @@ def dispatch_control_wheel():
 def handle_finish(commit):
     if SESSION:
         SESSION.finish(commit)
+
+
+def finish_from_keyboard(commit):
+    # A host panel that declares Enter/Esc actions also closes itself; otherwise only the preview ends.
+    action = getattr(MENU, '_model_pack_apply' if commit else '_model_pack_cancel', None)
+    if callable(action):action()
+    else:handle_finish(commit)
 
 
 class RecurveMenu(QtWidgets.QDialog):
