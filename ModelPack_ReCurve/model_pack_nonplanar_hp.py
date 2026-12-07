@@ -114,6 +114,60 @@ def diagonals(ids, points, surfaces):
     return result if turn(*ring) > eps else None
 
 
+def preserve_shading(topology, original):
+    """Restore source edge flags and corner normals on the triangulated mesh."""
+    source = om.MFnMesh(original)
+    output = om.MFnMeshData().create()
+    result = om.MFnMesh(om.MFnMesh().copy(topology, output))
+    if result.numVertices != source.numVertices:
+        return output
+
+    edge_flags = {frozenset(source.getEdgeVertices(edge)): source.isEdgeSmooth(edge)
+                  for edge in range(source.numEdges)}
+    edges = list(range(result.numEdges))
+    smooth = [edge_flags.get(frozenset(result.getEdgeVertices(edge)), True) for edge in edges]
+    result.setEdgeSmoothings(edges, smooth)
+    result.cleanupEdgeSmoothing()
+    result.getNormals()
+
+    rings = [frozenset(source.getPolygonVertices(face)) for face in range(source.numPolygons)]
+    by_ring = {ring: face for face, ring in enumerate(rings)}
+    by_vertex = {}
+    for face, ring in enumerate(rings):
+        if len(ring) > 3:
+            for vertex in ring:
+                by_vertex.setdefault(vertex, []).append(face)
+    normals, normal_faces, normal_vertices = [], [], []
+    _, source_ids = source.getNormalIds()
+    source_values = source.getNormals()
+    source_offsets = []
+    position = 0
+    for face in range(source.numPolygons):
+        source_offsets.append(position)
+        position += len(source.getPolygonVertices(face))
+    for face in range(result.numPolygons):
+        corners = result.getPolygonVertices(face)
+        ring = frozenset(corners)
+        parent = by_ring.get(ring)
+        if parent is None:
+            candidates = [i for i in by_vertex.get(corners[0], ()) if ring < rings[i]]
+            if len(candidates) == 1:
+                parent = candidates[0]
+        if parent is not None:
+            source_corners = list(source.getPolygonVertices(parent))
+            offset = source_offsets[parent]
+            for vertex in corners:
+                source_id = source_ids[offset + source_corners.index(vertex)]
+                normals.append(om.MVector(source_values[source_id]))
+                normal_faces.append(face)
+                normal_vertices.append(vertex)
+    result.setFaceVertexNormals(normals, normal_faces, normal_vertices)
+    # Writing face-vertex normals makes Maya harden the affected edges.
+    # Restore the flags after the write, without regenerating the normals.
+    result.setEdgeSmoothings(edges, smooth)
+    return output
+
+
 def apply(lp, hp, faces):
     if any(lp.node() == p.node() for p in hp):
         raise ValueError("Назначьте разные меши для LP и HP.")
@@ -149,13 +203,24 @@ def apply(lp, hp, faces):
     if cuts:
         if not cmds.undoInfo(query=True, state=True):
             raise ValueError("Для отмены триангуляции включите Undo в настройках Maya.")
-        cmds.undoInfo(openChunk=True, chunkName="Nonplanar HP")
+        import model_pack_modifiers as modifiers
+        modifiers.ensure_plugin(modifiers.PLUGIN)
+        cmds.undoInfo(openChunk=True, chunkName="Nonplanar")
         completed = 0
         try:
-            for a,b in cuts:
-                cmds.polyConnectComponents(name + ".vtx[%d]" % a, name + ".vtx[%d]" % b,
-                                           constructionHistory=False, insertWithEdgeFlow=False)
+            original = None
+            for a, b in cuts:
+                cut = cmds.polyConnectComponents(f"{name}.vtx[{a}]", f"{name}.vtx[{b}]",
+                                                constructionHistory=True, insertWithEdgeFlow=False)[0]
                 completed += 1
+                if original is None:
+                    original = cmds.connectionInfo(cut + ".inputPolymesh", sourceFromDestination=True)
+            destination = name + ".inMesh"
+            topology = cmds.connectionInfo(destination, sourceFromDestination=True)
+            normals = cmds.createNode("modelPackNonplanarNormals", name="nonplanarNormals#")
+            cmds.connectAttr(original, normals + ".sourceMesh")
+            cmds.connectAttr(topology, normals + ".inputMesh")
+            cmds.connectAttr(normals + ".outputMesh", destination, force=True)
         except Exception:
             cmds.undoInfo(closeChunk=True)
             if completed:
@@ -168,7 +233,7 @@ def apply(lp, hp, faces):
 
 class Panel(QtWidgets.QGroupBox):
     def __init__(self, toolbox):
-        super().__init__("Nonplanar HP", toolbox)
+        super().__init__("Nonplanar", toolbox)
         self.setObjectName("modelPackNonplanarHP")
         self.lp = None
         self.hp = []
@@ -318,7 +383,7 @@ def toggle(toolbox):
     panel = Panel(toolbox)
     panel._model_pack_cancel = lambda: close(toolbox)
     toolbox._nonplanar_hp_panel = panel
-    show_cursor_panel(toolbox, panel, 'Nonplanar HP')
+    show_cursor_panel(toolbox, panel, 'Nonplanar')
     toolbox.nonplanar_hp_button.setChecked(True)
     toolbox.layout().activate()
     toolbox.resize(toolbox.width(), toolbox.sizeHint().height())

@@ -1312,7 +1312,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Circulize", None, self.tool_circulize, None),
             ("Clean History", None, self.tool_clean_history, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
-            ("Nonplanar HP", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
+            ("Nonplanar", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
             ("Retop", None, lambda: model_pack_retop.toggle(self), None),
             ("LP Maker", None, lambda: model_pack_lp_maker.toggle(self), None),
         ]
@@ -1421,7 +1421,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self.retop_button = btn
                 btn.setCheckable(True)
                 btn.setToolTip("Ретопология с привязкой к опорному мешу.")
-            if label == "Nonplanar HP":
+            if label == "Nonplanar":
                 self.nonplanar_hp_button = btn
                 btn.setCheckable(True)
             if label == "LP Maker":
@@ -1603,7 +1603,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return None
 
     def _run_tool(self, name, command):
-        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'LP Maker', 'Select', 'Retop'):return command()
+        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",

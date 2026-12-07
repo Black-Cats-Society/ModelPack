@@ -127,6 +127,37 @@ class CylinderCapsNode(om.MPxNode):
         _finish(data,plug,cls.outputMesh,output)
 
 
+class NonplanarNormalsNode(om.MPxNode):
+    name = 'modelPackNonplanarNormals'
+    id = om.MTypeId(0x0013B2FB)
+
+    @staticmethod
+    def creator():
+        return NonplanarNormalsNode()
+
+    @staticmethod
+    def initialize():
+        cls = NonplanarNormalsNode
+        inputs = [_mesh_attr(cls, 'inputMesh', 'in'), _mesh_attr(cls, 'sourceMesh', 'src')]
+        _mesh_attr(cls, 'outputMesh', 'out', True)
+        for attribute in inputs:
+            cls.attributeAffects(attribute, cls.outputMesh)
+
+    def compute(self, plug, data):
+        cls = type(self)
+        if plug != cls.outputMesh:
+            return None
+        topology = data.inputValue(cls.inputMesh).asMesh()
+        original = data.inputValue(cls.sourceMesh).asMesh()
+        if topology.isNull():
+            return
+        if original.isNull():
+            _finish(data, plug, cls.outputMesh, topology)
+            return
+        from model_pack_nonplanar_hp import preserve_shading
+        _finish(data, plug, cls.outputMesh, preserve_shading(topology, original))
+
+
 class SetSlideResult(om.MPxCommand):
     @staticmethod
     def creator():return SetSlideResult()
@@ -145,7 +176,7 @@ class SetSlideResult(om.MPxCommand):
 
 def initializePlugin(plugin):
     fn=om.MFnPlugin(plugin,'Model Pack','1.0','Any')
-    for cls in (ResetTubeNode,SlideResultNode,CylinderCapsNode):fn.registerNode(cls.name,cls.id,cls.creator,cls.initialize)
+    for cls in (ResetTubeNode,SlideResultNode,CylinderCapsNode,NonplanarNormalsNode):fn.registerNode(cls.name,cls.id,cls.creator,cls.initialize)
     fn.registerCommand('modelPackSetSlideResult',SetSlideResult.creator)
     from model_pack_mirror_session import MirrorEditCommand,MirrorApplyCommand
     fn.registerCommand('modelPackMirrorEdit',MirrorEditCommand.creator)
@@ -157,4 +188,4 @@ def uninitializePlugin(plugin):
     fn.deregisterCommand('modelPackSetSlideResult')
     fn.deregisterCommand('modelPackMirrorEdit')
     fn.deregisterCommand('modelPackApplyMirror')
-    for cls in (CylinderCapsNode,ResetTubeNode,SlideResultNode):fn.deregisterNode(cls.id)
+    for cls in (NonplanarNormalsNode,CylinderCapsNode,ResetTubeNode,SlideResultNode):fn.deregisterNode(cls.id)

@@ -24,7 +24,7 @@ PIE_SIZE = 18
 DURATION = 320
 DEFAULT_SLOTS = dict(zip(("N", "NE", "E", "SE", "S", "SW", "W", "NW"), (
     "Select", "Hard Edges", "Bevel", "Make Planar",
-    "Nonplanar HP", "Reset Tube", "Mirror Cut", "Control Curve",
+    "Nonplanar", "Reset Tube", "Mirror Cut", "Control Curve",
 )))
 _clients = globals().get("_clients", weakref.WeakSet())
 _buttons = globals().get("_buttons", {})
@@ -424,26 +424,26 @@ def icon_key(node):
 
 
 def button_icon(key):
-    button = _buttons.get(key)
+    button = _buttons.get("Nonplanar" if key == "Nonplanar HP" else key)
     if button is None or not isValid(button) or button.icon().isNull():
         return None
     return button.icon()
 
 
 def checked(action):
-    button = _buttons.get(action)
+    button = _buttons.get("Nonplanar" if action == "Nonplanar HP" else action)
     if button is None or not isValid(button) or not button.isCheckable():
         return None
     return button.isChecked()
 
 
 def action_enabled(action):
-    button = _buttons.get(action)
+    button = _buttons.get("Nonplanar" if action == "Nonplanar HP" else action)
     return button is not None and isValid(button) and button.isEnabled()
 
 
 def run_action(action):
-    button = _buttons.get(action)
+    button = _buttons.get("Nonplanar" if action == "Nonplanar HP" else action)
     if button is not None and isValid(button):
         QtCore.QTimer.singleShot(0, button.click)
 

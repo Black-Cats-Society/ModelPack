@@ -124,9 +124,10 @@ def repair_shelves(save=False):
         for item in cmds.shelfLayout(shelf, q=True, childArray=True) or []:
             if cmds.objectTypeUI(item) != 'shelfButton':continue
             if cmds.shelfButton(item, q=True, annotation=True) != 'Model Pack by Black Cats Society':continue
-            if cmds.shelfButton(item, q=True, command=True) != shelf_command():
+            if (cmds.shelfButton(item, q=True, command=True) != shelf_command()
+                    or cmds.shelfButton(item, q=True, imageOverlayLabel=True)):
                 cmds.shelfButton(item, e=True, command=shelf_command(), sourceType='python',
-                                 image=str(ROOT / 'icons' / 'Model_pack.png'))
+                                 image=str(ROOT / 'icons' / 'Model_pack.png'), imageOverlayLabel='')
                 changed.append(shelf)
     if save:
         directory = Path(cmds.internalVar(userShelfDir=True))
