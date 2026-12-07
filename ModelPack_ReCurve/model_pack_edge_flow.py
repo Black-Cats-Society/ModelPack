@@ -598,21 +598,53 @@ def flow_paths(fn, edges):
     return result
 
 
-def _path_positions(points, vertices, closed, mode):
-    path=list(vertices)+([vertices[0]] if closed else [])
-    lengths=[0.];positions={}
+def _on_surface(fn, surface_vertices, vertex, point):
+    projected, face = fn.getClosestPoint(point, om.MSpace.kWorld)
+    surface_vertices.setIndex(vertex)
+    return projected if face in surface_vertices.getConnectedFaces() else None
+
+
+def _path_positions(fn, points, vertices, closed, mode, surface_vertices=None):
+    path=list(vertices)+([vertices[0]] if closed else []);positions={}
+    lengths=[0.]
     for a,b in zip(path,path[1:]):lengths.append(lengths[-1]+(points[b]-points[a]).length())
     total=lengths[-1]
     if not math.isfinite(total) or total<=1e-12:raise ValueError('У цепочки рёбер нулевая длина.')
     count=len(vertices) if closed else len(vertices)-1
     for index,vertex in enumerate(vertices):
-        if index==0 or not closed and index==len(vertices)-1:continue
-        if mode=='relax':
-            # Average along this contour only. Never include the opposite
-            # end of a wall edge: that would pull its top/bottom off plane.
-            before=points[vertices[index-1]];after=points[vertices[(index+1)%len(vertices)]]
-            point=points[vertex]+((before-points[vertex])+(after-points[vertex]))*.25
+        if not closed and index in (0, len(vertices) - 1):
+            continue
+        if mode == 'relax':
+            start = points[vertex]
+            previous = start - points[vertices[index - 1]]
+            following = points[vertices[(index + 1) % len(vertices)]] - start
+            step = (following.length() - previous.length()) * .25
+            direction = (previous.normal() + following.normal()).normal()
+            point = start + direction * step
+            bend = following - previous
+            if closed or 1 < index < len(vertices) - 2:
+                before = points[vertices[index - 2]]
+                after = points[vertices[(index + 2) % len(vertices)]]
+                left_bend = previous - (start - previous - before)
+                right_bend = (after - (start + following)) - following
+                # Correct deviations from the neighboring curvature.
+                expected = (left_bend + right_bend) * .5
+                deviation = bend - expected
+                if deviation.length() <= .2 * max(bend.length(), expected.length()):
+                    deviation = om.MVector()
+            else:
+                deviation = bend
+            point += (deviation - direction * (deviation * direction)) * .2
+            if surface_vertices is not None:
+                projected = _on_surface(fn, surface_vertices, vertex, point)
+                if projected is not None:
+                    point = projected
+                else:
+                    rail = following if step > 0 else previous
+                    point = start + rail.normal() * step
         else:
+            if index == 0:
+                continue
             distance=total*index/count
             segment=min(bisect.bisect_right(lengths,distance)-1,len(path)-2)
             span=lengths[segment+1]-lengths[segment]
@@ -623,9 +655,12 @@ def _path_positions(points, vertices, closed, mode):
     return positions
 
 
-def positions_for(fn, edges, mode):
+def positions_for(fn, edges, mode, *, preserve_shape=False):
     points=fn.getPoints(om.MSpace.kWorld);positions={}
-    for vertices,closed in flow_paths(fn,edges):positions.update(_path_positions(points,vertices,closed,mode))
+    surface_vertices = (om.MItMeshVertex(fn.dagPath())
+                        if preserve_shape and mode == 'relax' else None)
+    for vertices,closed in flow_paths(fn,edges):
+        positions.update(_path_positions(fn,points,vertices,closed,mode,surface_vertices))
     return positions
 
 
@@ -664,7 +699,7 @@ def face_lines(fn, faces):
     return lines
 
 
-def face_positions(fn, faces, mode):
+def face_positions(fn, faces, mode, *, preserve_shape=False):
     """Both grid directions act on the same points and their moves add up.
     Space repeats until the grid settles; Relax is one step, as for edges."""
     original=fn.getPoints(om.MSpace.kWorld);points=om.MPointArray(original)
@@ -672,17 +707,22 @@ def face_positions(fn, faces, mode):
     for _ in range(1 if mode=='relax' else 50):
         step={}
         for vertices,closed in lines:
-            for vertex,point in _path_positions(points,vertices,closed,mode).items():
+            for vertex,point in _path_positions(fn,points,vertices,closed,mode).items():
                 step[vertex]=step.get(vertex,points[vertex])+(point-points[vertex])
         if not step:break
         largest=max((point-points[vertex]).length() for vertex,point in step.items())
+        if preserve_shape and mode=='relax':
+            surface=om.MItMeshVertex(fn.dagPath())
+            for vertex,point in step.items():
+                projected=_on_surface(fn,surface,vertex,point)
+                if projected is not None:step[vertex]=projected
         for vertex,point in step.items():points[vertex]=point
         moved|=step.keys()
         if largest<1e-7:break
     return {vertex:points[vertex] for vertex in moved if (points[vertex]-original[vertex]).length()>1e-12}
 
 
-def apply(mode,reference=None):
+def apply(mode,reference=None,*,preserve_shape=False):
     if mode not in ('relax','space','parallel'):raise ValueError('Неизвестное действие Edge Flow.')
     faces=mode!='parallel' and _selection_is_faces()
     selection=om.MGlobal.getActiveSelectionList();targets=selected_edges(faces=faces);jobs=[]
@@ -692,7 +732,7 @@ def apply(mode,reference=None):
         if mode=='parallel':
             reference_edges=protected.get(mesh,set())
             positions=parallel_positions(fn,edges-reference_edges,direction,reference_edges)
-        else:positions=(face_positions if faces else positions_for)(fn,edges,mode)
+        else:positions=(face_positions if faces else positions_for)(fn,edges,mode,preserve_shape=preserve_shape)
         if positions:jobs.append((mesh,positions))
     if not jobs:return 0
     # Prepare every target first. A later native command failure rolls back

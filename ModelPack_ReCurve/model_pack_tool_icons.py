@@ -12,7 +12,7 @@ def style_palette_button(button):
 
 
 GROUPS={
- 'Mesh':('Combine','Separate','Boolean','Extract Faces','Detach Faces','Mirror Cut','Mirror Dup','Retop','Nonplanar HP','Clean History','LP Maker'),
+ 'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','LP Maker','Retop','Boolean','Nonplanar','Clean History'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
@@ -90,7 +90,7 @@ PATHS = {
 'ExtrudeX': '<path d="M3 14l9 5 9-5-9-5zM12 9V2m-3 3 3-3 3 3"/>',
 'Crease': '<path d="M2.5 8.5 4.5 17 8.5 21h7l4-4 2-8.5M7 11.5 8.5 21m8.5-9.5L15.5 21"/><path d="M4.5 5.5 21.5 8.5M15 3.5l-8 8" stroke-width="0.8" opacity=".55"/><path d="M2.5 8.5 4.5 5.5 9 3.5h6l4.5 2 2 3-4.5 3H7Z" stroke-width="2.4"/>',
 'Make Planar': '<path d="M2 17h20M5 4v9m7-9v9m7-9v9M3 11l2 2 2-2m3 0 2 2 2-2m3 0 2 2 2-2"/>',
-'Nonplanar HP': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
+'Nonplanar': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
 'Curve Editor': '<path d="M3 19C4 3 20 21 21 5M2 18h3v3H2zM19 3h3v3h-3z"/>',
 'Intersect Curve': '<path d="M3 4l18 16M3 20L21 4M12 3v18"/>',
 'Floater Pattern': '<path d="M3 3h5v5H3zM16 3h5v5h-5zM3 16h5v5H3zM16 16h5v5h-5zM9 12h6m-3-3v6"/>',

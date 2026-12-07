@@ -1177,10 +1177,16 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             choices.addAction(action)
             action.setChecked(mode == current)
             actions[action] = mode
+        floating_tool_settings = menu.addAction('Floating Tool Settings')
+        floating_tool_settings.setCheckable(True)
+        floating_tool_settings.setChecked(self._floating_tool_settings())
+        floating_tool_settings.setToolTip('Отключите, чтобы при следующем открытии настройки появились внизу плагина.')
         update = menu.addAction('Check for Update')
         try:
             action = menu.exec(button.mapToGlobal(QtCore.QPoint(0, button.height())))
-            if action == update:
+            if action == floating_tool_settings:
+                cmds.optionVar(intValue=('ModelPack_FloatingToolSettings', int(action.isChecked())))
+            elif action == update:
                 self._check_for_update(manual=True)
             elif action in actions and actions[action] != current:
                 self._requested_window_mode = actions[action]
@@ -1188,6 +1194,26 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self._window_mode_timer.start(0)
         finally:
             menu.deleteLater()
+
+    def _floating_tool_settings(self):
+        option = 'ModelPack_FloatingToolSettings'
+        return not cmds.optionVar(exists=option) or bool(cmds.optionVar(query=option))
+
+    def _embed_tool_settings(self, panel):
+        from model_pack_theme import register_parameter_drag
+        register_parameter_drag(panel)
+        layout = getattr(self, '_embedded_tool_settings', None)
+        if layout is None:
+            container = QtWidgets.QWidget(self)
+            layout = self._embedded_tool_settings = QtWidgets.QVBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            grid = self.layout()
+            grid.addWidget(container, grid.rowCount(), 0, 1, grid.columnCount())
+        layout.addWidget(panel)
+        panel.show()
+        self.layout().activate()
+        if self._dock_scroll is None:
+            self.resize(self.width(), self.sizeHint().height())
 
     def _toggle_window_mode(self):
         self._requested_window_mode = (WINDOW_FLOATING if self._dock_scroll is not None
@@ -1286,7 +1312,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Circulize", None, self.tool_circulize, None),
             ("Clean History", None, self.tool_clean_history, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
-            ("Nonplanar HP", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
+            ("Nonplanar", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
             ("Retop", None, lambda: model_pack_retop.toggle(self), None),
             ("LP Maker", None, lambda: model_pack_lp_maker.toggle(self), None),
         ]
@@ -1302,7 +1328,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                     btn.setIcon(QtGui.QIcon(full_icon_path))
                     btn.setIconSize(QtCore.QSize(30, 30) if label in ("Clone Slide", "Slide Bevel")
                                     else QtCore.QSize(24, 24))
-            btn.clicked.connect(lambda checked=False,command=cmd,name=label:self._run_tool(name,command))
+            btn.clicked.connect(lambda checked=False, command=cmd, name=label, button=btn:
+                                self._invoke_tool_button(button, name, command))
             if label == "Boolean":
                 self.boolean_button = btn
                 btn.setToolTip("Выбрать Union или Difference. Для Difference выделите сначала базу, затем резаки.")
@@ -1315,6 +1342,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if label == 'Pencil Curve':
                 self.pencil_curve_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setToolTip('Рисовать кривую от руки с автоматическим уменьшением числа точек. ЛКМ — штрих; Esc — отменить; Q / W / E / R — выйти.')
+            if label == 'Curve Mesh':
+                self.curve_mesh_button = btn; btn.setCheckable(True)
             if label == 'Curve Editor':
                 self.curve_editor_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setToolTip('Редактор кривых. Выделите CV и нажмите Bevel. ЛКМ — ширина; Shift + колесо — число точек; Enter / Esc — применить / отменить.')
@@ -1392,7 +1421,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self.retop_button = btn
                 btn.setCheckable(True)
                 btn.setToolTip("Ретопология с привязкой к опорному мешу.")
-            if label == "Nonplanar HP":
+            if label == "Nonplanar":
                 self.nonplanar_hp_button = btn
                 btn.setCheckable(True)
             if label == "LP Maker":
@@ -1573,8 +1602,18 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         from model_pack_tool_icons import group_tools
         group_tools(self, buttons_data)
 
+    def _invoke_tool_button(self, button, name, command):
+        self._last_tool_button = button
+        return self._run_tool(name, command)
+
+    def _last_tool_action(self):
+        button = getattr(self, '_last_tool_button', None)
+        if button is not None and button.isEnabled():
+            return button.click
+        return None
+
     def _run_tool(self, name, command):
-        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar HP', 'LP Maker', 'Select', 'Retop'):return command()
+        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -1865,6 +1904,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._sync_slide_button()
 
     def _sync_slide_button(self):
+        self._position_selection_palette()
+        retop_panel = getattr(self, "_retop_panel", None)
+        if retop_panel is not None:
+            retop_panel.sync_palette()
         retop = getattr(self, "_retop_panel", None)
         retop_companion = (self._active_tool == 'selection' or getattr(self, '_retop_mirror', False) or
                            (self._active_tool == 'recurve' and getattr(self, '_recurve_panel', None) is not None))
@@ -2053,18 +2096,101 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self.unbevel_panel.hide()
         self._sync_slide_button()
 
+    def _layout_selection_actions(self, docked):
+        layout = self.selection_panel.layout()
+        columns = 1 if docked else 2
+        for index, button in enumerate(self.selection_actions.values()):
+            layout.addWidget(button, index // columns, index % columns)
+        layout.addWidget(self.selection_skip_field, (len(self.selection_actions)+columns-1) // columns, 0, 1, columns)
+
     def _set_selection_panel_visible(self, visible):
-        if visible:
-            show_cursor_panel(self, self.selection_panel, 'Selection')
-        else:
+        panel = self.selection_panel
+        if visible and getattr(self, '_dock_scroll', None) is not None:
+            self._attach_selection_palette()
+        elif not visible:
             self._stop_hole_overlay()
-            self.selection_panel.hide()
+            panel.hide()
+            self._detach_selection_palette()
+        if visible and self._dock_scroll is None:
+            self._embed_tool_settings(panel)
+        panel.setVisible(visible)
+        self._position_selection_palette()
+
+    def _attach_selection_palette(self):
+        if getattr(self, '_selection_palette', None) is not None:
+            return
+        # A native Maya viewport can cover Qt children of the main window.
+        # An owned tool window stays above its Maya parent without taking focus on show.
+        flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
+        host = QtWidgets.QFrame(self._dock_scroll.window(), flags)
+        host.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+        host.setObjectName('modelPackSelectionPalette')
+        host.setStyleSheet(self.styleSheet() + """
+            QFrame#modelPackSelectionPalette {
+                background: #282b30; border: 1px solid #464b53; border-radius: 6px;
+            }
+            QFrame#modelPackSelectionPalette QSpinBox { padding: 2px; }
+        """)
+        host.setFocusPolicy(QtCore.Qt.NoFocus)
+        layout = QtWidgets.QVBoxLayout(host)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
+        layout.addWidget(self.selection_panel)
+        self._selection_palette = host
+        self.destroyed.connect(host.hide)
+        self.destroyed.connect(host.deleteLater)
+        self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
+        from model_pack_tool_icons import PALETTE_BUTTON_SIZE
+        self.selection_skip_field.setFixedWidth(PALETTE_BUTTON_SIZE)
+        self._layout_selection_actions(docked=True)
+
+    def _position_selection_palette(self):
+        host = getattr(self, '_selection_palette', None)
+        if host is None:
+            return
+        anchor = self._dock_scroll
+        visible = anchor.isVisible() and self.isVisible() and not self.selection_panel.isHidden()
+        if visible:
+            host.adjustSize()
+            corner = anchor.mapToGlobal(QtCore.QPoint(0, anchor.height()))
+            screen = QtGui.QGuiApplication.screenAt(corner) or anchor.screen()
+            bounds = screen.availableGeometry()
+            x = corner.x() - host.width() - 6
+            y = corner.y() - host.height() - 6
+            host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
+                      min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
+            if host.isHidden():
+                host.show()
+                host.raise_()
+        else:
+            host.hide()
+
+    def _detach_selection_palette(self):
+        host = getattr(self, '_selection_palette', None)
+        if host is None:
+            return
+        self._selection_palette = None
+        host.hide()
+        self.selection_panel.setParent(self)
+        self.selection_panel.layout().setContentsMargins(0, 5, 0, 0)
+        self.selection_skip_field.setMinimumWidth(0)
+        self.selection_skip_field.setMaximumWidth(16777215)
+        self._layout_selection_actions(docked=False)
+        host.deleteLater()
 
     def tool_selection(self):
         showing = self.selection_panel.isHidden()
-        if not showing and self._active_tool == 'selection':
+        if showing:
+            self._selection_compact_size = QtCore.QSize(self.size())
+        elif self._active_tool == "selection":
             self._finish_retop_select()
         self._set_selection_panel_visible(showing)
+        self.layout().activate()
+        if showing:
+            self.resize(self.size().expandedTo(self.sizeHint()))
+        elif self._selection_compact_size is not None:
+            self.resize(self.width(), max(self._selection_compact_size.height(), self.sizeHint().height()))
+            self._selection_compact_size = None
         self._sync_slide_button()
 
     def retop_selection_owns_input(self):
@@ -2693,6 +2819,9 @@ def show_docked_toolbox(panel):
     scroll.setWidget(panel)
     panel._dock_scroll = scroll
     panel.show()
+    if not panel.selection_panel.isHidden():
+        panel._set_selection_panel_visible(True)
+    panel._sync_slide_button()
     set_docked(panel, True)
 
 
@@ -2700,8 +2829,12 @@ def show_floating_toolbox(panel):
     """Restore the classic standalone window without closing the toolbox."""
     scroll = panel._dock_scroll
     if scroll is not None:
+        selection_visible = not panel.selection_panel.isHidden()
+        panel._detach_selection_palette()
         scroll.takeWidget()
         panel._dock_scroll = None
+        if selection_visible:
+            panel._set_selection_panel_visible(True)
         try:
             if cmds.workspaceControl(DOCK_NAME, exists=True):
                 cmds.deleteUI(DOCK_NAME)
@@ -2721,6 +2854,9 @@ def show_floating_toolbox(panel):
     else:
         panel.adjustSize()
     panel.show()
+    retop = getattr(panel, "_retop_panel", None)
+    if retop is not None:
+        retop.sync_palette()
     screen = maya_window.screen() if maya_window is not None else panel.screen()
     if screen is not None:
         bounds = screen.availableGeometry()

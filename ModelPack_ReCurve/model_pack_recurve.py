@@ -98,7 +98,7 @@ class CountField(QtWidgets.QFrame):
             QFrame#recurveCountField QToolButton:hover {background:#484848;}
         ''')
         self.setMinimumHeight(34)
-        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.setSizePolicy(QtWidgets.QSizePolicy.MinimumExpanding, QtWidgets.QSizePolicy.Preferred)
         row = QtWidgets.QHBoxLayout(self);row.setContentsMargins(8, 2, 5, 2);row.setSpacing(3)
         self.mark = QtWidgets.QLabel(self);self.mark.setPixmap(icon(name).pixmap(20, 20));row.addWidget(self.mark)
         self.minus = QtWidgets.QToolButton(self);self.minus.setText('−')
@@ -114,16 +114,22 @@ class CountField(QtWidgets.QFrame):
         row.addWidget(self.spin, 1);row.addWidget(self.plus)
         self.minus.clicked.connect(self.spin.stepDown);self.plus.clicked.connect(self.spin.stepUp)
         self.setToolTip(tooltip);self.spin.setToolTip(tooltip)
+        self._fit_controls()
 
     def set_compact(self, compact):
         self.mark.setVisible(not compact)
         row = self.layout()
         margins = (3, 2, 3, 2) if compact else (8, 2, 5, 2)
         row.setContentsMargins(*margins)
-        row.setSpacing(1 if compact else 3)
+        row.setSpacing(3)
         for button in (self.minus,self.plus):
             button.setFixedWidth(16 if compact else 22)
         self.spin.setMinimumWidth(28 if compact else 35)
+        self._fit_controls()
+
+    def _fit_controls(self):
+        self.layout().invalidate()
+        self.setMinimumWidth(self.layout().minimumSize().width())
 
 
 class Feedback(QtWidgets.QLabel):

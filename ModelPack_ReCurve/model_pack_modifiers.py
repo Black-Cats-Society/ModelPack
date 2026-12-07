@@ -27,6 +27,13 @@ def ensure_plugin(required=None):
             cls=module.SlideResultNode
             fn.registerNode(cls.name,cls.id,cls.creator,cls.initialize)
             fn.registerCommand('modelPackSetSlideResult',module.SetSlideResult.creator)
+        if plugin == PLUGIN and 'modelPackNonplanarNormals' not in (cmds.pluginInfo(registered, q=True, dependNode=True) or []):
+            module = importlib.import_module('model_pack_modifier_nodes')
+            if not hasattr(module, 'NonplanarNormalsNode'):
+                importlib.reload(module)
+            cls = module.NonplanarNormalsNode
+            fn = om.MFnPlugin(om.MFnPlugin.findPlugin(registered))
+            fn.registerNode(cls.name, cls.id, cls.creator, cls.initialize)
         if plugin==PLUGIN and 'modelPackMirrorEdit' not in (cmds.pluginInfo(registered,q=True,command=True) or []):
             from model_pack_mirror_session import MirrorEditCommand
             fn=om.MFnPlugin(om.MFnPlugin.findPlugin(Path(plugin).stem))

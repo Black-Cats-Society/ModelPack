@@ -271,8 +271,7 @@ class Panel(QtWidgets.QWidget):
                 ('Auto', self.auto_match, 'Подобрать направления сечений и положение швов. В Boundary также упорядочить стороны.'),
                 ('Reverse', self.reverse, 'Развернуть направление выбранных кривых.')):
             button = QtWidgets.QPushButton(title)
-            button.setMinimumWidth(0)
-            button.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+            button.setSizePolicy(QtWidgets.QSizePolicy.MinimumExpanding, QtWidgets.QSizePolicy.Fixed)
             button.setToolTip(tip)
             button.clicked.connect(callback)
             row.addWidget(button, 1)
@@ -302,6 +301,7 @@ class Panel(QtWidgets.QWidget):
             label.setBuddy(field)
             label.setToolTip(tip + ' Тяните подпись с зажатой ЛКМ для изменения.')
             field.setToolTip(tip)
+            field.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
             field.setMinimumWidth(42)
             field.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
             field.setKeyboardTracking(False)
@@ -322,6 +322,7 @@ class Panel(QtWidgets.QWidget):
         self.soft_radius.setKeyboardTracking(False)
         self.soft_radius.setValue(cmds.softSelect(query=True, softSelectDistance=True))
         self.soft_radius.setEnabled(False)
+        self.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.soft_radius.setMinimumWidth(50)
         self.soft_radius.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         soft_label.setBuddy(self.soft_radius)
@@ -344,6 +345,7 @@ class Panel(QtWidgets.QWidget):
         self.influence_value = QtWidgets.QDoubleSpinBox()
         self.influence_value.setRange(0, 1e6)
         self.influence_value.setKeyboardTracking(False)
+        self.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.influence_value.setMinimumWidth(60)
         self.influence_value.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
         influence_label = QtWidgets.QLabel('Influence')
@@ -673,6 +675,7 @@ class Panel(QtWidgets.QWidget):
         self.restore_soft_selection()
         self.remove_preview()
         self.owner._curve_mesh_panel = None
+        self.owner.curve_mesh_button.setChecked(False)
         if self.owner._active_tool == 'curve_mesh':
             self.owner._active_tool = None
         self.hide()
@@ -705,4 +708,7 @@ def toggle(owner):
     owner._prepare_tool('curve_mesh')
     panel = Panel(owner)
     owner._curve_mesh_panel = panel
+    panel._model_pack_apply = panel.apply_button
+    panel._model_pack_cancel = panel.finish
     show_cursor_panel(owner, panel, 'Curve Mesh')
+    owner.curve_mesh_button.setChecked(True)

@@ -235,7 +235,7 @@ class ParameterDrag(QtCore.QObject):
     def field(self, label):
         import shiboken6
         self.windows = [w for w in self.windows if shiboken6.isValid(w)]
-        owner = next((w for w in self.windows if w is label or w.isAncestorOf(label)), None)
+        owner = next((w for w in reversed(self.windows) if w is label or w.isAncestorOf(label)), None)
         if owner is None or not isinstance(label, QtWidgets.QLabel):
             return None
         buddy = label.buddy()
@@ -320,13 +320,20 @@ def apply(window):
     window.setStyleSheet(STYLE)
     # Space and Enter belong to Model Pack, not to the focused child button.
     window._model_pack_keys = True
+    register_parameter_drag(window)
+    install_shortcuts()
+
+
+def register_parameter_drag(window):
     app = QtWidgets.QApplication.instance()
+    if app is None:
+        return
     controller = getattr(app, '_model_pack_parameter_drag', None)
     if controller is None:
         controller = ParameterDrag(app)
         app._model_pack_parameter_drag = controller
-    controller.windows.append(window)
-    install_shortcuts()
+    if window not in controller.windows:
+        controller.windows.append(window)
 
 # ---------------------------------------------------------------------------
 # Cursor-following option popup
@@ -604,9 +611,15 @@ class _ShortcutRouter(QtCore.QObject):
         popups = self.popups(window)
         if popups:
             _neutralize_default_buttons(popups[0])
+        embedded = getattr(window, '_embedded_tool_settings', None)
+        panels = ([embedded.itemAt(i).widget() for i in reversed(range(embedded.count()))]
+                  if embedded is not None else [])
+        panels = [panel for panel in panels if panel is not None and panel.isVisible()]
+        settings = next((panel for panel in panels if focus is not None and panel.isAncestorOf(focus)),
+                        panels[0] if panels else window)
         if key == QtCore.Qt.Key_Escape:
             if not popups:
-                action = _panel_action(window, True)
+                action = _panel_action(settings, True)
             else:
                 action = popups[0].cancel_target()
             if action is None:
@@ -618,9 +631,13 @@ class _ShortcutRouter(QtCore.QObject):
         if isinstance(focus, _TEXT_EDITORS):
             if key == QtCore.Qt.Key_Space:
                 return False        # Typing a space stays typing.
-            # Enter confirms the number or line edit and stops there; the
-            # dialog must not answer it by applying the whole preview.
-            return self._claim(event, lambda: _finish_editor(focus))
+            panel = popups[0].panel() if popups else settings
+            def commit():
+                if _finish_editor(focus):
+                    action = _apply_target_for(panel)
+                    if action is not None:
+                        action()
+            return self._claim(event, commit)
         if key == QtCore.Qt.Key_Space:
             if (isinstance(focus, (QtWidgets.QCheckBox, QtWidgets.QRadioButton))
                     and focus.isEnabled()):
@@ -631,7 +648,7 @@ class _ShortcutRouter(QtCore.QObject):
                 return False        # A popup's own toggle button keeps Space.
             # A focused group header would collapse on Space, so Space is taken.
             return self._claim(event, popups[0].toggle_pinned if popups else None)
-        target = popups[0].apply_target() if popups else _apply_target_for(window)
+        target = popups[0].apply_target() if popups else _apply_target_for(settings)
         if target is not None:
             return self._claim(event, target)
         # No commit action: keep Enter away from the header buttons.
@@ -646,19 +663,27 @@ class _ShortcutRouter(QtCore.QObject):
                                                 for widget in (receiver, focus)):
             return False
         toolbox = self.active_window()
-        if toolbox is None and (_viewport_receiver(receiver) or _viewport_receiver(focus)):
+        if not hasattr(toolbox, '_last_tool_action'):
+            from maya import OpenMayaUI as omui
+            from shiboken6 import wrapInstance
+
+            pointer = omui.MQtUtil.mainWindow()
+            maya = wrapInstance(int(pointer), QtWidgets.QWidget) if pointer else None
+            in_maya = maya is not None and any(
+                isinstance(widget, QtWidgets.QWidget) and (widget is maya or maya.isAncestorOf(widget))
+                for widget in (receiver, focus, self._app.activeWindow()))
+            if not (in_maya or _viewport_receiver(receiver) or _viewport_receiver(focus)):
+                return False
             toolbox = next((widget for widget in self._app.allWidgets()
                             if widget.objectName() == _TOOLBOX_WINDOW and widget.isVisible()
-                            and hasattr(widget, '_can_repeat_last')), None)
-        ready = getattr(toolbox, '_can_repeat_last', None)
-        if ready is None or not toolbox.isVisible():
+                            and hasattr(widget, '_last_tool_action')), None)
+        if toolbox is None or not toolbox.isVisible():
             return False
-        from model_pack_repeat import last_action
-        action = last_action()
-        if action is None:
-            return False
-        # A saved edit may change topology underneath an open tool preview.
-        return self._claim(event, lambda: action() if ready() else None)
+        action = toolbox._last_tool_action()
+        if action is None or not toolbox._can_repeat_last():
+            # Suppress Maya Repeat Last here: it can replay the shelf launcher.
+            return self._claim(event)
+        return self._claim(event, action)
 
     def _claim(self, event, action=None, discard_editor=None):
         event.accept()
@@ -829,6 +854,16 @@ class CursorPopup(QtWidgets.QWidget):
         self.set_title(panel.windowTitle() or 'Model Pack')
         self._compact()
 
+    def release_panel(self):
+        panel = self._panel
+        if panel is not None:
+            panel.removeEventFilter(self)
+            self._body.removeWidget(panel)
+            panel.setParent(self._host)
+            self._panel = None
+        self.suspend()
+        self.deleteLater()
+
     def panel(self):
         return self._panel
 
@@ -849,7 +884,7 @@ class CursorPopup(QtWidgets.QWidget):
 
     def cancel_target(self):
         """Esc: cancel the visible tool through its own action."""
-        return _panel_action(self._panel, True)
+        return _panel_action(self._panel, True) or self._panel.hide
 
     def set_title(self, title):
         self._title.setText(title)
@@ -881,7 +916,7 @@ class CursorPopup(QtWidgets.QWidget):
         except Exception:
             return None
 
-    def _bounds_for(self, point):
+    def _maya_bounds_for(self, point):
         """The usable part of the Maya window, never the whole desktop."""
         maya = self._maya_window()
         screen = None
@@ -913,6 +948,65 @@ class CursorPopup(QtWidgets.QWidget):
         if clipped.width() < 2 or clipped.height() < 2:
             return area
         return clipped
+
+    def _visible_tool_palettes(self):
+        retop = getattr(self._host, '_retop_panel', None)
+        return [palette.frameGeometry()
+                for palette in (getattr(self._host, '_selection_palette', None),
+                                getattr(retop, 'palette', None))
+                if palette is not None and palette.isVisible()]
+
+    def _toolbox_exclusion(self, anchor):
+        bounds = QtCore.QRect(anchor.mapToGlobal(QtCore.QPoint()), anchor.size())
+        for palette in self._visible_tool_palettes():
+            bounds = bounds.united(palette)
+        return bounds
+
+    def _bounds_for(self, point):
+        """Keep settings beside the toolbox, even when following the cursor."""
+        host = self._host
+        anchor = getattr(host, '_dock_scroll', None) or host
+        reference = anchor.mapToGlobal(anchor.rect().center()) if anchor is not None else point
+        area = self._maya_bounds_for(reference)
+        if anchor is None or not anchor.isVisible():
+            return area
+        toolbox = self._toolbox_exclusion(anchor)
+        if not area.intersects(toolbox):
+            return area
+        size = self.size().expandedTo(self._size_hint())
+        # Prefer the viewport strip immediately to the left of the toolbox.
+        # A floating toolbox near the left edge can use the right side instead.
+        left = QtCore.QRect(area)
+        left.setRight(toolbox.left() - 1)
+        right = QtCore.QRect(area)
+        right.setLeft(toolbox.right() + 1)
+        above = QtCore.QRect(area)
+        above.setBottom(toolbox.top() - 1)
+        below = QtCore.QRect(area)
+        below.setTop(toolbox.bottom() + 1)
+        zones = (left, right, above, below)
+        width = size.width() + 2 * self.EDGE + 1
+        height = size.height() + 2 * self.EDGE + 1
+        palettes = self._visible_tool_palettes()
+        if palettes:
+            dock_left = anchor.mapToGlobal(QtCore.QPoint()).x()
+            above_palettes = QtCore.QRect(area)
+            above_palettes.setRight(min(area.right(), dock_left - 1))
+            above_palettes.setBottom(min(area.bottom(), min(p.top() for p in palettes) - 1))
+            if above_palettes.width() >= width and above_palettes.height() >= height:
+                # Match the dock edge; the popup ends above the fixed palettes.
+                above_palettes.setLeft(above_palettes.right() - width + 1)
+                return above_palettes
+        for index, zone in enumerate(zones):
+            if zone.width() >= width and zone.height() >= height:
+                if index == 0:
+                    zone.setLeft(max(zone.left(), zone.right() - width - 48))
+                elif index == 1:
+                    zone.setRight(min(zone.right(), zone.left() + width + 48))
+                return zone
+        # Even when the space is too narrow, keep the near edge outside
+        # the toolbox; the popup may extend past the Maya window.
+        return max(zones, key=lambda zone: max(0, zone.width()) * max(0, zone.height()))
 
     def _choose_side(self, point):
         """Pick one stable side for this reveal, so the popup never crosses
@@ -957,7 +1051,43 @@ class CursorPopup(QtWidgets.QWidget):
         bottom = area.bottom() - self.EDGE - size.height()
         x = max(left, min(point.x(), right))
         y = max(top, min(point.y(), bottom))
+        anchor = getattr(self._host, '_dock_scroll', None) or self._host
+        if anchor is not None and anchor.isVisible():
+            origin = self._toolbox_exclusion(anchor).topLeft()
+            if area.right() < origin.x():
+                x = min(x, right)
+            if area.bottom() < origin.y():
+                y = min(y, bottom)
         return QtCore.QPoint(x, y)
+
+    def _place_at_tool_button(self, point):
+        host = self._host
+        container = getattr(host, 'tool_container', None)
+        if container is None:
+            return False
+        relative_top = getattr(self._panel, '_model_pack_popup_relative_top', None)
+        if relative_top is not None:
+            anchor = getattr(host, '_dock_scroll', None) or host
+            origin = anchor.mapToGlobal(QtCore.QPoint())
+            area = self._bounds_for(point)
+            size = self.size().expandedTo(self._size_hint())
+            x = (area.right() - size.width() - self.EDGE if area.right() < origin.x()
+                 else area.left() + self.EDGE)
+            y = origin.y() + round(anchor.height() * relative_top)
+            self.move(self._clamp_position(QtCore.QPoint(x, y), area))
+            return True
+        title = self.windowTitle()
+        button = next((button for button in container.findChildren(QtWidgets.QPushButton)
+                       if button.text() == title and button.isVisible()), None)
+        if button is None:
+            return False
+        area = self._bounds_for(point)
+        size = self.size().expandedTo(self._size_hint())
+        top = button.mapToGlobal(QtCore.QPoint()).y()
+        dock_left = host.mapToGlobal(QtCore.QPoint()).x()
+        x = area.right() - size.width() - self.EDGE if area.right() < dock_left else area.left() + self.EDGE
+        self.move(self._clamp_position(QtCore.QPoint(x, top), area))
+        return True
 
     def _restore_pinned_position(self, point):
         from maya import cmds
@@ -1046,7 +1176,8 @@ class CursorPopup(QtWidgets.QWidget):
             self._escape_swallow = False
             point = self.cursor()
             if point is not None:
-                self._restore_pinned_position(point)
+                if not self._place_at_tool_button(point):
+                    self._restore_pinned_position(point)
                 self._avoid_open_popups()
             self._last = point
             self.show()
@@ -1107,6 +1238,11 @@ class CursorPopup(QtWidgets.QWidget):
     def _tick(self):
         if not self.isVisible() or self._panel is None:
             return
+        if not self._dragging_panel:
+            current = self.pos()
+            safe = self._clamp_position(current, self._bounds_for(current))
+            if safe != current:
+                self.move(safe)
         if self._locked or self._dragging_panel:
             self._clock.restart()
             return
@@ -1156,7 +1292,7 @@ class CursorPopup(QtWidgets.QWidget):
             # Rounding can stall a pixel short of the target; snap instead.
             self.move(target)
             return
-        self.move(QtCore.QPoint(nx, ny))
+        self.move(self._clamp_position(QtCore.QPoint(nx, ny), self._bounds_for(point)))
 
     def _toggle_lock(self):
         if self._panel is None:
@@ -1319,13 +1455,16 @@ class CursorPopup(QtWidgets.QWidget):
 
         Text fields keep Enter for themselves, and open menus or modal windows
         keep their own keyboard handling."""
-        if isinstance(self._focus_widget(), _TEXT_EDITORS):
-            return False
         return self._key_scope(target)
 
     def _apply_target(self):
         """Return the callable that commits this panel, when it has one."""
-        return self.apply_target()
+        def commit():
+            if _finish_editor(self._focus_widget()):
+                action = self.apply_target()
+                if action is not None:
+                    action()
+        return commit
 
     def _application_event(self, event, target=None):
         if not self.isVisible() or self._panel is None:
@@ -1471,6 +1610,15 @@ def cursor_popup_for(host, panel):
 
 def show_cursor_panel(host, panel, title=None):
     """Detach an option panel from the toolbox and show it beside the cursor."""
+    register_parameter_drag(panel)
+    floating = getattr(host, '_floating_tool_settings', None)
+    if floating is not None and not floating():
+        popup = getattr(panel, '_model_pack_cursor_popup', None)
+        if popup is not None:
+            popup.release_panel()
+            panel._model_pack_cursor_popup = None
+        host._embed_tool_settings(panel)
+        return None
     popup = cursor_popup_for(host, panel)
     if popup is not None:
         if title:

@@ -4,7 +4,7 @@ import hashlib
 import json
 import sys
 
-VERSION='0.1.217-recurve-fastdraft'
+VERSION='0.1.220-recurve-fastdraft'
 ANNOTATION='Model Pack by Black Cats Society'
 REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.py',
           'model_pack_fast_mirror_node.py','model_pack_paths.py','slide_for_maya/core.py',
@@ -101,7 +101,7 @@ def install(folder=None,open_panel=True):
     module.parent.mkdir(parents=True,exist_ok=True)
     if not module.is_file() or module.read_text(encoding='utf-8')!=text:
         temporary=module.with_suffix('.mod.tmp');temporary.write_text(text,encoding='utf-8');temporary.replace(module)
-    options=dict(label='Model Pack',imageOverlayLabel='MP',annotation=ANNOTATION,
+    options=dict(label='Model Pack',imageOverlayLabel='',annotation=ANNOTATION,
                  image=str(folder/'icons'/'Model_pack.png'),sourceType='python',command=shelf_command(folder))
     if button:cmds.shelfButton(button,e=True,**options)
     else:button=cmds.shelfButton(parent=shelf,**options)
