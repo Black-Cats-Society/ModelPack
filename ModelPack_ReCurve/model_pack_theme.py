@@ -29,10 +29,10 @@ QPushButton, QToolButton {
 }
 QPushButton:hover, QToolButton:hover { background: #484848; border-color: #6d6d6d; }
 QPushButton:pressed, QToolButton:pressed { background: #333333; }
-QPushButton:checked, QPushButton[primary="true"] {
+QPushButton:checked, QPushButton[primary="true"], QToolButton#modelPackSelectionAngle:checked {
     background: #d3e4dd; color: #2a2a2a; border-color: #d3e4dd;
 }
-QPushButton:checked:hover, QPushButton[primary="true"]:hover { background: #e1eee8; }
+QPushButton:checked:hover, QPushButton[primary="true"]:hover, QToolButton#modelPackSelectionAngle:checked:hover { background: #e1eee8; }
 QPushButton#modelPackTool { background:#3b3b3b; border-color:#4b4b4b; border-radius:6px; }
 QPushButton#modelPackTool:hover { background:#454545; border-color:#75867e; }
 QPushButton#modelPackTool:checked { background:#3c514a; border-color:#779786; color:#e5e9e7; }

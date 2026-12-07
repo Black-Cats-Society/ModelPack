@@ -16,6 +16,28 @@ KINDS={om.MFn.kMeshVertComponent:'vertex',om.MFn.kMeshEdgeComponent:'edge',om.MF
 COMPONENTS={value:key for key,value in KINDS.items()}
 
 
+def viewport_at_event(target,event):
+    for panel in cmds.getPanel(type='modelPanel') or []:
+        try:
+            view=omui.M3dView.getM3dViewFromModelPanel(panel)
+            widget=wrapInstance(int(view.widget()),QtWidgets.QWidget)
+            if not widget or not isValid(widget) or not widget.isVisible():continue
+            direct=isinstance(target,QtWidgets.QWidget) and (target is widget or widget.isAncestorOf(target))
+            native=False;ancestor=target
+            if isinstance(target,QtGui.QWindow):
+                while ancestor is not None:
+                    if ancestor in (widget.windowHandle(),widget.window().windowHandle()):native=True;break
+                    ancestor=ancestor.parent()
+            point=event.globalPosition().toPoint();local=widget.mapFromGlobal(point)
+            hit=QtWidgets.QApplication.widgetAt(point)
+            covered=(hit is not None and (hit is widget or widget.isAncestorOf(hit) or hit.isAncestorOf(widget)))
+            parent=isinstance(target,QtWidgets.QWidget) and target.isAncestorOf(widget)
+            if direct or ((native or parent) and covered and widget.rect().contains(local)):
+                return view,widget
+        except (RuntimeError,TypeError,AttributeError):continue
+    return None,None
+
+
 @dataclass
 class State:
     names:tuple
@@ -243,25 +265,9 @@ class Mode(QtCore.QObject):
         finally:self.finish_click(pending['token'])
 
     def viewport(self,target,event):
-        for panel in cmds.getPanel(type='modelPanel') or []:
-            try:
-                view=omui.M3dView.getM3dViewFromModelPanel(panel)
-                widget=wrapInstance(int(view.widget()),QtWidgets.QWidget)
-                if not widget or not isValid(widget) or not widget.isVisible():continue
-                direct=isinstance(target,QtWidgets.QWidget) and (target is widget or widget.isAncestorOf(target))
-                native=False;ancestor=target
-                if isinstance(target,QtGui.QWindow):
-                    while ancestor is not None:
-                        if ancestor in (widget.windowHandle(),widget.window().windowHandle()):native=True;break
-                        ancestor=ancestor.parent()
-                point=event.globalPosition().toPoint();local=widget.mapFromGlobal(point)
-                hit=QtWidgets.QApplication.widgetAt(point)
-                covered=(hit is not None and (hit is widget or widget.isAncestorOf(hit) or hit.isAncestorOf(widget)))
-                parent=isinstance(target,QtWidgets.QWidget) and target.isAncestorOf(widget)
-                if direct or ((native or parent) and covered and widget.rect().contains(local)):
-                    self.viewport_view=view;return widget
-            except (RuntimeError,TypeError,AttributeError):continue
-        return None
+        view,widget=viewport_at_event(target,event)
+        if widget is not None:self.viewport_view=view
+        return widget
 
     def close_after_native_release(self):
         self.pending=None;token=self.chunk

@@ -1,6 +1,7 @@
 """Read-only topology operations for Model Pack Selection."""
 from collections import defaultdict,deque
 import heapq
+import math
 from maya.api import OpenMaya as om
 from slide_for_maya.core import _mesh_fn
 
@@ -60,6 +61,42 @@ def shortest_path(fn,kind,start,end):
                 distances[other]=proposed;previous[other]=current
                 heapq.heappush(queue,(proposed,other))
     raise ValueError('Между компонентами нет пути: они находятся в разных несвязанных частях меша.')
+
+
+def expand_by_angle(fn,kind,seeds,angle):
+    """Grow connected faces against the original normals, then map back to the seed type."""
+    path=fn.dagPath()
+    if kind=='face':
+        faces=set(seeds)
+    else:
+        iterator=(om.MItMeshEdge if kind=='edge' else om.MItMeshVertex)(path)
+        faces=set()
+        for seed in seeds:
+            iterator.setIndex(seed)
+            faces.update(iterator.getConnectedFaces())
+    normals={tuple(fn.getPolygonNormal(face,om.MSpace.kWorld).normal()) for face in faces}
+    reference=[om.MVector(normal) for normal in normals if any(normal)]
+    minimum=math.cos(math.radians(angle))-1e-10
+    queue=deque(faces)
+    visited=set(faces)
+    polygons=om.MItMeshPolygon(path)
+    while queue:
+        polygons.setIndex(queue.popleft())
+        for face in polygons.getConnectedFaces():
+            if face in visited:
+                continue
+            visited.add(face)
+            normal=fn.getPolygonNormal(face,om.MSpace.kWorld).normal()
+            if normal.length() and any(normal*seed>=minimum for seed in reference):
+                faces.add(face)
+                queue.append(face)
+    if kind=='face':
+        return faces
+    result=set(seeds)
+    for face in faces:
+        polygons.setIndex(face)
+        result.update(polygons.getEdges() if kind=='edge' else polygons.getVertices())
+    return result
 
 
 class Mesh:

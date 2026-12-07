@@ -1,4 +1,6 @@
 """Maya entry points and a click-to-fill polygon region context."""
+import math
+
 from maya import cmds,mel
 from maya.api import OpenMaya as om,OpenMayaUI as omui
 from PySide6 import QtCore,QtGui,QtWidgets
@@ -18,6 +20,10 @@ _HOVER=None
 _GROW_MODE=None
 _GROW_IDENTITIES={}
 _GROW_STATES={}
+_ANGLE_MODE=None
+ANGLE_DEFAULT=0
+ANGLE_STEP=1
+COMPONENT_MASKS={'vertex':'polymeshVertex','edge':'polymeshEdge','face':'polymeshFace'}
 
 
 def _reset_growth():
@@ -49,17 +55,17 @@ def targets(*,faces_only=False):
     return result
 
 
-def _apply(results,title,*,kind='face'):
+def _apply(results,title,*,kind='face',configure=True):
     """All targets are preflighted before one native, undoable selection."""
     cmds.undoInfo(openChunk=True,chunkName=title)
     try:
-        cmds.selectMode(component=True)
-        masks={'vertex':'polymeshVertex','edge':'polymeshEdge','face':'polymeshFace'}
-        cmds.selectType(allComponents=False);cmds.selectType(**{masks[kind]:True})
-        parents=[]
-        for mesh in results:
-            path=_mesh_fn(mesh).dagPath();path.pop();parents.append(path.fullPathName())
-        cmds.hilite(parents,replace=True)
+        if configure:
+            cmds.selectMode(component=True)
+            cmds.selectType(allComponents=False);cmds.selectType(**{COMPONENT_MASKS[kind]:True})
+            parents=[]
+            for mesh in results:
+                path=_mesh_fn(mesh).dagPath();path.pop();parents.append(path.fullPathName())
+            if parents:cmds.hilite(parents,replace=True)
         suffix={'vertex':'vtx','edge':'e','face':'f'}[kind]
         faces=[mesh+f".{suffix}[{f}]" for mesh,ids in results.items() for f in sorted(ids)]
         if faces:cmds.select(faces,replace=True)
@@ -197,11 +203,173 @@ def periodic(*,across=False,skip=1):
         cmds.warning("Выделение: "+str(error));return False
 
 
+def angle_threshold():
+    return _ANGLE_MODE.angle if _ANGLE_MODE is not None else None
+
+
+def _stop_angle():
+    global _ANGLE_MODE
+    mode,_ANGLE_MODE=_ANGLE_MODE,None
+    if mode is not None:mode.close()
+
+
+def _angle_kind():
+    enabled=[kind for kind,mask in COMPONENT_MASKS.items() if cmds.selectType(query=True,**{mask:True})]
+    if cmds.selectMode(query=True,component=True) and len(enabled)==1:
+        return enabled[0]
+    last=path_mode.snapshot().last
+    return last[1] if last else 'edge'
+
+
+def activate_angle(kind,finished):
+    global _ANGLE_MODE
+    if kind is None and _ANGLE_MODE is not None:
+        _stop_angle()
+        return False
+    kind=kind or _angle_kind()
+    shutdown()
+    try:
+        if cmds.currentCtx()!='selectSuperContext':
+            cmds.setToolTo('selectSuperContext')
+        _ANGLE_MODE=AngleMode(kind,finished)
+        _ANGLE_MODE.start()
+        return True
+    except (ValueError,RuntimeError) as error:
+        _stop_angle()
+        cmds.warning('Выбор по углу: '+str(error))
+        return False
+
+
+class AngleMode(QtCore.QObject):
+    def __init__(self,kind,finished):
+        super().__init__()
+        self.kind=kind
+        self.finished=finished
+        self.angle=ANGLE_DEFAULT
+        self.wheel_delta=0
+        self.seeds={}
+        self.results={}
+        self.applying=False
+        self.callbacks=[]
+        self.pick_modifiers=0
+        self.pick_timer=QtCore.QTimer(self)
+        self.pick_timer.setSingleShot(True)
+        self.pick_timer.timeout.connect(self.update_pick)
+        self.finish_timer=QtCore.QTimer(self)
+        self.finish_timer.setSingleShot(True)
+        self.finish_timer.timeout.connect(self.finish)
+
+    def start(self):
+        from model_pack_hard_edges import selected_meshes
+        state=path_mode.snapshot()
+        self.seeds={mesh:ids for (mesh,kind),ids in state.components.items() if kind==self.kind}
+        try:
+            meshes=selected_meshes()
+        except ValueError:
+            meshes=[]
+        self.apply(configure=True,meshes=meshes)
+        self.callbacks.append(om.MEventMessage.addEventCallback('SelectionChanged',self.queue_pick))
+        for event in ('ToolChanged','Undo','Redo'):
+            self.callbacks.append(om.MEventMessage.addEventCallback(event,self.queue_finish))
+        app=QtWidgets.QApplication.instance()
+        if isinstance(app,QtWidgets.QApplication):
+            app.installEventFilter(self)
+        self.show_angle()
+
+    def show_angle(self):
+        if not cmds.about(batch=True):
+            hint=f'Угол ≤ {self.angle}° · Shift + колесо'
+            if not self.seeds:
+                hint+=' · Выберите компонент'
+            cmds.inViewMessage(amg=hint,pos='midCenterTop',fade=True)
+
+    def apply(self,*,configure=False,meshes=()):
+        results={mesh:core.expand_by_angle(_mesh_fn(mesh),self.kind,ids,self.angle)
+                 for mesh,ids in self.seeds.items() if ids}
+        current={mesh:ids for (mesh,kind),ids in path_mode.snapshot().components.items() if kind==self.kind}
+        if configure or results!=current:
+            self.applying=True
+            try:
+                selection={mesh:results.get(mesh,set()) for mesh in meshes} if configure else results
+                _apply(selection,'Select by Angle',kind=self.kind,configure=configure)
+            finally:
+                self.applying=False
+        self.results=results
+
+    def queue_pick(self,*_):
+        if not self.applying and not self.finish_timer.isActive():
+            self.pick_modifiers=cmds.getModifiers() or 0
+            self.pick_timer.start(0)
+
+    def update_pick(self):
+        try:
+            state=path_mode.snapshot()
+            if state.last is not None and state.last[1]!=self.kind:
+                self.kind=state.last[1]
+                self.seeds={}
+                self.results={}
+            picked={mesh:ids for (mesh,kind),ids in state.components.items() if kind==self.kind}
+            if self.pick_modifiers&5:
+                # Native additive selection also contains the last expanded patch.
+                self.seeds={mesh:(self.seeds.get(mesh,set())&ids)|(ids-self.results.get(mesh,set()))
+                            for mesh,ids in picked.items()}
+            else:
+                self.seeds=picked
+            self.apply()
+        except (RuntimeError,ValueError) as error:
+            cmds.warning('Выбор по углу: '+str(error))
+            self.queue_finish()
+
+    def queue_finish(self,*_):
+        if not self.applying:
+            self.pick_timer.stop()
+            self.finish_timer.start(0)
+
+    def finish(self):
+        _stop_angle()
+        self.finished()
+
+    def close(self):
+        self.pick_timer.stop()
+        self.finish_timer.stop()
+        app=QtWidgets.QApplication.instance()
+        if isinstance(app,QtWidgets.QApplication):
+            app.removeEventFilter(self)
+        for callback in self.callbacks:
+            om.MMessage.removeCallback(callback)
+        self.callbacks.clear()
+        self.deleteLater()
+
+    def eventFilter(self,target,event):
+        if (event.type()!=QtCore.QEvent.Wheel or event.modifiers()!=QtCore.Qt.ShiftModifier
+                or not event.angleDelta().y() or self.finish_timer.isActive()
+                or path_mode.viewport_at_event(target,event)[1] is None):
+            return False
+        if self.pick_timer.isActive():
+            self.pick_timer.stop()
+            self.update_pick()
+        self.wheel_delta+=event.angleDelta().y()
+        steps=math.trunc(self.wheel_delta/120)
+        self.wheel_delta-=steps*120
+        angle=max(0,min(180,self.angle+steps*ANGLE_STEP))
+        if angle!=self.angle and not self.finish_timer.isActive():
+            self.angle=angle
+            try:
+                self.apply()
+                self.show_angle()
+            except (RuntimeError,ValueError) as error:
+                cmds.warning('Выбор по углу: '+str(error))
+                self.queue_finish()
+        event.accept()
+        return True
+
+
 def active():return cmds.currentCtx()==CONTEXT
 
 
 def activate_region():
     global _BOUNDARIES,_IDENTITIES
+    _stop_angle()
     path_mode.shutdown()
     _reset_growth()
     if active():shutdown();return False
@@ -488,6 +656,7 @@ def _finalize():
 
 
 def shutdown(*,clear_growth=True):
+    _stop_angle()
     path_mode.shutdown()
     if active():cmds.setToolTo("selectSuperContext")
     _finalize()

@@ -133,7 +133,7 @@ class DraftIntegration(unittest.TestCase):
         palette=QtGui.QPalette(original);palette.setColor(QtGui.QPalette.Highlight,QtGui.QColor('#888888'))
         app.setPalette(palette)
         viewport=QtWidgets.QWidget();viewport.setGeometry(2000,2000,320,320)
-        manager=SimpleNamespace(view=View(),points=[],edges=[],color=(0,0,0))
+        manager=SimpleNamespace(view=View(),points=[],edges=[],faces=[],color=(0,0,0))
         canvas=WireCanvas(viewport,manager);canvas.setGeometry(2000,2000,320,320)
         try:
             self.host.start_tool()

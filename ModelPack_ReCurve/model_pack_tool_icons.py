@@ -7,7 +7,7 @@ PALETTE_BUTTON_SIZE = 48
 def style_palette_button(button):
     button.setIconSize(QtCore.QSize(30, 30))
     button.setFixedSize(PALETTE_BUTTON_SIZE, PALETTE_BUTTON_SIZE)
-    button.setStyleSheet("QPushButton { min-height: 46px; max-height: 46px; padding: 0; }")
+    button.setStyleSheet("QPushButton, QToolButton { min-height: 46px; max-height: 46px; padding: 0; }")
     button.setFocusPolicy(QtCore.Qt.NoFocus)
 
 
@@ -47,14 +47,42 @@ PATHS = {
     'Retop Коллапс': '<g transform="scale(.8) translate(-273 -231)"><polygon points="286.801339,237.264544 288.947811,237.011138 298.249189,258.550618 279.646433,261.422549" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="287.905267" cy="237.612716" rx="2.861962" ry="2.871931" fill="#d7a47c" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M294.726974 236.92044 L303.762095 236.202458 M299.019917 232.612544 L294.726974 236.92044 L299.019917 239.792371" fill="none" stroke="#d7a47c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M281.005955 237.865523 L272.033914 239.153668 M276.992194 242.436435 L281.005955 237.865523 L276.541122 235.27089" fill="none" stroke="#d7a47c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Retop Удалить': '<g transform="scale(.8) translate(-31 -288)"><polygon points="31.010337,290.920053 59.739663,287.468639 56.359742,315.079947 34.390258,318.531361" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" /><path d="M38.249209 295.878118 L52.500791 308.893544 M51.747912 295.109313 L39.002088 309.662349" fill="none" stroke="#ed1c24" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Retop Скользить': '<g transform="scale(.8) translate(-273 -288)"><polygon points="273.76736,292.289477 302.370202,289.044156 299.005161,315.00672 277.1324,318.252041" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><path d="M278.7309 305.23938 L296.397361 302.399725 M283.77846 300.371399 L278.7309 305.23938 L283.77846 308.484701 M292.359101 299.013953 L297.406662 302.259273 L292.359101 307.127254" fill="none" stroke="#d7a47c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><line x1="288.590987" y1="293.452328" x2="287.779291" y2="313.845406" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Retop Отверстия': '<g transform="scale(.8) translate(-31 -345)"><polygon points="46,347.5 56,353.75 56,366.25 46,372.5 36,366.25 36,353.75" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><polygon points="46,347.5 51,360 46,372.5 41,360" fill="none" stroke="#ed1c24" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><polyline points="36,353.75 41,360 36,366.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /><polyline points="56,353.75 51,360 56,366.25" fill="none" stroke="#d7a47c" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Retop Отверстия': (
+        '<path stroke="#a6b0ba" opacity=".6" d="M4 4h16v16H4zM4 4l4 4m12-4-4 4M4 20l4-4m12 4-4-4"/>'
+        '<path stroke="currentColor" stroke-width="1.75" d="M10 7h4l3 3v4l-3 3h-4l-3-3v-4z"/>'
+    ),
     'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
-    'Region': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/>',
-    'Path': '<path d="M3 3h18v18H3zM7 3v18M17 3v18M3 7h18M3 17h18" opacity=".55"/><path d="M7 3v14h14" stroke-width="2.7"/>',
-    'Grow': '<path d="M8 3h8v18H8z" fill="currentColor" stroke="none"/><path d="M8 7h8M8 17h8" stroke="#353b41" stroke-width="1"/><path d="m5 8-3 4 3 4m14-8 3 4-3 4" stroke-width="2"/>',
-    'Shrink': '<path d="M8 3h8v18H8z" opacity=".55"/><path d="M8 7h8v10H8z" fill="currentColor" stroke="none"/><path d="m2 8 3 4-3 4m20-8-3 4 3 4" stroke-width="2"/>',
-    'Along Loop': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M6.2 10.3h4.2v3.4H6.2z M13.6 10.3h4.2v3.4h-4.2z"/></g>',
-    'Across Ring': '<g fill="currentColor" stroke="none"><path fill-rule="evenodd" d="M4 3h16v18H4z M6.2 5.2v13.6h11.6V5.2z"/><path d="M10.3 5.2h3.4v5.2h-3.4z M10.3 13.6h3.4v5.2h-3.4z"/></g>',
+    'Region': (
+        '<path stroke="#a6b0ba" opacity=".6" d="M4 4h16v16H4zM9.33 4v16m5.34-16v16M4 9.33h16M4 14.67h16"/>'
+        '<path fill="currentColor" stroke-width="1.3" d="M9.33 9.33h5.34v5.34H9.33z"/>'
+    ),
+    'Path': (
+        '<path stroke="#a6b0ba" opacity=".6" d="M4 4h16v16H4zM12 4v16M4 12h16"/>'
+        '<path stroke-width="1.85" d="M4 20v-8h8V4h8"/>'
+        '<circle cx="4" cy="20" r="1.65" fill="currentColor" stroke="none"/>'
+        '<circle cx="20" cy="4" r="1.65" fill="currentColor" stroke="none"/>'
+    ),
+    'Grow': (
+        '<path fill="currentColor" fill-opacity=".72" stroke="none" d="M4 3h9v5H4zM4 9.5h9v5H4zM4 16h9v5H4z"/>'
+        '<path stroke-width="1.5" d="M18 9V4m-2 2 2-2 2 2m-2 9v5m-2-2 2 2 2-2"/>'
+    ),
+    'Shrink': (
+        '<path stroke="#a6b0ba" opacity=".6" stroke-width="1.25" d="M4 3h9v5H4zM4 16h9v5H4z"/>'
+        '<path fill="currentColor" fill-opacity=".84" stroke="none" d="M4 9.5h9v5H4z"/>'
+        '<path stroke-width="1.5" d="M18 4v5m-2-2 2 2 2-2m-2 13v-5m-2 2 2-2 2 2"/>'
+    ),
+    'Along Loop': (
+        '<path stroke="#a6b0ba" opacity=".34" stroke-width=".78" d="M3 4h18v16H3zM7.5 4v16m9-16v16M3 12h18"/>'
+        '<path stroke-width="1.85" d="M3 4v16m9-16v16m9-16v16"/>'
+    ),
+    'Across Ring': (
+        '<path stroke="#a6b0ba" opacity=".34" stroke-width=".78" d="M4 3h16v18H4zM4 7.5h16m-16 9h16M12 3v18"/>'
+        '<path stroke-width="1.85" d="M4 3h16M4 12h16M4 21h16"/>'
+    ),
+    'By Angle': (
+        '<path stroke-width="1.75" d="M17 5 5 19h15"/>'
+        '<path d="M10.2 12.9a8 8 0 0 1 2.8 6.1"/>'
+    ),
     '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
@@ -94,6 +122,17 @@ PATHS = {
     'Floater Fit': '<g transform="translate(12 12) scale(0.713881) translate(-241.8 -586.17)"><path d="M227.8 598 C234.8 584 248.8 584 255.8 598" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="#3b3b3b" stroke-width="3" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="#3b3b3b" stroke-width="3" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="236.963" y1="586.286" x2="236.749" y2="589.231" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="246.65" y1="586.414" x2="246.778" y2="589.433" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="239.907" y1="587.758" x2="243.577" y2="587.705" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="239.843" y1="588.473" x2="243.577" y2="588.473" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /></g>',
     'LP Maker': '<path d="M3 17 7 8l6-3 8 5-2 9-9 2z"/><path d="m7 8 7 4 7-2m-7 4 1 7" opacity=".65"/>',
 }
+SELECTION_ICON_COLORS = {
+    'Region': ('#f3bc6d', '#35564b'),
+    'Path': ('#76d7ea', '#35564b'),
+    'Grow': ('#84dea6', '#35564b'),
+    'Shrink': ('#ff9d86', '#35564b'),
+    'Retop Отверстия': ('#ff6262', '#9b4136'),
+    'Along Loop': ('#ffa657', '#35564b'),
+    'Across Ring': ('#ffa657', '#35564b'),
+    'By Angle': ('#e0eb9c', '#35564b'),
+}
+
 _CACHE={}
 def icon(name):
  if name in _CACHE:return _CACHE[name]
@@ -107,13 +146,13 @@ def icon(name):
   'Retop Select Edges': ('#d7a47c', '#314c47'),
   'Retop Triangle': ('#f0a456', '#ffd095'),
   'Retop N-gon': ('#b68af1', '#d5b8ff'),
- }.get(name, colors)
+ }.get(name, SELECTION_ICON_COLORS.get(name, colors))
  for state,color in zip((QtGui.QIcon.Off, QtGui.QIcon.On), colors):
   body=PATHS[name].replace('currentColor',color)
   svg=f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g id="glyph" fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">{body}</g></svg>'
   pix=QtGui.QPixmap(64,64);pix.fill(QtCore.Qt.transparent);p=QtGui.QPainter(pix)
   renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode()))
-  if name.startswith("Retop "):
+  if name.startswith("Retop ") and name not in SELECTION_ICON_COLORS:
    # VectorCraft edits can extend past the original 24-unit icon canvas.
    bounds = renderer.boundsOnElement("glyph").adjusted(-1, -1, 1, 1)
    bounds = bounds.united(QtCore.QRectF(0, 0, 24, 24))

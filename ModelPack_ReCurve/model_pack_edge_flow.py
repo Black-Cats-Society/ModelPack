@@ -7,24 +7,34 @@ from maya.api import OpenMaya as om
 from slide_for_maya.core import _mesh_fn, _mesh_position_tolerance, _ordered_chain
 
 
-def selected_edges(tool='Edge Flow'):
+def selected_edges(tool='Edge Flow', faces=False):
+    kind,noun=(om.MFn.kMeshPolygonComponent,'полигоны') if faces else (om.MFn.kMeshEdgeComponent,'рёбра')
     selection=om.MGlobal.getActiveSelectionList();targets={}
     for index in range(selection.length()):
         try:path,component=selection.getComponent(index)
-        except RuntimeError:raise ValueError(f'Выделите рёбра полигонального меша для {tool}.')
-        if component.isNull() or not component.hasFn(om.MFn.kMeshEdgeComponent):
-            raise ValueError(f'{tool} работает с выделенными рёбрами полигонального меша.')
+        except RuntimeError:raise ValueError(f'Выделите {noun} полигонального меша для {tool}.')
+        if component.isNull() or not component.hasFn(kind):
+            raise ValueError(f'{tool} работает с выделенными {"полигонами" if faces else "рёбрами"} полигонального меша.')
         if path.node().hasFn(om.MFn.kTransform):path.extendToShape()
-        if not path.node().hasFn(om.MFn.kMesh):raise ValueError('Выделите рёбра полигонального меша.')
+        if not path.node().hasFn(om.MFn.kMesh):raise ValueError(f'Выделите {noun} полигонального меша.')
         fn=om.MFnMesh(path);name=path.fullPathName()
         if path.isInstanced() or cmds.referenceQuery(name,isNodeReferenced=True):
             raise ValueError(f'Для {tool} нужен локальный меш без экземпляров (instances).')
-        ids=om.MFnSingleIndexedComponent(component)
-        edges=set(range(fn.numEdges) if ids.isComplete else ids.getElements())
-        if any(e<0 or e>=fn.numEdges for e in edges):raise ValueError('Выделение рёбер устарело.')
+        ids=om.MFnSingleIndexedComponent(component);count=fn.numPolygons if faces else fn.numEdges
+        edges=set(range(count) if ids.isComplete else ids.getElements())
+        if any(e<0 or e>=count for e in edges):raise ValueError('Выделение устарело.')
         targets.setdefault(name,set()).update(edges)
-    if not targets or not any(targets.values()):raise ValueError(f'Выделите рёбра для {tool}.')
+    if not targets or not any(targets.values()):raise ValueError(f'Выделите {noun} для {tool}.')
     return targets
+
+
+def _selection_is_faces():
+    selection=om.MGlobal.getActiveSelectionList()
+    for index in range(selection.length()):
+        try:_,component=selection.getComponent(index)
+        except RuntimeError:return False
+        return not component.isNull() and component.hasFn(om.MFn.kMeshPolygonComponent)
+    return False
 
 
 def topology(fn):
@@ -588,43 +598,101 @@ def flow_paths(fn, edges):
     return result
 
 
+def _path_positions(points, vertices, closed, mode):
+    path=list(vertices)+([vertices[0]] if closed else [])
+    lengths=[0.];positions={}
+    for a,b in zip(path,path[1:]):lengths.append(lengths[-1]+(points[b]-points[a]).length())
+    total=lengths[-1]
+    if not math.isfinite(total) or total<=1e-12:raise ValueError('У цепочки рёбер нулевая длина.')
+    count=len(vertices) if closed else len(vertices)-1
+    for index,vertex in enumerate(vertices):
+        if index==0 or not closed and index==len(vertices)-1:continue
+        if mode=='relax':
+            # Average along this contour only. Never include the opposite
+            # end of a wall edge: that would pull its top/bottom off plane.
+            before=points[vertices[index-1]];after=points[vertices[(index+1)%len(vertices)]]
+            point=points[vertex]+((before-points[vertex])+(after-points[vertex]))*.25
+        else:
+            distance=total*index/count
+            segment=min(bisect.bisect_right(lengths,distance)-1,len(path)-2)
+            span=lengths[segment+1]-lengths[segment]
+            if span<=0:continue
+            first,last=(points[v] for v in path[segment:segment+2])
+            point=first+(last-first)*((distance-lengths[segment])/span)
+        if (point-points[vertex]).length()>max(total*1e-12,1e-12):positions[vertex]=point
+    return positions
+
+
 def positions_for(fn, edges, mode):
     points=fn.getPoints(om.MSpace.kWorld);positions={}
-    for vertices,closed in flow_paths(fn,edges):
-        path=list(vertices)+([vertices[0]] if closed else [])
-        lengths=[0.]
-        for a,b in zip(path,path[1:]):lengths.append(lengths[-1]+(points[b]-points[a]).length())
-        total=lengths[-1]
-        if not math.isfinite(total) or total<=1e-12:raise ValueError('У цепочки рёбер нулевая длина.')
-        count=len(vertices) if closed else len(vertices)-1
-        for index,vertex in enumerate(vertices):
-            if index==0 or not closed and index==len(vertices)-1:continue
-            if mode=='relax':
-                # Average along this contour only. Never include the opposite
-                # end of a wall edge: that would pull its top/bottom off plane.
-                before=points[vertices[index-1]];after=points[vertices[(index+1)%len(vertices)]]
-                point=points[vertex]+((before-points[vertex])+(after-points[vertex]))*.25
-            else:
-                distance=total*index/count
-                segment=min(bisect.bisect_right(lengths,distance)-1,len(path)-2)
-                span=lengths[segment+1]-lengths[segment]
-                if span<=0:continue
-                first,last=(points[v] for v in path[segment:segment+2])
-                point=first+(last-first)*((distance-lengths[segment])/span)
-            if (point-points[vertex]).length()>max(total*1e-12,1e-12):positions[vertex]=point
+    for vertices,closed in flow_paths(fn,edges):positions.update(_path_positions(points,vertices,closed,mode))
     return positions
+
+
+def face_lines(fn, faces):
+    """Grid lines through the interior vertices of a face region; its border stays fixed."""
+    polygon=om.MItMeshPolygon(fn.dagPath());edge_faces={}
+    for face in faces:
+        polygon.setIndex(face)
+        for edge in polygon.getEdges():edge_faces.setdefault(edge,set()).add(face)
+    vertex_edges={}
+    for edge in edge_faces:
+        for vertex in fn.getEdgeVertices(edge):vertex_edges.setdefault(vertex,set()).add(edge)
+    interior={v for v,edges in vertex_edges.items() if all(len(edge_faces[e])==2 for e in edges)}
+    def straight(vertex,edge):
+        # The continuing edge is the only one sharing no selected face with the incoming edge.
+        others=[o for o in vertex_edges[vertex] if o!=edge and not edge_faces[o]&edge_faces[edge]]
+        return others[0] if len(others)==1 else None
+    def other_end(edge,vertex):
+        a,b=fn.getEdgeVertices(edge);return b if a==vertex else a
+    used=set();lines=[]
+    for start in sorted(edge_faces):
+        a,b=fn.getEdgeVertices(start)
+        if start in used or not ({a,b}&interior):continue
+        line=[a,b];members={start};closed=False
+        for forward,vertex in ((True,b),(False,a)):
+            edge=start
+            while vertex in interior and not closed:
+                edge=straight(vertex,edge)
+                if edge is None or edge in members:break
+                members.add(edge);vertex=other_end(edge,vertex)
+                if vertex==(line[0] if forward else line[-1]):closed=True;break
+                if forward:line.append(vertex)
+                else:line.insert(0,vertex)
+        used|=members;lines.append((tuple(line),closed))
+    if not lines:raise ValueError('У выделенных полигонов нет внутренних вершин: выделите область хотя бы 2×2 полигона.')
+    return lines
+
+
+def face_positions(fn, faces, mode):
+    """Both grid directions act on the same points and their moves add up.
+    Space repeats until the grid settles; Relax is one step, as for edges."""
+    original=fn.getPoints(om.MSpace.kWorld);points=om.MPointArray(original)
+    lines=face_lines(fn,faces);moved=set()
+    for _ in range(1 if mode=='relax' else 50):
+        step={}
+        for vertices,closed in lines:
+            for vertex,point in _path_positions(points,vertices,closed,mode).items():
+                step[vertex]=step.get(vertex,points[vertex])+(point-points[vertex])
+        if not step:break
+        largest=max((point-points[vertex]).length() for vertex,point in step.items())
+        for vertex,point in step.items():points[vertex]=point
+        moved|=step.keys()
+        if largest<1e-7:break
+    return {vertex:points[vertex] for vertex in moved if (points[vertex]-original[vertex]).length()>1e-12}
 
 
 def apply(mode,reference=None):
     if mode not in ('relax','space','parallel'):raise ValueError('Неизвестное действие Edge Flow.')
-    selection=om.MGlobal.getActiveSelectionList();targets=selected_edges();jobs=[]
+    faces=mode!='parallel' and _selection_is_faces()
+    selection=om.MGlobal.getActiveSelectionList();targets=selected_edges(faces=faces);jobs=[]
     if mode=='parallel':direction,protected=(reference or last_reference()).resolve()
     for mesh,edges in targets.items():
         fn=_mesh_fn(mesh)
         if mode=='parallel':
             reference_edges=protected.get(mesh,set())
             positions=parallel_positions(fn,edges-reference_edges,direction,reference_edges)
-        else:positions=positions_for(fn,edges,mode)
+        else:positions=(face_positions if faces else positions_for)(fn,edges,mode)
         if positions:jobs.append((mesh,positions))
     if not jobs:return 0
     # Prepare every target first. A later native command failure rolls back

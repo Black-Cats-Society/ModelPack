@@ -1470,10 +1470,15 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ('Retop Отверстия', self.tool_selection_holes),
             ('Along Loop', lambda: self.tool_selection_periodic()),
             ('Across Ring', lambda: self.tool_selection_periodic(across=True)),
+            ('By Angle', lambda: self.tool_selection_angle()),
         )
         self.selection_actions = {}
         for label, command in commands:
-            button = QtWidgets.QPushButton(self.selection_panel)
+            if label == 'By Angle':
+                button = QtWidgets.QToolButton(self.selection_panel)
+                button.setObjectName('modelPackSelectionAngle')
+            else:
+                button = QtWidgets.QPushButton(self.selection_panel)
             button.setAccessibleName(label)
             button.setIcon(selection_icon(label))
             style_palette_button(button)
@@ -1490,6 +1495,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.selection_actions['Path'].setToolTip('Кратчайший путь: выберите начальный компонент и наведите курсор — путь подсветится. ЛКМ выбирает показанный путь; Shift + клик добавляет/снимает путь; Ctrl + Shift только добавляет.')
         self.selection_actions['Path'].setFocusPolicy(QtCore.Qt.NoFocus)
         self.selection_actions['Path'].setAutoDefault(False)
+        angle=self.selection_actions['By Angle']
+        angle.setCheckable(True)
+        angle.setToolTip('Расширить выделение по углу между нормалями граней. Старт с 0°. Shift + колесо над вьюпортом меняет допуск на 1° за деление. ПКМ — выбор типа компонентов.')
+        angle.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        angle.customContextMenuRequested.connect(self._show_angle_menu)
         for label in ("Grow","Shrink"):
             self.selection_actions[label].setToolTip("Без модификаторов — Maya · Ctrl — широкое направление · Shift — узкое.")
         for label in ('Along Loop','Across Ring'):
@@ -1902,6 +1912,14 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self.selection_button.setChecked(not self.selection_panel.isHidden())
             self.selection_actions['Region'].setChecked(selection_ui.active())
             self.selection_actions['Path'].setChecked(selection_ui.path_enabled())
+            threshold=selection_ui.angle_threshold()
+            angle=self.selection_actions['By Angle']
+            active=threshold is not None
+            angle.setChecked(active)
+            angle.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon if active else QtCore.Qt.ToolButtonIconOnly)
+            size=22 if active else 30
+            angle.setIconSize(QtCore.QSize(size,size))
+            angle.setText(f'{threshold}°' if active else '')
         if hasattr(self,"linear_shift_button"):
             self.linear_shift_button.setChecked(linear_shift_ui.active() or self._edit_kind=='linear_shift')
         if hasattr(self,'hard_edge_panel'):
@@ -2051,7 +2069,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def retop_selection_owns_input(self):
         return (self._active_tool == 'selection'
-                and (selection_ui.active() or selection_ui.path_enabled()))
+                and (selection_ui.active() or selection_ui.path_enabled() or selection_ui.angle_threshold() is not None))
 
     def _finish_retop_select(self, resume=True):
         selection_ui.shutdown(clear_growth=False)
@@ -2100,6 +2118,30 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return self._run_retop_select(lambda: selection_ui.periodic(
             across=across, skip=int(cmds.optionVar(q="ModelPack_SelectionSkip"))))
 
+    def _finish_angle_selection(self):
+        if self._active_tool == 'selection':
+            self._finish_retop_select()
+            self._sync_slide_button()
+
+    def tool_selection_angle(self,kind=None):
+        result=self._run_retop_select(
+            lambda: selection_ui.activate_angle(kind,self._finish_angle_selection),interactive=True)
+        if not result and not (selection_ui.active() or selection_ui.path_enabled()):
+            self._finish_angle_selection()
+        return result
+
+    def _angle_menu(self,parent):
+        menu=QtWidgets.QMenu('By Angle',parent)
+        for label,kind in (('Current Component Mode',None),('Faces','face'),('Edges','edge'),('Vertices','vertex')):
+            menu.addAction(label).triggered.connect(lambda checked=False,mode=kind:self.tool_selection_angle(mode))
+        return menu
+
+    def _show_angle_menu(self,pos):
+        button=self.selection_actions['By Angle']
+        menu=self._angle_menu(button)
+        menu.exec(button.mapToGlobal(pos))
+        menu.deleteLater()
+
     def _selection_menu(self):
         menu = QtWidgets.QMenu(self)
         for label,command in (('Region Selection',self.tool_selection_region),
@@ -2111,6 +2153,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             item=menu.addAction(label)
             if label=='Path':item.setCheckable(True);item.setChecked(selection_ui.path_enabled())
             item.triggered.connect(lambda checked=False,action=command:action())
+        menu.addMenu(self._angle_menu(menu))
         return menu
 
     def show_selection_menu(self,pos):
