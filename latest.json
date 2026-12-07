@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.220-recurve-fastdraft",
+  "tag_name": "v0.1.221-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-07T20:27:39Z",
-  "body": "- Select gains By Angle: grows the selection by the angle between face normals (Shift + wheel changes the tolerance, right-click picks the component type). Selection palette icons are redrawn.\n- Edge Flow Relax and Space work on selected faces: grid lines through the region's interior vertices are evened out in both directions while the region border stays fixed. The 0.1.218 Relax (spike smoothing, surface preservation) drives both edge and face modes.\n- Includes everything from 0.1.218 and 0.1.219. The installer version, which 0.1.219 had reset to 0.1.217, is set correctly again.\n\nThe geometry/offscreen UI checks, Edge Flow face checks and LP Maker checks ran in Maya 2025 on Windows. ExtrudeX vendor files are obtained separately.",
+  "published_at": "2026-12-07T20:41:03Z",
+  "body": "- ReSegments closes with Esc (cancel) and Enter (apply) also when its settings are embedded in the toolbox. Before, the keys only ended the preview and left the panel open, so the next ReSegments click closed the stale panel instead of opening the tool.\n- Enter no longer sticks in the segment-count field that receives focus when the panel opens. A typed value is confirmed by the first Enter; the next Enter applies and closes. The Apply button still keeps the panel open for new edges.\n\nEsc/Enter checks for the viewport, panel, popup, number field and embedded settings ran in Maya 2025 on Windows. ExtrudeX vendor files are obtained separately.",
   "assets": [
     {
-      "name": "ModelPack_0.1.220-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.220-recurve-fastdraft/ModelPack_0.1.220-recurve-fastdraft.zip",
-      "size": 3178966,
-      "digest": "sha256:bb93372a1070d05fed67f28c0546024eec2d478c096e7eac8aafb8c3477345fc"
+      "name": "ModelPack_0.1.221-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.221-recurve-fastdraft/ModelPack_0.1.221-recurve-fastdraft.zip",
+      "size": 3179334,
+      "digest": "sha256:df98d17e2a893dcbf39311ee04d3f87e5dfda1bde53ec5953dd36cb3de8a3f66"
     }
   ]
 }
