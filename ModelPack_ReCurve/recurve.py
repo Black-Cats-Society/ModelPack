@@ -25,8 +25,28 @@ except ImportError:
 
 if globals().get('SESSION') is not None:
     SESSION.finish(False)
+def _listen(listener):
+    try:
+        import model_pack_events as events
+    except ImportError:  # standalone Recurve without Model Pack
+        QtWidgets.QApplication.instance().installEventFilter(listener)
+        return
+    E = QtCore.QEvent
+    events.listen(listener, events.FOCUS + events.KEYS + (
+        E.Wheel, E.MouseButtonPress, E.MouseButtonDblClick))
+
+
+def _unlisten(listener):
+    QtWidgets.QApplication.instance().removeEventFilter(listener)
+    try:
+        import model_pack_events
+    except ImportError:
+        return
+    model_pack_events.forget(listener)
+
+
 if globals().get('LISTENER') is not None:
-    QtWidgets.QApplication.instance().removeEventFilter(LISTENER)
+    _unlisten(LISTENER)
     LISTENER.deleteLater()
 SESSION = None
 PENDING = None
@@ -1224,9 +1244,10 @@ class WheelListener(QtCore.QObject):
                         field.interpretText();field.clearFocus();event.accept();return True
                 if typ==QtCore.QEvent.KeyPress and not event.isAutoRepeat():
                     if event.key()==QtCore.Qt.Key_Alt:
-                        self.alt_tap=not bool(event.modifiers() & (QtCore.Qt.ControlModifier|QtCore.Qt.ShiftModifier))
+                        # A held mouse button means Alt starts a navigation drag, not a tap.
+                        self.alt_tap=not bool(event.modifiers() & (QtCore.Qt.ControlModifier|QtCore.Qt.ShiftModifier)) and QtWidgets.QApplication.mouseButtons()==QtCore.Qt.NoButton
                     else:self.alt_tap=False
-                if typ in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseButtonDblClick) or (typ==QtCore.QEvent.MouseMove and event.buttons()!=QtCore.Qt.NoButton):
+                if typ in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseButtonDblClick):
                     self.alt_tap=False
                 if typ==QtCore.QEvent.KeyRelease and event.key()==QtCore.Qt.Key_Alt and not event.isAutoRepeat():
                     tapped,self.alt_tap=self.alt_tap,False
@@ -1526,10 +1547,10 @@ def install(quiet=False,bind_hotkey=True):
             return False
         raise RuntimeError('Recurve: Qt application is unavailable. Run the installer inside Maya Script Editor.')
     if LISTENER is not None:
-        app.removeEventFilter(LISTENER)
+        _unlisten(LISTENER)
         LISTENER.deleteLater()
     LISTENER = WheelListener(app)
-    app.installEventFilter(LISTENER)
+    _listen(LISTENER)
     if not SCENE_CALLBACKS:
         SCENE_CALLBACKS.extend([om.MSceneMessage.addCallback(event,before_scene_change)
                                 for event in (om.MSceneMessage.kBeforeNew,om.MSceneMessage.kBeforeOpen)])
@@ -1578,7 +1599,7 @@ def shutdown():
     if SESSION:
         SESSION.finish(False)
     if LISTENER is not None:
-        QtWidgets.QApplication.instance().removeEventFilter(LISTENER)
+        _unlisten(LISTENER)
         LISTENER.deleteLater()
         LISTENER = None
     if SCENE_CALLBACKS:

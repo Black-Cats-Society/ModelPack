@@ -29,7 +29,8 @@ def attach(window):
     detach(window)
     listener = CapMenuFilter(window)
     window._draft_cap_listener = listener
-    QtWidgets.QApplication.instance().installEventFilter(listener)
+    import model_pack_events
+    model_pack_events.listen(listener, (QtCore.QEvent.KeyPress, QtCore.QEvent.KeyRelease))
 
 
 def detach(window):
@@ -37,6 +38,8 @@ def detach(window):
     window._draft_cap_listener = None
     if listener is not None and isValid(listener):
         QtWidgets.QApplication.instance().removeEventFilter(listener)
+        import model_pack_events
+        model_pack_events.forget(listener)
         if listener.menu is not None:listener.menu.close()
         listener.deleteLater()
 

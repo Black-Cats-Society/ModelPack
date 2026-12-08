@@ -86,6 +86,15 @@ assert window.tool_tubes['Edges'].level == 2, window.tool_tubes['Edges'].level
 assert all(window.tool_tubes[n].level == 0 for n in ('Mesh', 'Curves', 'Surface'))
 window.grab().toImage().save(str(OUT / f'{tag}-busy.png'))
 
+# Object mode while Edge Flow runs: Mesh and Edges both light, the rest dim.
+window.selection_timer.stop()
+window.selection_section = 'Mesh'
+window.refresh_sections(animate=False)
+assert [t.level for t in window.tool_tubes.values()] == [2, 2, 0, 0], [t.level for t in window.tool_tubes.values()]
+window.grab().toImage().save(str(OUT / f'{tag}-both.png'))
+window.selection_section = None
+window.refresh_sections(animate=False)
+
 # Collapsing a section puts its tube out and keeps the running tool's name in the header.
 head = window.tool_groups['Edges'][0]
 head.setChecked(False)
@@ -134,10 +143,33 @@ window.resize(300, 900)
 window.selection_timer.stop()  # standalone Maya has no selection mode to follow
 window.show()
 wait(900)
+# A selection-mode switch repaints each tube once and restyles no header.
+class Count(QtCore.QObject):
+    def __init__(self):
+        super().__init__(); self.paints = self.styles = 0
+    def eventFilter(self, obj, event):
+        if event.type() == QtCore.QEvent.Paint and isinstance(obj, icons.NeonTube): self.paints += 1
+        if event.type() == QtCore.QEvent.StyleChange: self.styles += 1
+        return False
+count = Count()
+watched = list(window.tool_tubes.values()) + [head for head, _ in window.tool_groups.values()]
+for widget in watched: widget.installEventFilter(count)
 window.selection_section = 'Surface'
-window.refresh_sections()
+window.refresh_sections(animate=False)
+assert [t.level for t in window.tool_tubes.values()] == [0, 0, 0, 2], [t.level for t in window.tool_tubes.values()]
 wait(500)
-assert [round(t.level) for t in window.tool_tubes.values()] == [0, 0, 0, 2]
+for widget in watched: widget.removeEventFilter(count)
+assert count.paints <= 2 * len(window.tool_tubes), count.paints
+assert count.styles == 0, count.styles
+surface = window.tool_groups['Surface'][0]
+assert surface._model_pack_color == '#ea9a4c', surface._model_pack_color
+# The colour must reach the pixels.
+text = window.grab(QtCore.QRect(surface.mapTo(window, QtCore.QPoint(0, 0)), surface.size())).toImage()
+hot = [QtGui.QColor(text.pixel(x, y)) for x in range(text.width()) for y in range(text.height())]
+assert any(c.red() > 150 and c.red() - c.blue() > 60 for c in hot), 'Surface header text is not orange'
+# Viewport orbits: no Model Pack listener takes mouse moves while nothing is dragged.
+routes = QtWidgets.QApplication.instance()._model_pack_events.routes
+assert not routes.get(QtCore.QEvent.MouseMove), routes.get(QtCore.QEvent.MouseMove)
 window.grab().toImage().save(str(OUT / f'{tag}-context.png'))
 window.selection_section = None
 window.refresh_sections()

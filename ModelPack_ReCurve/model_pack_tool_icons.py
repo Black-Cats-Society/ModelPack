@@ -224,8 +224,14 @@ class NeonTube(QtWidgets.QWidget):
    self._delay.timeout.connect(lambda:self._tween('reveal',1.0,600))
   self._delay.start(delay)
  def extinguish(self):self._tween('lit',0.0,150)
- def set_level(self,level):
-  if abs(level-self._target)>1e-3:self._target=level;self._tween('level',level,400)
+ def set_level(self,level,animate=True):
+  if abs(level-self._target)<=1e-3:return
+  self._target=level
+  if animate:self._tween('level',level,400);return
+  # Selection-mode switches: one repaint instead of a 0.4 s fade over the translucent window.
+  old=self._motions.pop('level',None)
+  if old is not None:old.stop()
+  self.level=level;self.update()
  def showEvent(self,event):
   super().showEvent(event)
   if self.lit>.5:self.ignite(150+self.index*120)
@@ -248,6 +254,15 @@ class NeonTube(QtWidgets.QWidget):
   line(4,self.color,core*strength)
   line(1+max(level-1,0),'#ffffff',(.53+.33*max(level-1,0))*core*strength)
   p.end()
+
+class SectionHead(QtWidgets.QToolButton):
+ """Section title that paints its own colour: a colour change is one repaint, not a restyle."""
+ _model_pack_color='#6f737a'
+ def set_color(self,color):
+  if color!=self._model_pack_color:self._model_pack_color=color;self.update()
+ def paintEvent(self,event):
+  p=QtGui.QPainter(self);p.setFont(self.font());p.setPen(QtGui.QColor(self._model_pack_color))
+  p.drawText(self.rect(),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,self.text());p.end()
 
 _COMPONENT_SECTIONS=(('polymeshEdge','Edges'),('polymeshFace','Surface'),('polymeshVertex',None),
                      ('controlVertex','Curves'),('editPoint','Curves'))
@@ -273,9 +288,11 @@ def group_tools(window,data):
  for index,(name,labels) in enumerate(GROUPS.items()):
   hue=SECTION_COLORS[name][0]
   row=QtWidgets.QWidget(container);row_layout=QtWidgets.QHBoxLayout(row);row_layout.setContentsMargins(0,0,0,0);row_layout.setSpacing(10)
-  head=QtWidgets.QToolButton(row);head.setText(name);head.setCheckable(True);head.setChecked(True)
+  head=SectionHead(row);head.setText(name);head.setCheckable(True);head.setChecked(True)
   head.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly);head.setCursor(QtCore.Qt.PointingHandCursor)
   font=head.font();font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing,.5);head.setFont(font)
+  head.setStyleSheet('QToolButton{background:transparent;border:0;font-family:Bahnschrift,"Segoe UI";'
+                     'font-size:13px;font-weight:600;padding:0;min-height:20px;text-align:left;}')
   tube=NeonTube(hue,index,row)
   row_layout.addWidget(head);row_layout.addWidget(tube,1);outer.addWidget(row)
   body=QtWidgets.QWidget(container);grid=QtWidgets.QGridLayout(body);grid.setContentsMargins(0,0,0,0);grid.setSpacing(5)
@@ -289,21 +306,18 @@ def group_tools(window,data):
    if checked:tube.ignite()
    else:tube.extinguish()
   head.toggled.connect(toggle);window.tool_groups[name]=(head,body);window.tool_tubes[name]=tube
- def refresh_sections(*_):
+ def refresh_sections(*_,animate=True):
   live={name:next((b.text() for b in body.findChildren(QtWidgets.QPushButton) if b.isChecked()),None)
         for name,(head,body) in window.tool_groups.items()}
-  # A running tool wins; otherwise the section that fits the selection mode lights up.
-  busy=next((name for name,label in live.items() if label),None) or window.selection_section
+  # Every section in use lights up: the running tool's and the one that fits the selection mode.
+  busy={name for name,label in live.items() if label}|({window.selection_section}-{None})
   for name,(head,body) in window.tool_groups.items():
-   hue=SECTION_COLORS[name][0];level=1 if busy is None else 2 if name==busy else 0
-   window.tool_tubes[name].set_level(level)
+   hue=SECTION_COLORS[name][0];level=1 if not busy else 2 if name in busy else 0
+   window.tool_tubes[name].set_level(level,animate)
    color='#6f737a' if not head.isChecked() else hue if level else mix('#6f737a',hue,.65).name()
    text=name+(f'   · {live[name]}' if live[name] and not head.isChecked() else '')
    if head.text()!=text:head.setText(text)
-   if getattr(head,'_model_pack_color',None)==color:continue
-   head._model_pack_color=color
-   head.setStyleSheet(f'QToolButton{{background:transparent;border:0;color:{color};font-family:Bahnschrift,"Segoe UI";'
-                      f'font-size:13px;font-weight:600;padding:0;min-height:20px;text-align:left;}}')
+   head.set_color(color)
  for head,_ in window.tool_groups.values():head.toggled.connect(refresh_sections)
  for btn in buttons.values():btn.toggled.connect(refresh_sections)
  window.selection_section=None;window.refresh_sections=refresh_sections
@@ -314,7 +328,7 @@ def group_tools(window,data):
    section=selection_context(cmds)
   except Exception:
    section=None  # a scene being opened or closed can refuse queries for a moment
-  if section!=window.selection_section:window.selection_section=section;refresh_sections()
+  if section!=window.selection_section:window.selection_section=section;refresh_sections(animate=False)
  # shortcut: polls a few cheap queries every 250 ms; switch to scriptJobs if it ever shows in profiles.
  window.selection_timer=QtCore.QTimer(container);window.selection_timer.setInterval(250)
  window.selection_timer.timeout.connect(follow_selection_mode);window.selection_timer.start()

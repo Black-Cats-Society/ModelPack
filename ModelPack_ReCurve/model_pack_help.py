@@ -234,7 +234,9 @@ class HelpFilter(QtCore.QObject):
     def __init__(self, app):
         super().__init__(app)
         self.windows = []
-        app.installEventFilter(self)
+        import model_pack_events as events
+        self._model_pack_routed = True
+        events.listen(self, (QtCore.QEvent.Show, QtCore.QEvent.ToolTip, QtCore.QEvent.Enter))
 
     def owns(self, widget):
         self.windows = [ref for ref in self.windows if ref() is not None and isValid(ref())]
@@ -257,7 +259,9 @@ def install(window):
     controller = getattr(app, '_model_pack_russian_help', None)
     if controller is None or not isinstance(controller, HelpFilter):
         if controller is not None:
+            import model_pack_events
             app.removeEventFilter(controller)
+            model_pack_events.forget(controller)
             controller.deleteLater()
         controller = HelpFilter(app)
         app._model_pack_russian_help = controller

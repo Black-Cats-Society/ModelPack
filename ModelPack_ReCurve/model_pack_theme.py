@@ -251,7 +251,17 @@ class ParameterDrag(QtCore.QObject):
         super().__init__(app)
         self.windows = []
         self.drag = None
-        app.installEventFilter(self)
+        self._model_pack_routed = True
+        self._route(False)
+
+    def _route(self, dragging):
+        # Mouse moves reach Python only while a label is being scrubbed.
+        import model_pack_events as events
+        E = QtCore.QEvent
+        kinds = (E.Enter, E.MouseButtonPress)
+        if dragging:
+            kinds += (E.Close, E.ApplicationDeactivate, E.MouseMove, E.MouseButtonRelease, E.Hide)
+        events.listen(self, kinds)
 
     def field(self, label):
         import shiboken6
@@ -280,6 +290,7 @@ class ParameterDrag(QtCore.QObject):
             return
         label, field, *_ = self.drag
         self.drag = None
+        self._route(False)
         import shiboken6
         if shiboken6.isValid(label):
             label.releaseMouse()
@@ -322,6 +333,7 @@ class ParameterDrag(QtCore.QObject):
                     from maya import cmds
                     cmds.undoInfo(openChunk=True, chunkName='Model Pack parameter')
                     self.drag = (obj, field, event.globalPosition().x(), field.value())
+                    self._route(True)
                     obj.grabMouse()
                     return True
         return False
@@ -350,8 +362,15 @@ def register_parameter_drag(window):
     if app is None:
         return
     controller = getattr(app, '_model_pack_parameter_drag', None)
+    if controller is not None and not getattr(controller, '_model_pack_routed', False):
+        # Releases before 0.1.223 filtered every application event directly.
+        app.removeEventFilter(controller)
+        windows, controller = list(controller.windows), None
+    else:
+        windows = []
     if controller is None:
         controller = ParameterDrag(app)
+        controller.windows.extend(windows)
         app._model_pack_parameter_drag = controller
     if window not in controller.windows:
         controller.windows.append(window)
@@ -750,11 +769,15 @@ def install_shortcuts():
             app.removeEventFilter(router)
         except (RuntimeError, TypeError):
             pass
+        import model_pack_events
+        model_pack_events.forget(router)
         router = None
     if router is None:
         router = _ShortcutRouter(app)
         app._model_pack_shortcut_router = router
-        app.installEventFilter(router)
+        import model_pack_events as events
+        router._model_pack_routed = True
+        events.listen(router, events.KEYS + (QtCore.QEvent.ApplicationDeactivate,))
     return router
 
 
