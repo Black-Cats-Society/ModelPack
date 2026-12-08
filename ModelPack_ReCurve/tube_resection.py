@@ -802,11 +802,115 @@ class ModelPackButton(QtWidgets.QPushButton):
     _PADDING = 6
     _ICON_COLUMN = 24
     _GAP = 4
+    _CUT = 7
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self._draw = None   # hover redraw progress of the pictogram, 1.0 while hovered
+        self._glint = None  # light sweep across a tool that has just started
+        self._motions = {}
+        self.toggled.connect(self._started)
+
+    def _frame(self, attr, value, steps):
+        # About 24 frames a second: each frame repaints the translucent toolbox window.
+        value = round(value * steps) / steps
+        if getattr(self, attr) != value:
+            setattr(self, attr, value)
+            self.update()
+
+    def _tween(self, attr, duration, rest, curve=QtCore.QEasingCurve.OutCubic):
+        old = self._motions.pop(attr, None)
+        if old is not None:
+            old.stop()
+        motion = QtCore.QVariantAnimation(self)
+        motion.setStartValue(0.0)
+        motion.setEndValue(1.0)
+        motion.setDuration(duration)
+        motion.setEasingCurve(curve)
+        steps = max(4, round(duration / 42))
+        motion.valueChanged.connect(lambda value, a=attr: self._frame(a, value, steps))
+        motion.finished.connect(lambda a=attr: (setattr(self, a, rest), self.update()))
+        self._motions[attr] = motion
+        motion.start()
+
+    def _started(self, checked):
+        if checked and self.objectName() == 'modelPackTool':
+            self._tween('_glint', 420, None)
+
+    def event(self, event):
+        if self.objectName() == 'modelPackTool' and self.isEnabled():
+            if event.type() == QtCore.QEvent.Enter:
+                self._tween('_draw', 1100, 1.0, QtCore.QEasingCurve.InOutSine)
+            elif event.type() == QtCore.QEvent.Leave:
+                motion = self._motions.pop('_draw', None)
+                if motion is not None:
+                    motion.stop()
+                self._draw = None
+                self.update()
+        return super().event(event)
+
+    def _paint_tool(self):
+        from model_pack_theme import chamfer_path
+        from model_pack_tool_icons import tool_pixmap, mix
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        parent = self.parentWidget()
+        hue = QtGui.QColor((parent.property('sectionColor') if parent is not None else None) or '#779786')
+        enabled, checked = self.isEnabled(), self.isChecked()
+        hover = enabled and self.underMouse()
+        frame = QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        if self.isDown():
+            frame.translate(0, 1)
+        path = chamfer_path(frame, self._CUT, self._CUT)
+        fill = QtGui.QLinearGradient(frame.topLeft(), frame.bottomLeft())
+        top, bottom = QtGui.QColor('#34363b'), QtGui.QColor('#2d2f33')
+        if checked:
+            top, bottom = mix(top, hue, .2), mix(QtGui.QColor('#2a2c30'), hue, .12)
+        fill.setColorAt(0, top)
+        fill.setColorAt(1, bottom)
+        painter.fillPath(path, fill)
+        painter.save()
+        painter.setClipPath(path)
+        # Half of a wide pen survives the clip: a lit band on each chamfer face.
+        edge = hue if checked else QtGui.QColor('#8a8e95' if hover else '#4d5056' if enabled else '#3e4046')
+        painter.setPen(QtGui.QPen(edge, 3.4))
+        cut, (l, t, r, b) = self._CUT, frame.getCoords()
+        painter.drawLine(QtCore.QPointF(l, t + cut), QtCore.QPointF(l + cut, t))
+        painter.drawLine(QtCore.QPointF(r - cut, b), QtCore.QPointF(r, b - cut))
+        if self._glint is not None:
+            x = l - 40 + (frame.width() + 80) * self._glint
+            sweep = QtGui.QLinearGradient(QtCore.QPointF(x - 22, t), QtCore.QPointF(x + 22, b))
+            sweep.setColorAt(0, QtGui.QColor(255, 255, 255, 0))
+            sweep.setColorAt(.5, QtGui.QColor(255, 255, 255, 56))
+            sweep.setColorAt(1, QtGui.QColor(255, 255, 255, 0))
+            painter.fillPath(path, sweep)
+        painter.restore()
+        contents = frame.toRect().adjusted(self._PADDING, 0, -self._PADDING, 0)
+        size = self.iconSize()
+        icon_rect = QtCore.QRect(contents.left(), contents.center().y() - size.height() // 2 + 1, size.width(), size.height())
+        name, ratio = self.property('toolIcon'), self.devicePixelRatioF()
+        if not enabled:
+            layers = (tool_pixmap(name, '#6b6e73', size, ratio),)
+        elif self._draw is not None:
+            # Hover: a dashed cage, then the section colour traces the pictogram again.
+            layers = (tool_pixmap(name, '#8d9197', size, ratio, ghost=True),
+                      tool_pixmap(name, hue.name(), size, ratio, progress=self._draw))
+        else:
+            layers = (tool_pixmap(name, hue.name() if checked else '#c3c6cb', size, ratio),)
+        for layer in layers:
+            painter.drawPixmap(icon_rect, layer)
+        painter.setPen(QtGui.QColor('#ffffff' if hover or checked else '#d9dbde' if enabled else '#7d7d7d'))
+        painter.setFont(self.font())
+        painter.drawText(contents.adjusted(self._ICON_COLUMN + self._GAP, 0, 0, 0),
+                         QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, self.text())
+        painter.end()
 
     def setIcon(self, value):
         if self.property('toolIcon'):
             from model_pack_tool_icons import icon
             value = icon(self.property('toolIcon'))
+            if value.cacheKey() == self.icon().cacheKey():
+                return  # periodic syncs re-set the same icon; skip the repaint
         super().setIcon(value)
 
     def sizeHint(self):
@@ -817,6 +921,8 @@ class ModelPackButton(QtWidgets.QPushButton):
         return size
 
     def paintEvent(self, event):
+        if self.objectName() == 'modelPackTool' and self.property('toolIcon'):
+            return self._paint_tool()
         option = QtWidgets.QStyleOptionButton()
         self.initStyleOption(option)
         caption, icon = option.text, QtGui.QIcon(option.icon)
@@ -2106,13 +2212,18 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _set_selection_panel_visible(self, visible):
         panel = self.selection_panel
         if visible and getattr(self, '_dock_scroll', None) is not None:
+            popup = getattr(panel, '_model_pack_cursor_popup', None)
+            if popup is not None:
+                popup.release_panel()
+                panel._model_pack_cursor_popup = None
             self._attach_selection_palette()
         elif not visible:
             self._stop_hole_overlay()
             panel.hide()
             self._detach_selection_palette()
         if visible and self._dock_scroll is None:
-            self._embed_tool_settings(panel)
+            show_cursor_panel(self, panel, 'Select')
+            return
         panel.setVisible(visible)
         self._position_selection_palette()
 
@@ -2186,9 +2297,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._finish_retop_select()
         self._set_selection_panel_visible(showing)
         self.layout().activate()
-        if showing:
-            self.resize(self.size().expandedTo(self.sizeHint()))
-        elif self._selection_compact_size is not None:
+        if not showing and self._selection_compact_size is not None:
             self.resize(self.width(), max(self._selection_compact_size.height(), self.sizeHint().height()))
             self._selection_compact_size = None
         self._sync_slide_button()

@@ -16,6 +16,12 @@ GROUPS={
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','ExtrudeX','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
+# hue, checked tint (17% over #2f3135), checked hover tint (24%), hover border (55% over #3a3c41)
+SECTION_COLORS={
+ 'Mesh':('#5cc785','#374b43','#3a5548','#4d8866'),
+ 'Edges':('#e2685d','#4d3a3c','#5a3e3f','#965450'),
+ 'Curves':('#5c9ef0','#374455','#3a4b62','#4d72a1'),
+ 'Surface':('#ea9a4c','#4f4339','#5c4a3b','#9b7047')}
 def settings_icon():
     return icon('_settings')
 
@@ -98,12 +104,12 @@ PATHS = {
     "Curve Mesh": '<path d="M2 7Q12 1 22 7v10Q12 11 2 17zM2 12q10-6 20 0M9 4v10m6-10v10"/>',
     'Combine': '<g transform="translate(12 12) scale(0.668693) translate(-48.8 -62.7465)"><path d="M41.8 62.8 L47.4 62.8 M44.6 60 L47.4 62.8 L44.6 65.6 M55.8 62.8 L50.2 62.8 M53 60 L50.2 62.8 L53 65.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M34.8 52.893 L39 52.893 C39.773 52.893 40.4 53.995 40.4 55.356 L40.4 70.137 C40.4 71.497 39.773 72.6 39 72.6 L34.8 72.6 C34.027 72.6 33.4 71.497 33.4 70.137 L33.4 55.356 C33.4 53.995 34.027 52.893 34.8 52.893 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M58.6 52.893 L62.8 52.893 C63.573 52.893 64.2 53.995 64.2 55.356 L64.2 70.137 C64.2 71.497 63.573 72.6 62.8 72.6 L58.6 72.6 C57.827 72.6 57.2 71.497 57.2 70.137 L57.2 55.356 C57.2 53.995 57.827 52.893 58.6 52.893 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Separate': '<g transform="translate(12 12) scale(0.559583) translate(-242.721 -62.7465)"><line x1="229.714" y1="63" x2="224.114" y2="63" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="226.914,65.8 224.114,63 226.914,60.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="255.729" y1="63" x2="261.329" y2="63" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="258.529,65.8 261.329,63 258.529,60.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M234.015 52.893 L238.215 52.893 C238.988 52.893 239.615 53.995 239.615 55.356 L239.615 70.137 C239.615 71.497 238.988 72.6 238.215 72.6 L234.015 72.6 C233.242 72.6 232.615 71.497 232.615 70.137 L232.615 55.356 C232.615 53.995 233.242 52.893 234.015 52.893 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M247.373 52.893 L251.573 52.893 C252.346 52.893 252.973 53.995 252.973 55.356 L252.973 70.137 C252.973 71.497 252.346 72.6 251.573 72.6 L247.373 72.6 C246.599 72.6 245.973 71.497 245.973 70.137 L245.973 55.356 C245.973 53.995 246.599 52.893 247.373 52.893 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Extract Faces': '<g transform="translate(12 12) scale(0.714286) translate(-432.319 -64.7935)"><path d="M434.243 74.789 L419.4 68.786 L431.156 60.357 C431.398 60.184 431.713 60.151 431.985 60.272 L446.331 66.604 L435.048 74.693 C434.814 74.861 434.51 74.897 434.243 74.789 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M433.698 70.389 L418.854 64.386 L430.61 55.957 C430.852 55.784 431.167 55.751 431.439 55.872 L445.785 62.204 L434.502 70.293 C434.268 70.461 433.965 70.497 433.698 70.389 Z" fill="#3b3b3b" stroke="#3b3b3b" stroke-width="5" /><path d="M434.243 70.389 L419.4 64.386 L431.156 55.957 C431.398 55.784 431.713 55.751 431.985 55.872 L446.331 62.204 L435.048 70.293 C434.814 70.461 434.51 70.497 434.243 70.389 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Detach Faces': '<g transform="translate(12 12) scale(0.664168) translate(-629.696 -62.8114)"><path d="M630.06 68.676 L615.216 62.673 L626.972 54.244 C627.214 54.071 627.529 54.038 627.801 54.158 L642.147 60.49 L630.864 68.58 C630.63 68.748 630.327 68.784 630.06 68.676 Z" fill="#3b3b3b" stroke="#3b3b3b" stroke-width="5" /><path d="M630.605 68.676 L615.762 62.673 L627.518 54.244 C627.76 54.071 628.075 54.038 628.347 54.158 L642.693 60.49 L631.41 68.58 C631.176 68.748 630.872 68.784 630.605 68.676 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="614.963" y1="66.165" x2="617.768" y2="67.328" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="620.711" y1="68.655" x2="623.516" y2="69.819" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="626.473" y1="71.083" x2="629.401" y2="72.164" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="644.307" y1="63.643" x2="641.972" y2="65.287" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="639.393" y1="67.336" x2="637.071" y2="68.944" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="634.549" y1="70.882" x2="633.047" y2="71.923" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Extract Faces': '<g transform="translate(12 12) scale(0.714286) translate(-432.319 -64.7935)"><path d="M434.243 74.789 L419.4 68.786 L431.156 60.357 C431.398 60.184 431.713 60.151 431.985 60.272 L446.331 66.604 L435.048 74.693 C434.814 74.861 434.51 74.897 434.243 74.789 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><path d="M433.698 70.389 L418.854 64.386 L430.61 55.957 C430.852 55.784 431.167 55.751 431.439 55.872 L445.785 62.204 L434.502 70.293 C434.268 70.461 433.965 70.497 433.698 70.389 Z" fill="#2f3135" stroke="#2f3135" stroke-width="5" /><path d="M434.243 70.389 L419.4 64.386 L431.156 55.957 C431.398 55.784 431.713 55.751 431.985 55.872 L446.331 62.204 L435.048 70.293 C434.814 70.461 434.51 70.497 434.243 70.389 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Detach Faces': '<g transform="translate(12 12) scale(0.664168) translate(-629.696 -62.8114)"><path d="M630.06 68.676 L615.216 62.673 L626.972 54.244 C627.214 54.071 627.529 54.038 627.801 54.158 L642.147 60.49 L630.864 68.58 C630.63 68.748 630.327 68.784 630.06 68.676 Z" fill="#2f3135" stroke="#2f3135" stroke-width="5" /><path d="M630.605 68.676 L615.762 62.673 L627.518 54.244 C627.76 54.071 628.075 54.038 628.347 54.158 L642.693 60.49 L631.41 68.58 C631.176 68.748 630.872 68.784 630.605 68.676 Z" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="614.963" y1="66.165" x2="617.768" y2="67.328" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="620.711" y1="68.655" x2="623.516" y2="69.819" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="626.473" y1="71.083" x2="629.401" y2="72.164" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="644.307" y1="63.643" x2="641.972" y2="65.287" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="639.393" y1="67.336" x2="637.071" y2="68.944" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="634.549" y1="70.882" x2="633.047" y2="71.923" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Mirror Cut': '<g transform="translate(12 12) scale(0.714286) translate(-48.8 -122)"><path d="M44.6 112 L37.67 112 C36.858 112 36.2 112.658 36.2 113.47 L36.2 130.13 C36.2 130.942 36.858 131.6 37.67 131.6 L44.6 131.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M53 112 L59.93 112 C60.742 112 61.4 112.658 61.4 113.47 L61.4 130.13 C61.4 130.942 60.742 131.6 59.93 131.6 L53 131.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="48.8" y1="108" x2="48.8" y2="136" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.8 2.8" /></g>',
     'Mirror Dup': '<g transform="translate(12 12) scale(0.714286) translate(-241.8 -121.8)"><line x1="241.8" y1="107.8" x2="241.8" y2="135.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.8 2.8" /><path d="M229.2 112 L236.2 112 C236.973 112 237.6 112.627 237.6 113.4 L237.6 130.2 C237.6 130.973 236.973 131.6 236.2 131.6 L229.2 131.6 C228.427 131.6 227.8 130.973 227.8 130.2 L227.8 113.4 C227.8 112.627 228.427 112 229.2 112 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M247.4 112 L254.4 112 C255.173 112 255.8 112.627 255.8 113.4 L255.8 130.2 C255.8 130.973 255.173 131.6 254.4 131.6 L247.4 131.6 C246.627 131.6 246 130.973 246 130.2 L246 113.4 C246 112.627 246.627 112 247.4 112 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Bevel': '<g transform="translate(12 12) scale(0.714286) translate(-49.509 -218.473)"><path d="M39.696 209.829 L49.5 204.382 L59.304 209.829 C61.03 210.788 62.1 212.607 62.1 214.581 L62.1 226.782 L49.5 232.382 L36.9 226.782 L36.9 214.581 C36.9 212.607 37.97 210.788 39.696 209.829 Z M49.418 214.652 L49.5 232.382" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="36.902" y1="214.423" x2="48.904" y2="219.303" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="49.99" y1="219.303" x2="62.1" y2="214.077" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="60.177" y1="209.829" x2="48.904" y2="214.882" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="49.99" y1="214.882" x2="38.546" y2="210.265" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /></g>',
-    'UnBevel': '<g transform="translate(12 12) scale(0.587684) translate(-242.728 -217.328)"><path d="M231.996 209.829 L241.8 204.382 L251.604 209.829 C253.33 210.788 254.4 212.607 254.4 214.581 L254.4 226.782 L241.8 232.382 L229.2 226.782 L229.2 214.581 C229.2 212.607 230.27 210.788 231.996 209.829 Z M241.718 214.652 L241.8 232.382" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="229.202" y1="214.423" x2="241.204" y2="219.303" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="242.29" y1="219.303" x2="254.4" y2="214.077" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="252.477" y1="209.829" x2="241.204" y2="214.882" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="242.29" y1="214.882" x2="230.846" y2="210.265" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="232.847" y1="201.618" x2="253.535" y2="233.066" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /><line x1="230.212" y1="202.658" x2="250.9" y2="234.107" fill="none" stroke="#3b3b3b" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /><line x1="235.451" y1="200.55" x2="256.139" y2="231.998" fill="none" stroke="#3b3b3b" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /></g>',
+    'UnBevel': '<g transform="translate(12 12) scale(0.587684) translate(-242.728 -217.328)"><path d="M231.996 209.829 L241.8 204.382 L251.604 209.829 C253.33 210.788 254.4 212.607 254.4 214.581 L254.4 226.782 L241.8 232.382 L229.2 226.782 L229.2 214.581 C229.2 212.607 230.27 210.788 231.996 209.829 Z M241.718 214.652 L241.8 232.382" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="229.202" y1="214.423" x2="241.204" y2="219.303" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="242.29" y1="219.303" x2="254.4" y2="214.077" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="252.477" y1="209.829" x2="241.204" y2="214.882" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="242.29" y1="214.882" x2="230.846" y2="210.265" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="232.847" y1="201.618" x2="253.535" y2="233.066" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /><line x1="230.212" y1="202.658" x2="250.9" y2="234.107" fill="none" stroke="#2f3135" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /><line x1="235.451" y1="200.55" x2="256.139" y2="231.998" fill="none" stroke="#2f3135" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /></g>',
     'Clone Slide': '<g transform="translate(12 12) scale(0.714286) translate(-436.39 -216.745)"><line x1="436.221" y1="204.382" x2="436.221" y2="229.582" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="427.8" y1="203.186" x2="427.8" y2="230.305" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" /><line x1="440.08" y1="218" x2="445.68" y2="218" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="442.88,220.8 445.68,218 442.88,215.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Slide Bevel': '<g transform="translate(12 12) scale(0.58651) translate(-629.401 -217.203)"><path d="M620.847 204.84 L620.847 230.04 M637.647 204.84 L637.647 230.04" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="629.226" y1="203.644" x2="629.226" y2="230.762" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" /><line x1="641.506" y1="218.458" x2="647.106" y2="218.458" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="644.306,221.258 647.106,218.458 644.306,215.658" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="617.296" y1="218.458" x2="611.696" y2="218.458" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="614.496,215.658 611.696,218.458 614.496,221.258" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Hard Edges': '<g transform="translate(12 12) scale(0.714286) translate(-48.8 -276.888)"><path d="M36.2 269.8 L48.8 262.8 L61.4 269.8 L61.4 285.2 L48.8 290.8 L36.2 285.2 Z M36.2 269.8 L48.8 276.8 L61.4 269.8 M48.8 276.8 L48.8 290.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></g>',
@@ -114,12 +120,12 @@ PATHS = {
     'Control Curve': '<g transform="translate(12 12) scale(0.668693) translate(-241.8 -372.8)"><path d="M229.2 384 C233.4 360.2 247.4 385.4 254.4 361.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><rect x="226.4" y="381.2" width="5.6" height="5.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><rect x="251.6" y="358.8" width="5.6" height="5.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><circle cx="241.8" cy="372.8" r="2.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Pencil Curve': '<g transform="translate(12 12) scale(0.626181) translate(-437.235 -372.737)"><path d="M430.259 376.577 L447.059 359.777 L454.059 366.777 L437.259 383.577 L428.859 384.977 Z M442.859 363.977 L449.859 370.977 M420.8 366.777 C434.459 365.659 414.47 386.58 426.376 385.348" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Reset Tube': '<g transform="translate(12 12) scale(0.714286) translate(-627.8 -372.8)"><ellipse cx="627.8" cy="363" rx="11.2" ry="4.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M616.6 363 L616.6 382.6 C616.6 388.2 639 388.2 639 382.6 L639 363 M622.2 367.2 L622.2 385.4 M633.4 367.2 L633.4 385.4 M616.6 372.8 C622.2 378.4 633.4 378.4 639 372.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Fast Draft': '<g transform="translate(12 12) scale(0.602558) translate(-48.8 -528.476)"><path d="M36.2 524.681 L48.8 517.681 L61.4 524.681 L61.4 541.481 L48.8 545.681 L36.2 541.481 Z M36.2 524.681 L48.8 530.281 L61.4 524.681 M48.8 530.281 L48.8 545.681" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="49.086" cy="514.567" rx="4.926" ry="1.847" fill="none" stroke="#3b3b3b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.16 514.567 L44.16 523.188 C44.16 525.651 54.012 525.651 54.012 523.188 L54.012 514.567 M46.623 516.414 L46.623 524.419 M51.549 516.414 L51.549 524.419 M44.16 518.877 C46.623 521.34 51.549 521.34 54.012 518.877" fill="none" stroke="#3b3b3b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="49.086" cy="515.078" rx="4.926" ry="1.847" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.16 515.078 L44.16 523.699 C44.16 526.162 54.012 526.162 54.012 523.699 L54.012 515.078 M46.623 516.926 L46.623 524.931 M51.549 516.926 L51.549 524.931 M44.16 519.389 C46.623 521.852 51.549 521.852 54.012 519.389" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Plane Deform': '<g transform="translate(12 12) scale(0.659032) translate(-241.304 -528.828)"><line x1="247.744" y1="519.214" x2="247.744" y2="513.614" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="250.544,516.414 247.744,513.614 244.944,516.414" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.4 534.751 L240.039 527.8 L257.479 535.007 L243.7 542.778 Z M231.078 532.598 L247.744 540.169 M236.315 529.989 L252.223 537.054" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.23 534.903 L237.43 519.503 L254.23 526.503 L243.03 543.303 Z M230.108 530.004 L246.267 537.828 M234.417 524.191 L249.817 531.391" fill="none" stroke="#3b3b3b" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.4 534.967 L237.6 519.567 L254.4 526.567 L243.2 543.367 Z M230.277 530.069 L246.437 537.892 M234.587 524.255 L249.987 531.455" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="234.417" y1="528" x2="247.031" y2="534.311" fill="none" stroke="#3b3b3b" stroke-width="4" stroke-miterlimit="10" /><line x1="229.659" y1="533.127" x2="243.191" y2="539.737" fill="none" stroke="#3b3b3b" stroke-width="4" stroke-miterlimit="10" /></g>',
+    'Fast Draft': '<g transform="translate(12 12) scale(0.602558) translate(-48.8 -528.476)"><path d="M36.2 524.681 L48.8 517.681 L61.4 524.681 L61.4 541.481 L48.8 545.681 L36.2 541.481 Z M36.2 524.681 L48.8 530.281 L61.4 524.681 M48.8 530.281 L48.8 545.681" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="49.086" cy="514.567" rx="4.926" ry="1.847" fill="none" stroke="#2f3135" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.16 514.567 L44.16 523.188 C44.16 525.651 54.012 525.651 54.012 523.188 L54.012 514.567 M46.623 516.414 L46.623 524.419 M51.549 516.414 L51.549 524.419 M44.16 518.877 C46.623 521.34 51.549 521.34 54.012 518.877" fill="none" stroke="#2f3135" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="49.086" cy="515.078" rx="4.926" ry="1.847" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.16 515.078 L44.16 523.699 C44.16 526.162 54.012 526.162 54.012 523.699 L54.012 515.078 M46.623 516.926 L46.623 524.931 M51.549 516.926 L51.549 524.931 M44.16 519.389 C46.623 521.852 51.549 521.852 54.012 519.389" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Plane Deform': '<g transform="translate(12 12) scale(0.659032) translate(-241.304 -528.828)"><line x1="247.744" y1="519.214" x2="247.744" y2="513.614" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="250.544,516.414 247.744,513.614 244.944,516.414" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.4 534.751 L240.039 527.8 L257.479 535.007 L243.7 542.778 Z M231.078 532.598 L247.744 540.169 M236.315 529.989 L252.223 537.054" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.23 534.903 L237.43 519.503 L254.23 526.503 L243.03 543.303 Z M230.108 530.004 L246.267 537.828 M234.417 524.191 L249.817 531.391" fill="none" stroke="#2f3135" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.4 534.967 L237.6 519.567 L254.4 526.567 L243.2 543.367 Z M230.277 530.069 L246.437 537.892 M234.587 524.255 L249.987 531.455" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="234.417" y1="528" x2="247.031" y2="534.311" fill="none" stroke="#2f3135" stroke-width="4" stroke-miterlimit="10" /><line x1="229.659" y1="533.127" x2="243.191" y2="539.737" fill="none" stroke="#2f3135" stroke-width="4" stroke-miterlimit="10" /></g>',
     'Offset': '<g transform="translate(12 12) scale(0.714286) translate(-436.221 -527.481)"><path d="M423.621 514.881 L448.821 514.881 L448.821 540.081 L423.621 540.081 Z M429.221 520.481 L443.221 520.481 L443.221 534.481 L429.221 534.481 Z M423.621 514.881 L429.221 520.481 M448.821 514.881 L443.221 520.481 M423.621 540.081 L429.221 534.481 M448.821 540.081 L443.221 534.481" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Quad Dome': '<g transform="translate(12 12) scale(0.667177) translate(-627.975 -527.929)"><path d="M613.975 530.692 C613.975 520.64 620.243 512.492 627.975 512.492 C635.707 512.492 641.975 520.64 641.975 530.692 M613.975 530.692 C613.975 537.692 641.975 537.692 641.975 530.692 M627.975 512.492 L627.975 534.892 M622.405 513.989 C618.205 520.989 619.021 530.692 620.421 534.892 M633.575 514.056 C637.775 521.056 636.92 530.995 635.52 535.195 M616.775 520.892 C622.375 525.092 633.575 525.092 639.175 520.892" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="615.825" y1="527.054" x2="615.525" y2="530.563" fill="none" stroke="#3b3b3b" stroke-linecap="round" stroke-miterlimit="10" /><line x1="616.105" y1="525.702" x2="615.637" y2="529.845" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="640.108" y1="526.961" x2="640.43" y2="530.664" fill="none" stroke="#3b3b3b" stroke-linecap="round" stroke-miterlimit="10" /><line x1="639.778" y1="525.292" x2="640.325" y2="529.426" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="617.893" y1="525.577" x2="617.893" y2="527.892" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="620.766" y1="525.092" x2="620.74" y2="527.407" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="635.173" y1="525.161" x2="635.235" y2="527.475" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="638.089" y1="525.577" x2="638.082" y2="527.892" fill="none" stroke="#3b3b3b" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><path d="M613.975 530.549 L613.975 538.11 C613.975 545.119 641.972 545.119 641.972 538.11 L641.972 530.549" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
+    'Quad Dome': '<g transform="translate(12 12) scale(0.667177) translate(-627.975 -527.929)"><path d="M613.975 530.692 C613.975 520.64 620.243 512.492 627.975 512.492 C635.707 512.492 641.975 520.64 641.975 530.692 M613.975 530.692 C613.975 537.692 641.975 537.692 641.975 530.692 M627.975 512.492 L627.975 534.892 M622.405 513.989 C618.205 520.989 619.021 530.692 620.421 534.892 M633.575 514.056 C637.775 521.056 636.92 530.995 635.52 535.195 M616.775 520.892 C622.375 525.092 633.575 525.092 639.175 520.892" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="615.825" y1="527.054" x2="615.525" y2="530.563" fill="none" stroke="#2f3135" stroke-linecap="round" stroke-miterlimit="10" /><line x1="616.105" y1="525.702" x2="615.637" y2="529.845" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="640.108" y1="526.961" x2="640.43" y2="530.664" fill="none" stroke="#2f3135" stroke-linecap="round" stroke-miterlimit="10" /><line x1="639.778" y1="525.292" x2="640.325" y2="529.426" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="617.893" y1="525.577" x2="617.893" y2="527.892" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="620.766" y1="525.092" x2="620.74" y2="527.407" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="635.173" y1="525.161" x2="635.235" y2="527.475" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="638.089" y1="525.577" x2="638.082" y2="527.892" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><path d="M613.975 530.549 L613.975 538.11 C613.975 545.119 641.972 545.119 641.972 538.11 L641.972 530.549" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Floater': '<g transform="translate(12 12) scale(0.714286) translate(-48.7972 -586.594)"><path d="M36.2 599.4 L36.2 574.2 L61.4 574.2 L61.4 599.4 M44.16 579.8 L53 579.8 L53 599.4 L44.16 599.4 Z M36.2 574.2 L44.434 579.939 M61.4 574.2 L52.543 580.112 M36.2 599.4 L43.914 599.4 M61.4 599.4 L51.941 599.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Floater Fit': '<g transform="translate(12 12) scale(0.713881) translate(-241.8 -586.17)"><path d="M227.8 598 C234.8 584 248.8 584 255.8 598" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="#3b3b3b" stroke-width="3" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="#3b3b3b" stroke-width="3" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="236.963" y1="586.286" x2="236.749" y2="589.231" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="246.65" y1="586.414" x2="246.778" y2="589.433" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="239.907" y1="587.758" x2="243.577" y2="587.705" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /><line x1="239.843" y1="588.473" x2="243.577" y2="588.473" fill="none" stroke="#3b3b3b" stroke-miterlimit="10" /></g>',
+    'Floater Fit': '<g transform="translate(12 12) scale(0.713881) translate(-241.8 -586.17)"><path d="M227.8 598 C234.8 584 248.8 584 255.8 598" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="#2f3135" stroke-width="3" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="#2f3135" stroke-width="3" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="236.963" y1="586.286" x2="236.749" y2="589.231" fill="none" stroke="#2f3135" stroke-miterlimit="10" /><line x1="246.65" y1="586.414" x2="246.778" y2="589.433" fill="none" stroke="#2f3135" stroke-miterlimit="10" /><line x1="239.907" y1="587.758" x2="243.577" y2="587.705" fill="none" stroke="#2f3135" stroke-miterlimit="10" /><line x1="239.843" y1="588.473" x2="243.577" y2="588.473" fill="none" stroke="#2f3135" stroke-miterlimit="10" /></g>',
     'LP Maker': '<path d="M3 17 7 8l6-3 8 5-2 9-9 2z"/><path d="m7 8 7 4 7-2m-7 4 1 7" opacity=".65"/>',
 }
 SELECTION_ICON_COLORS = {
@@ -167,24 +173,152 @@ def icon(name):
   result.addPixmap(pix,QtGui.QIcon.Normal,state)
  _CACHE[name]=result;return result
 
+def mix(base,color,amount):
+ base,color=QtGui.QColor(base),QtGui.QColor(color)
+ return QtGui.QColor.fromRgbF(*(a+(b-a)*amount for a,b in zip(base.getRgbF()[:3],color.getRgbF()[:3])))
+
+_TOOL_CACHE={}
+def tool_pixmap(name,color,size,ratio=1.0,progress=None,ghost=False):
+ """Toolbox pictogram in one colour; progress traces its strokes, ghost draws a dashed cage."""
+ step=None if progress is None else round(max(0.0,min(1.0,progress))*30)
+ key=(name,color,size.width(),size.height(),ratio,step,ghost)
+ if key in _TOOL_CACHE:return _TOOL_CACHE[key]
+ stroke=f'stroke="{color}" stroke-width="1.5"'
+ if ghost:stroke=f'stroke="{color}" stroke-width="1.1" stroke-dasharray="1.6 1.6" opacity=".75"'
+ elif step is not None:
+  # QtSvg restarts the dash on every subpath, so all strokes trace together.
+  stroke+=f' stroke-dasharray="100 100" stroke-dashoffset="{100-step*100/30:.2f}"'
+ svg=(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" {stroke} stroke-linecap="round" '
+      f'stroke-linejoin="round">{PATHS.get(name,"").replace("currentColor",color)}</g></svg>')
+ pix=QtGui.QPixmap(round(size.width()*ratio),round(size.height()*ratio));pix.fill(QtCore.Qt.transparent)
+ painter=QtGui.QPainter(pix);QtSvg.QSvgRenderer(QtCore.QByteArray(svg.encode())).render(painter);painter.end()
+ pix.setDevicePixelRatio(ratio)
+ if len(_TOOL_CACHE)>4000:_TOOL_CACHE.clear()
+ _TOOL_CACHE[key]=pix;return pix
+
+class NeonTube(QtWidgets.QWidget):
+ """Section rule drawn as a neon tube: lights from the left electrode, dims while another section works."""
+ def __init__(self,color,index,parent):
+  super().__init__(parent);self.color=QtGui.QColor(color);self.index=index
+  self.setFixedHeight(18);self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+  self.lit=1.0;self.reveal=1.0;self.level=self._target=1.0;self._motions={}
+ def _tween(self,attr,end,duration):
+  old=self._motions.pop(attr,None)
+  if old is not None:old.stop()
+  motion=QtCore.QVariantAnimation(self);motion.setStartValue(float(getattr(self,attr)));motion.setEndValue(float(end))
+  motion.setDuration(duration);motion.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+  steps=max(4,round(duration/42))  # about 24 frames a second
+  motion.valueChanged.connect(lambda value,a=attr:self._frame(a,value,steps))
+  self._motions[attr]=motion;motion.start()
+ def _frame(self,attr,value,steps):
+  value=round(value*steps)/steps
+  if getattr(self,attr)!=value:setattr(self,attr,value);self.update()
+ def ignite(self,delay=0):
+  for attr in ('lit','reveal'):
+   old=self._motions.pop(attr,None)
+   if old is not None:old.stop()
+  self.lit=1.0;self.reveal=0.0;self.update()
+  # A child timer: Maya 2025's PySide6 lacks singleShot(msec, context, callable).
+  if not hasattr(self,'_delay'):
+   self._delay=QtCore.QTimer(self);self._delay.setSingleShot(True)
+   self._delay.timeout.connect(lambda:self._tween('reveal',1.0,600))
+  self._delay.start(delay)
+ def extinguish(self):self._tween('lit',0.0,150)
+ def set_level(self,level):
+  if abs(level-self._target)>1e-3:self._target=level;self._tween('level',level,400)
+ def showEvent(self,event):
+  super().showEvent(event)
+  if self.lit>.5:self.ignite(150+self.index*120)
+ def paintEvent(self,event):
+  p=QtGui.QPainter(self);p.setRenderHint(QtGui.QPainter.Antialiasing)
+  cy,x0,x1=self.height()/2,4.0,self.width()-4.0
+  p.setPen(QtGui.QPen(QtGui.QColor('#404349'),1));p.setBrush(QtGui.QColor('#36383d'))
+  p.drawRoundedRect(QtCore.QRectF(x0,cy-2,x1-x0,4),2,2)
+  p.setPen(QtCore.Qt.NoPen);p.setBrush(QtGui.QColor('#55585e'))
+  for x in (x0,x1):p.drawRoundedRect(QtCore.QRectF(x-2,cy-3,4,6),1,1)
+  strength=self.lit*(.45+.55*self.reveal)
+  if strength<.01:return
+  # level: 0 another section works, 1 normal, 2 this section works.
+  level=self.level;core=.55+.45*min(level,1);glow=.3+.7*min(level,1)+.8*max(level-1,0)
+  p.setClipRect(QtCore.QRectF(0,0,x0+(x1-x0)*self.reveal+2,self.height()))
+  def line(width,color,alpha):
+   c=QtGui.QColor(color);c.setAlphaF(max(0.0,min(1.0,alpha)))
+   p.setPen(QtGui.QPen(c,width,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap));p.drawLine(QtCore.QPointF(x0,cy),QtCore.QPointF(x1,cy))
+  for spread,alpha in ((3.5,.10),(2,.22),(1,.40)):line(4+2*spread*min(glow,1.6),self.color,alpha*glow*strength)
+  line(4,self.color,core*strength)
+  line(1+max(level-1,0),'#ffffff',(.53+.33*max(level-1,0))*core*strength)
+  p.end()
+
+_COMPONENT_SECTIONS=(('polymeshEdge','Edges'),('polymeshFace','Surface'),('polymeshVertex',None),
+                     ('controlVertex','Curves'),('editPoint','Curves'))
+def selection_context(cmds):
+ """Toolbox section that fits Maya's selection mode, or None when no single section fits."""
+ # Object-component mode (marking menu, F9-F11) keeps the object hilited and uses the -ocm mask.
+ if cmds.ls(hilite=True,head=1):scope={'ocm':True}
+ elif cmds.selectMode(q=True,component=True):scope={}
+ elif cmds.selectMode(q=True,object=True):
+  shapes=cmds.listRelatives(cmds.ls(sl=True,objectsOnly=True,head=50) or [],shapes=True,noIntermediate=True,fullPath=True) or []
+  types={cmds.nodeType(shape) for shape in shapes}
+  return 'Curves' if types=={'nurbsCurve'} else 'Mesh'
+ else:return None
+ hits={section for flag,section in _COMPONENT_SECTIONS if cmds.selectType(q=True,**scope,**{flag:True})}
+ return next(iter(hits)) if len(hits)==1 else None
+
 def group_tools(window,data):
  layout=window.layout();buttons={w.text():w for w in window.findChildren(QtWidgets.QPushButton) if w.text() in PATHS}
  assert set(buttons)=={x[0] for x in data},'A toolbox button is missing'
  container=QtWidgets.QWidget(window);outer=QtWidgets.QVBoxLayout(container)
- outer.setContentsMargins(0,0,0,0);outer.setSpacing(8);outer.setAlignment(QtCore.Qt.AlignTop)
- window.tool_groups={}
- for name,labels in GROUPS.items():
-  head=QtWidgets.QToolButton(container);head.setText(name.upper());head.setCheckable(True);head.setChecked(True)
-  head.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon);head.setArrowType(QtCore.Qt.DownArrow)
-  head.setStyleSheet('QToolButton{background:transparent;border:0;color:#92a3a6;font-size:10px;font-weight:600;padding:0;min-height:18px;text-align:left;}')
-  head.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed);outer.addWidget(head)
+ outer.setContentsMargins(0,0,0,0);outer.setSpacing(10);outer.setAlignment(QtCore.Qt.AlignTop)
+ window.tool_groups={};window.tool_tubes={}
+ for index,(name,labels) in enumerate(GROUPS.items()):
+  hue=SECTION_COLORS[name][0]
+  row=QtWidgets.QWidget(container);row_layout=QtWidgets.QHBoxLayout(row);row_layout.setContentsMargins(0,0,0,0);row_layout.setSpacing(10)
+  head=QtWidgets.QToolButton(row);head.setText(name);head.setCheckable(True);head.setChecked(True)
+  head.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly);head.setCursor(QtCore.Qt.PointingHandCursor)
+  font=head.font();font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing,.5);head.setFont(font)
+  tube=NeonTube(hue,index,row)
+  row_layout.addWidget(head);row_layout.addWidget(tube,1);outer.addWidget(row)
   body=QtWidgets.QWidget(container);grid=QtWidgets.QGridLayout(body);grid.setContentsMargins(0,0,0,0);grid.setSpacing(5)
+  # On the body, not the buttons: a button dragged to another section takes that section's colour.
+  body.setProperty('sectionColor',hue)
   for i,label in enumerate(labels):
    btn=buttons[label];layout.removeWidget(btn);grid.addWidget(btn,i//2,i%2)
   grid.setColumnStretch(0,1);grid.setColumnStretch(1,1);outer.addWidget(body)
-  def toggle(checked,body=body,head=head):
-   body.setVisible(checked);head.setArrowType(QtCore.Qt.DownArrow if checked else QtCore.Qt.RightArrow)
-  head.toggled.connect(toggle);window.tool_groups[name]=(head,body)
+  def toggle(checked,body=body,tube=tube):
+   body.setVisible(checked)
+   if checked:tube.ignite()
+   else:tube.extinguish()
+  head.toggled.connect(toggle);window.tool_groups[name]=(head,body);window.tool_tubes[name]=tube
+ def refresh_sections(*_):
+  live={name:next((b.text() for b in body.findChildren(QtWidgets.QPushButton) if b.isChecked()),None)
+        for name,(head,body) in window.tool_groups.items()}
+  # A running tool wins; otherwise the section that fits the selection mode lights up.
+  busy=next((name for name,label in live.items() if label),None) or window.selection_section
+  for name,(head,body) in window.tool_groups.items():
+   hue=SECTION_COLORS[name][0];level=1 if busy is None else 2 if name==busy else 0
+   window.tool_tubes[name].set_level(level)
+   color='#6f737a' if not head.isChecked() else hue if level else mix('#6f737a',hue,.65).name()
+   text=name+(f'   · {live[name]}' if live[name] and not head.isChecked() else '')
+   if head.text()!=text:head.setText(text)
+   if getattr(head,'_model_pack_color',None)==color:continue
+   head._model_pack_color=color
+   head.setStyleSheet(f'QToolButton{{background:transparent;border:0;color:{color};font-family:Bahnschrift,"Segoe UI";'
+                      f'font-size:13px;font-weight:600;padding:0;min-height:20px;text-align:left;}}')
+ for head,_ in window.tool_groups.values():head.toggled.connect(refresh_sections)
+ for btn in buttons.values():btn.toggled.connect(refresh_sections)
+ window.selection_section=None;window.refresh_sections=refresh_sections
+ def follow_selection_mode():
+  if not container.isVisible():return
+  try:
+   from maya import cmds
+   section=selection_context(cmds)
+  except Exception:
+   section=None  # a scene being opened or closed can refuse queries for a moment
+  if section!=window.selection_section:window.selection_section=section;refresh_sections()
+ # shortcut: polls a few cheap queries every 250 ms; switch to scriptJobs if it ever shows in profiles.
+ window.selection_timer=QtCore.QTimer(container);window.selection_timer.setInterval(250)
+ window.selection_timer.timeout.connect(follow_selection_mode);window.selection_timer.start()
+ refresh_sections()
  layout.addWidget(container,1,0,(len(data)+1)//2,2);window.tool_container=container
 
  from model_pack_customize import Customization

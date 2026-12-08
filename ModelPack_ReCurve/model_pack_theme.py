@@ -4,23 +4,43 @@ import math
 from PySide6 import QtCore, QtGui, QtWidgets
 
 
+def chamfer_path(rect, cut, radius):
+    """Hard-surface outline: top-left and bottom-right chamfered, the other two corners rounded."""
+    r = QtCore.QRectF(rect)
+    left, top, right, bottom, d = r.left(), r.top(), r.right(), r.bottom(), 2 * radius
+    path = QtGui.QPainterPath()
+    path.moveTo(left + cut, top)
+    path.lineTo(right - radius, top)
+    path.arcTo(right - d, top, d, d, 90, -90)
+    path.lineTo(right, bottom - cut)
+    path.lineTo(right - cut, bottom)
+    path.lineTo(left + radius, bottom)
+    path.arcTo(left, bottom - d, d, d, 270, -90)
+    path.lineTo(left, top + cut)
+    path.closeSubpath()
+    return path
+
+
 class Dialog(QtWidgets.QDialog):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.setPen(QtGui.QPen(QtGui.QColor('#3a3a3a'), 1))
-        painter.setBrush(QtGui.QColor('#2b2b2b'))
+        painter.setPen(QtGui.QPen(QtGui.QColor('#34363a'), 1))
         frame = QtCore.QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        fill = QtGui.QLinearGradient(frame.topLeft(), frame.topLeft() + QtCore.QPointF(frame.width() * .55, frame.height() * .6))
+        fill.setColorAt(0, QtGui.QColor('#2c2e32'))
+        fill.setColorAt(1, QtGui.QColor('#232427'))
+        painter.setBrush(fill)
         if getattr(self, '_model_pack_docked', False):
-            # A dock owns the whole tab rectangle; rounded corners would leak it.
+            # A dock owns the whole tab rectangle; cut corners would leak it.
             painter.drawRect(frame)
         else:
-            painter.drawRoundedRect(frame, 13, 13)
+            painter.drawPath(chamfer_path(frame, 14, 14))
         painter.end()
 
 
 STYLE = """
-QDialog { background: #2b2b2b; border: 1px solid #3a3a3a; border-radius: 13px; }
+QDialog { background: #242528; border: 1px solid #34363a; border-radius: 13px; }
 QWidget { color: #f1f1f1; font-family: 'Segoe UI'; font-size: 12px; }
 QLabel { background: transparent; border: none; }
 QPushButton, QToolButton {
@@ -33,8 +53,9 @@ QPushButton:checked, QPushButton[primary="true"], QToolButton#modelPackSelection
     background: #d3e4dd; color: #2a2a2a; border-color: #d3e4dd;
 }
 QPushButton:checked:hover, QPushButton[primary="true"]:hover, QToolButton#modelPackSelectionAngle:checked:hover { background: #e1eee8; }
-QPushButton#modelPackTool { background:#3b3b3b; border-color:#4b4b4b; border-radius:6px; }
-QPushButton#modelPackTool:hover { background:#454545; border-color:#75867e; }
+QPushButton#modelPackTool { background:#2f3135; border-color:#2f3135; border-radius:7px; color:#d9dbde; font-family:Bahnschrift, 'Segoe UI'; font-size:13px; }
+QPushButton#modelPackTool:hover { background:#3a3c41; border-color:#4a4d53; color:#ffffff; }
+QPushButton#modelPackTool:pressed { background:#28292c; }
 QPushButton#modelPackTool:checked { background:#3c514a; border-color:#779786; color:#e5e9e7; }
 QPushButton#modelPackTool:checked:hover { background:#465b53; }
 QWidget#modelPackOffsetSettings QSlider::groove:horizontal, QGroupBox#modelPackNonplanarHP QSlider::groove:horizontal { height:4px; background:#4b4b4b; border-radius:2px; }
@@ -65,7 +86,7 @@ QMenu::item:selected { background: #484848; }
 QMenu::separator { height: 1px; background: #4b4b4b; margin: 5px; }
 QToolTip { background: #2b2b2b; color: #e9e9e9; border: 1px solid #5a5a5a; padding: 5px; }
 QFrame#modelPackHeader { background: transparent; border: none; }
-QLabel#modelPackTitle { font-size: 15px; }
+QLabel#modelPackTitle { font-family: Bahnschrift, 'Segoe UI'; font-size: 15px; font-weight: 600; color: #ffffff; }
 QPushButton#modelPackClose { background: transparent; color: #a8a8a8; border: none; font-size: 20px; padding: 0; min-height: 24px; }
 QPushButton#modelPackClose:hover { color: white; background: #484848; }
 QToolButton#modelPackMenuSettings, QToolButton#modelPackUpdate, QToolButton#modelPackWindowMode { background: transparent; border: none; padding: 0; min-height: 24px; }
