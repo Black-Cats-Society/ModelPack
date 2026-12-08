@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.221-recurve-fastdraft",
+  "tag_name": "v0.1.222-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-07T20:41:03Z",
-  "body": "- ReSegments closes with Esc (cancel) and Enter (apply) also when its settings are embedded in the toolbox. Before, the keys only ended the preview and left the panel open, so the next ReSegments click closed the stale panel instead of opening the tool.\n- Enter no longer sticks in the segment-count field that receives focus when the panel opens. A typed value is confirmed by the first Enter; the next Enter applies and closes. The Apply button still keeps the panel open for new edges.\n\nEsc/Enter checks for the viewport, panel, popup, number field and embedded settings ran in Maya 2025 on Windows. ExtrudeX vendor files are obtained separately.",
+  "published_at": "2026-12-08T09:27:01Z",
+  "body": "- New toolbox look (\"Chamfer\"): the panel and every tool button have the top-left and bottom-right corners chamfered and the other two rounded. The chamfer faces light up on hover and take the section colour while a tool runs; a short light sweep marks a tool start. Bahnschrift for button labels and the title.\n- Section rules are now neon tubes. They light up one after another when the panel opens (from the left electrode, no flicker), go out when a section is collapsed, and the section of the running tool glows brighter while the others dim.\n- The same highlight follows Maya's selection mode: Object mode → Mesh, Edge → Edges, Face → Surface, curves or CVs → Curves. Vertex, Multi and UV leave all sections even. A running tool takes priority.\n- Hovering a tool button traces its pictogram again in the section colour over a dashed cage (1.1 s).\n- Lower redraw load: animations run near 24 frames a second, the idle toolbox no longer repaints four times a second, and section headers restyle only when their colour changes.\n- Cooler panel palette; the Select panel opens as a cursor popup.\n\nChecked offscreen in Maya 2025 and Maya 2027 (chamfer, tubes, hover trace, running and collapsed sections, selection-mode mapping); dock style, Boolean and Circulize checks pass. Live-applied in Maya 2027 through the update bridge.\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.221-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.221-recurve-fastdraft/ModelPack_0.1.221-recurve-fastdraft.zip",
-      "size": 3179334,
-      "digest": "sha256:df98d17e2a893dcbf39311ee04d3f87e5dfda1bde53ec5953dd36cb3de8a3f66"
+      "name": "ModelPack_0.1.222-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.222-recurve-fastdraft/ModelPack_0.1.222-recurve-fastdraft.zip",
+      "size": 3193452,
+      "digest": "sha256:f7869efd036f7822db285ad00b2c328eef804c1baff1fb48651ff902f4e413ee"
     }
   ]
 }
