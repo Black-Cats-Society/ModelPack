@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.222-recurve-fastdraft",
+  "tag_name": "v0.1.223-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-08T09:27:01Z",
-  "body": "- New toolbox look (\"Chamfer\"): the panel and every tool button have the top-left and bottom-right corners chamfered and the other two rounded. The chamfer faces light up on hover and take the section colour while a tool runs; a short light sweep marks a tool start. Bahnschrift for button labels and the title.\n- Section rules are now neon tubes. They light up one after another when the panel opens (from the left electrode, no flicker), go out when a section is collapsed, and the section of the running tool glows brighter while the others dim.\n- The same highlight follows Maya's selection mode: Object mode → Mesh, Edge → Edges, Face → Surface, curves or CVs → Curves. Vertex, Multi and UV leave all sections even. A running tool takes priority.\n- Hovering a tool button traces its pictogram again in the section colour over a dashed cage (1.1 s).\n- Lower redraw load: animations run near 24 frames a second, the idle toolbox no longer repaints four times a second, and section headers restyle only when their colour changes.\n- Cooler panel palette; the Select panel opens as a cursor popup.\n\nChecked offscreen in Maya 2025 and Maya 2027 (chamfer, tubes, hover trace, running and collapsed sections, selection-mode mapping); dock style, Boolean and Circulize checks pass. Live-applied in Maya 2027 through the update bridge.\n",
+  "published_at": "2026-12-08T10:12:03Z",
+  "body": "- Lower load while orbiting the viewport: Model Pack now keeps one application event filter instead of six, and mouse moves no longer reach Python while nothing is being dragged.\n- Switching Maya's selection mode lights the matching section at once instead of fading it, and section headers change colour without restyling.\n- Several sections light together when several are in use: the running tool's section (for example Edge Flow → Edges) and the selection mode's section (for example object mode → Mesh).\n\nChecked offscreen in Maya 2025 and Maya 2027. Live-applied in Maya 2027 through the update bridge.\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.222-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.222-recurve-fastdraft/ModelPack_0.1.222-recurve-fastdraft.zip",
-      "size": 3193452,
-      "digest": "sha256:f7869efd036f7822db285ad00b2c328eef804c1baff1fb48651ff902f4e413ee"
+      "name": "ModelPack_0.1.223-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.223-recurve-fastdraft/ModelPack_0.1.223-recurve-fastdraft.zip",
+      "size": 3195404,
+      "digest": "sha256:3aeef6cd2fbfad97c63440ad32f1726fcf14de8f32847f63bcfaecde2e55a9b4"
     }
   ]
 }
