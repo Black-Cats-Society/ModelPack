@@ -39,7 +39,53 @@ class Edges:
         if len(faces)>2:return None
         choices=[e for e in self.incident[vertex]-{edge}
                  if len(self.data.edge_faces[e])<=2 and not faces.intersection(self.data.edge_faces[e])]
-        return choices[0] if len(choices)==1 else None
+        if len(choices) == 1:
+            return choices[0]
+        if not choices:
+            # At a cap, neighbors along its rim share the n-gon.
+            rim = {face for face in faces if len(self.data.faces[face]) > 4}
+            choices = [e for e in self.incident[vertex] - {edge}
+                       if rim & self.data.edge_faces[e]
+                       and len(self.data.edge_faces[e]) == len(faces)]
+        points = self.data.points
+        start = next(v for v in self.pairs[edge] if v != vertex)
+        incoming = (points[vertex] - points[start]).normal()
+        scores = []
+        for candidate in choices:
+            end = next(v for v in self.pairs[candidate] if v != vertex)
+            scores.append((incoming * (points[end] - points[vertex]).normal(), candidate))
+        scores.sort(reverse=True)
+        if scores and scores[0][0] > .5 and (len(scores) == 1 or scores[0][0] - scores[1][0] > .15):
+            return scores[0][1]
+        return None
+
+    def ring_quad(self, face, edge):
+        data = self.data
+        boundary = data.edges[face]
+        if len(boundary) == 4:
+            return boundary, data.faces[face]
+        if len(boundary) != 3:
+            return None
+        points = data.points
+        def length(candidate):
+            a, b = self.pairs[candidate]
+            return (points[a] - points[b]).length()
+        diagonal = max(boundary, key=length)
+        if diagonal == edge:
+            return None
+        other = data.across(face, diagonal)
+        if other is None or len(data.edges[other]) != 3 or max(data.edges[other], key=length) != diagonal:
+            return None
+        index = boundary.index(diagonal)
+        opposite = data.edges[other].index(diagonal)
+        first, second = data.faces[face], data.faces[other]
+        if first[index] != second[(opposite + 1) % 3] or first[(index + 1) % 3] != second[opposite]:
+            return None
+        edges = [boundary[(index + i) % 3] for i in (1, 2)] + [
+            data.edges[other][(opposite + i) % 3] for i in (1, 2)]
+        vertices = [first[(index + i) % 3] for i in (1, 2)] + [
+            second[(opposite + i) % 3] for i in (1, 2)]
+        return edges, vertices
     def step(self,state,axis,sign):
         key=state,axis,sign
         if key in self.cache:return self.cache[key]
@@ -53,11 +99,13 @@ class Edges:
         elif len(data.edge_faces[edge])<=2:
             choices=[]
             for face in data.edge_faces[edge]:
-                if len(data.edges[face])!=4:continue
-                i=data.edges[face].index(edge);vertices=data.faces[face]
+                quad = self.ring_quad(face, edge)
+                if quad is None:continue
+                edges, vertices = quad
+                i = edges.index(edge)
                 forward=(vertices[i],vertices[(i+1)%4])==(a,b)
                 if forward!=(sign>0):continue
-                other=data.edges[face][(i+2)%4]
+                other=edges[(i+2)%4]
                 if len(data.edge_faces[other])>2:continue
                 u,v=vertices[(i+2)%4],vertices[(i+3)%4]
                 choices.append((other,v,u) if forward else (other,u,v))

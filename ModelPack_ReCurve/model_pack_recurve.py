@@ -177,11 +177,11 @@ def panel_type():
             self.curve_field = CountField('control_curve', 3, 32, 4,
                                          'Control points per curve · Ctrl+Shift+Wheel', self)
             self.count = self.segment_field.spin;self.control_points = self.curve_field.spin
-            self.axis_u = QtWidgets.QLabel('U', self)
+            self.axis_u = QtWidgets.QLabel('V', self)
             self.axis_u.setToolTip('Сегменты вдоль первой оси сетки.')
             self.settings.addWidget(self.axis_u)
             self.settings.addWidget(self.segment_field, 1)
-            self.axis_v = QtWidgets.QLabel('V', self)
+            self.axis_v = QtWidgets.QLabel('U', self)
             self.axis_v.setToolTip('Сегменты вдоль второй оси сетки.')
             self.segment_v = CountField('resegments', 1, 1000, 1, self.axis_v.toolTip(), self)
             self.segment_v.set_compact(True)
