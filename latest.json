@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.224-recurve-fastdraft",
+  "tag_name": "v0.1.229-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-08T10:24:34Z",
-  "body": "- ReSegments edits disconnected quad regions together and keeps edges aligned across a single quad row between two closed belts.\n- Swapped the displayed U/V labels without changing the controls.\n- Along Loop continues around n-gon rims. Across Ring traverses triangle pairs when their shared diagonal identifies the underlying quad.\n\nValidated the extracted ZIP and tested disconnected belts and n-gon rim selection in Maya 2027 on Windows. ExtrudeX vendor files are obtained separately.\r\n",
+  "published_at": "2026-12-10T11:11:33Z",
+  "body": "- LP Maker: points and region editing, border offset.\n- Includes all 0.1.224 changes (ReSegments across disconnected regions, loop continuity).\n- Documentation updates.\n\nExtrudeX vendor files are obtained separately.",
   "assets": [
     {
-      "name": "ModelPack_0.1.224-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.224-recurve-fastdraft/ModelPack_0.1.224-recurve-fastdraft.zip",
-      "size": 3197103,
-      "digest": "sha256:193cc13d70587073e996c775ed00a9b52ad168aba7e80ca42f0276a7433288d4"
+      "name": "ModelPack_0.1.229-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.229-recurve-fastdraft/ModelPack_0.1.229-recurve-fastdraft.zip",
+      "size": 3215911,
+      "digest": "sha256:bc0988f201c375e51839817bfa58d49d9be9313fecc7c173e86c21a13a34d92c"
     }
   ]
 }
