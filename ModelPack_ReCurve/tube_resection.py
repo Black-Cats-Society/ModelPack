@@ -6,7 +6,7 @@ A single toolbox that groups the Model Pack tools:
 
   * Model Pack   : Combine, Separate, Extract/Detach Faces, Mirror, Mirror Dup,
                    interactive Clone Slide and Slide Bevel.
-  * Hard Edges   : select edges whose polygon angle >= a threshold.
+  * Angle Select : select edges whose polygon angle >= a threshold.
   * Resect Tube  : change the cross-section side count of a swept tube / hose
                    with clean grid topology, preserving shape and UV layout.
 
@@ -55,7 +55,7 @@ import model_pack_recurve
 import model_pack_curve_mesh
 import model_pack_fast_draft
 import model_pack_pencil_curve
-from model_pack_theme import show_cursor_panel
+from model_pack_theme import create_tool_palette, show_cursor_panel
 import model_pack_curve_editor
 import model_pack_floater_pattern
 import model_pack_offset
@@ -1139,6 +1139,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._changing_tool = False
         self._last_context = cmds.currentCtx()
         self._hard_edge_session = None
+        self._angle_follow_kind = None
         self._hard_edge_chunk = False
         self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[]
         self.build_ui()
@@ -1393,7 +1394,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Mirror Cut", "mirror.png", self.tool_mirror, None),
             ("Mirror Dup", "mirror_duplicate.png", self.tool_mirror_duplicate, None),
             ("Reset Tube", "reset_tube.png", self.tool_resect_tube, None),
-            ("Hard Edges", "hard_edge.png", self.tool_hard_edges, None),
             ("Clone Slide", "slide_inactive.png", self.tool_slide, None),
             ("Slide Bevel", "slide_bevel_off.png", self.tool_slide_bevel,
              None),
@@ -1510,10 +1510,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self.selection_button = btn
                 btn.setCheckable(True)
                 btn.setToolTip("Область · Path · Grow/Shrink · выбор с шагом по кольцу. ПКМ — команды.")
-            if label == "Hard Edges":
-                self.hard_edge_button = btn
-                btn.setCheckable(True)
-                btn.setToolTip("Выделение рёбер по углу. Выберите полигоны перед запуском, чтобы ограничить поиск их рёбрами, включая границу выделения.")
             if label == "Plane Deform":
                 self.linear_shift_button = btn
                 btn.setCheckable(True)
@@ -1595,117 +1591,77 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.unbevel_panel.hide()
         self.selection_panel = QtWidgets.QWidget(self)
         self.selection_panel.setObjectName("selectionActions")
+        self.selection_panel.installEventFilter(self)
         self.selection_panel._model_pack_cancel = self.tool_selection
         selection_layout = QtWidgets.QGridLayout(self.selection_panel)
-        selection_layout.setContentsMargins(0,5,0,0)
+        selection_layout.setContentsMargins(0, 5, 0, 0)
+        selection_layout.setSpacing(5)
         from model_pack_tool_icons import icon as selection_icon, style_palette_button
         commands = (
-            ('Region', self.tool_selection_region),
-            ('Path', self.tool_selection_path),
-            ('Grow', lambda: self.tool_selection_grow()),
-            ('Shrink', lambda: self.tool_selection_grow(shrink=True)),
-            ('Retop Отверстия', self.tool_selection_holes),
-            ('Along Loop', lambda: self.tool_selection_periodic()),
-            ('Across Ring', lambda: self.tool_selection_periodic(across=True)),
-            ('By Angle', lambda: self.tool_selection_angle()),
+            ('Region', 'Region', self.tool_selection_region),
+            ('Path', 'Path', self.tool_selection_path),
+            ('Angle Select', 'By Angle', self.tool_angle_select),
+            ('Hole', 'Retop Отверстия', self.tool_selection_holes),
+            ('Grow', 'Grow', lambda: self.tool_selection_grow()),
+            ('Shrink', 'Shrink', lambda: self.tool_selection_grow(shrink=True)),
+            ('Along Loop', 'Along Loop', self.tool_selection_periodic),
+            ('Across Loop', 'Across Ring', lambda: self.tool_selection_periodic(across=True)),
         )
         self.selection_actions = {}
-        for label, command in commands:
-            if label == 'By Angle':
-                button = QtWidgets.QToolButton(self.selection_panel)
-                button.setObjectName('modelPackSelectionAngle')
-            else:
-                button = QtWidgets.QPushButton(self.selection_panel)
-            button.setAccessibleName(label)
-            button.setIcon(selection_icon(label))
+        for index, (label, glyph, command) in enumerate(commands):
+            button = QtWidgets.QPushButton(self.selection_panel)
+            button.setAccessibleName('Region Select' if label == 'Region' else label)
+            button.setIcon(selection_icon(glyph))
             style_palette_button(button)
+            button.setToolTip(button.accessibleName())
+            button.setCheckable(label not in ('Grow', 'Shrink'))
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.setAutoDefault(False)
             button.clicked.connect(command)
             self.selection_actions[label] = button
-        holes=self.selection_actions['Retop Отверстия']
-        holes.setCheckable(True)
-        holes.setToolTip('ЛКМ — подсветить открытые контуры красным. ПКМ — выделить их рёбра, вершины или прилегающие грани в текущем режиме.')
+            selection_layout.addWidget(button, 1 + index // 2, 1 + index % 2)
+        holes = self.selection_actions['Hole']
+        holes.setToolTip('Hole · ЛКМ подсвечивает отверстия. ПКМ выделяет их в текущем режиме.')
         holes.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         holes.customContextMenuRequested.connect(lambda _: self.tool_selection_holes(select=True))
-        self.selection_actions['Region'].setCheckable(True)
-        self.selection_actions['Region'].setToolTip("Fill · Наведите курсор на область внутри контура. ЛКМ заполняет область, Shift добавляет её с контуром, Ctrl вычитает выделенную связанную область.")
-        self.selection_actions['Path'].setCheckable(True)
-        self.selection_actions['Path'].setToolTip('Кратчайший путь: выберите начальный компонент и наведите курсор — путь подсветится. ЛКМ выбирает показанный путь; Shift + клик добавляет/снимает путь; Ctrl + Shift только добавляет.')
-        self.selection_actions['Path'].setFocusPolicy(QtCore.Qt.NoFocus)
-        self.selection_actions['Path'].setAutoDefault(False)
-        angle=self.selection_actions['By Angle']
-        angle.setCheckable(True)
-        angle.setToolTip('Расширить выделение по углу между нормалями граней. Старт с 0°. Shift + колесо над вьюпортом меняет допуск на 1° за деление. ПКМ — выбор типа компонентов.')
+        angle = self.selection_actions['Angle Select']
+        angle.setToolTip('Angle Select · Выбор по углу в текущем режиме. ПКМ — выбрать режим или Harden Edge.')
         angle.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         angle.customContextMenuRequested.connect(self._show_angle_menu)
-        for label in ("Grow","Shrink"):
-            self.selection_actions[label].setToolTip("Без модификаторов — Maya · Ctrl — широкое направление · Shift — узкое.")
-        for label in ('Along Loop','Across Ring'):
-            self.selection_actions[label].setToolTip("Повторить группу полигонов, рёбер или вершин целиком с заданным пропуском. Вершины следуют двум направлениям сетки четырёхугольников; рёбра — вдоль петли/поперёк кольца.")
-        self.selection_skip = QtWidgets.QSpinBox(self.selection_panel)
-        self.selection_skip.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
-        self.selection_skip.setAlignment(QtCore.Qt.AlignCenter)
-        self.selection_skip.setMinimumWidth(0)
-        self.selection_skip.setStyleSheet("QSpinBox { padding: 0; min-width: 0; }")
-        self.selection_skip_field = QtWidgets.QWidget(self.selection_panel)
-        skip_layout = QtWidgets.QHBoxLayout(self.selection_skip_field)
-        skip_layout.setContentsMargins(0, 0, 0, 0)
-        skip_layout.setSpacing(0)
-        self.selection_skip_down = QtWidgets.QToolButton(self.selection_skip_field)
-        self.selection_skip_up = QtWidgets.QToolButton(self.selection_skip_field)
-        for button, text, tip, action in (
-                (self.selection_skip_down, "‹", "Уменьшить пропуск", self.selection_skip.stepDown),
-                (self.selection_skip_up, "›", "Увеличить пропуск", self.selection_skip.stepUp)):
-            button.setText(text)
-            button.setAccessibleName(tip)
-            button.setToolTip(tip)
-            button.setFixedWidth(12)
-            button.setFocusPolicy(QtCore.Qt.NoFocus)
-            button.setAutoRepeat(True)
-            button.setStyleSheet("QToolButton { border: none; padding: 0; font-size: 15px; }")
-            button.clicked.connect(action)
-        skip_layout.addWidget(self.selection_skip_down)
-        skip_layout.addWidget(self.selection_skip, 1)
-        skip_layout.addWidget(self.selection_skip_up)
-        self.selection_skip.setAccessibleName("Пропускать элементов")
-        self.selection_skip.setRange(0, 1000)
-        self.selection_skip.setValue(int(cmds.optionVar(q="ModelPack_SelectionSkip")))
-        self.selection_skip.setToolTip("Пропуск между группами. 0 — без пропуска, 1 — каждый второй, 2 — каждый третий.")
-        self.selection_skip.valueChanged.connect(
-            lambda value: cmds.optionVar(intValue=("ModelPack_SelectionSkip", value))
+        self.selection_actions['Region'].setToolTip('Region Select · ЛКМ заполняет область, Shift добавляет её с контуром, Ctrl вычитает связанную область.')
+        self.selection_actions['Path'].setToolTip('Path · Выберите начальный компонент и наведите курсор. ЛКМ выделяет путь, Shift переключает, Ctrl + Shift добавляет.')
+        for label in ('Grow', 'Shrink'):
+            self.selection_actions[label].setToolTip(f'{label} · Ctrl — широкое направление, Shift — узкое.')
+        for label in ('Along Loop', 'Across Loop'):
+            self.selection_actions[label].setToolTip(f'{label} · Повторяет выбранную группу компонентов с заданным пропуском.')
+        self._selection_repeat = None
+        self.selection_value = QtWidgets.QDoubleSpinBox(self.selection_panel)
+        self.selection_value.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+        self.selection_value.setAlignment(QtCore.Qt.AlignCenter)
+        self.selection_value.setKeyboardTracking(False)
+        self.selection_value.setStyleSheet('QDoubleSpinBox { padding: 0; min-width: 0; border-radius: 10px; }')
+        self.selection_slider = QtWidgets.QSlider(QtCore.Qt.Vertical, self.selection_panel)
+        self.selection_slider.setStyleSheet(
+            'QSlider::groove:vertical { width: 4px; background: #373737; border-radius: 2px; }'
+            'QSlider::handle:vertical { height: 7px; margin: 0 -4px; background: #c4c6c5; border-radius: 2px; }'
         )
-        for label, button in self.selection_actions.items():
-            title = "Region Select" if label == "Region" else label
-            button.setToolTip(title + "\n" + button.toolTip())
-        for index, button in enumerate(self.selection_actions.values()):
-            selection_layout.addWidget(button, index // 2, index % 2)
-        selection_layout.addWidget(self.selection_skip_field, (len(self.selection_actions)+1)//2, 0, 1, 2)
+        # Keep the grid anchored while switching between tools that use
+        # different controls or briefly hide them during cleanup.
+        for control in (self.selection_value, self.selection_slider):
+            policy = control.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            control.setSizePolicy(policy)
+        self.selection_value.setFixedHeight(max(24, self.selection_value.fontMetrics().height() + 6))
+        self.selection_slider.setFixedWidth(13)
+        self.selection_value.valueChanged.connect(self._selection_value_changed)
+        self.selection_slider.valueChanged.connect(self._selection_slider_changed)
+        self.selection_slider.sliderPressed.connect(self._hard_edge_begin_drag)
+        self.selection_slider.sliderReleased.connect(self._hard_edge_finish_drag)
+        selection_layout.addWidget(self.selection_value, 0, 1, 1, 2)
+        selection_layout.addWidget(self.selection_slider, 0, 0, 5, 1)
+        self.selection_value.hide()
+        self.selection_slider.hide()
         self.selection_panel.hide()
-        self.hard_edge_panel = QtWidgets.QWidget(self)
-        self.hard_edge_panel.setObjectName('hardEdgeActions')
-        hard_layout = QtWidgets.QGridLayout(self.hard_edge_panel)
-        hard_layout.setContentsMargins(0,5,0,0)
-        self.hard_edge_angle_label = QtWidgets.QLabel(self.hard_edge_panel)
-        self.hard_edge_slider = QtWidgets.QSlider(QtCore.Qt.Horizontal,self.hard_edge_panel)
-        self.hard_edge_slider.setRange(0,1800)
-        self.hard_edge_slider.setSingleStep(10);self.hard_edge_slider.setPageStep(100)
-        self.hard_edge_slider.setValue(round(float(cmds.optionVar(q='ModelPack_HardEdgeAngle'))*10))
-        self.hard_edge_angle_label.setText(f'Угол ≥ {self.hard_edge_slider.value()/10:.1f}°')
-        self.hard_edge_slider.setToolTip('0–180°. Рёбра выделяются и снимаются с выделения при движении ползунка.')
-        self.hard_edge_slider.valueChanged.connect(self._hard_edge_angle_changed)
-        self.hard_edge_slider.sliderPressed.connect(self._hard_edge_begin_drag)
-        self.hard_edge_slider.sliderReleased.connect(self._hard_edge_finish_drag)
-        hard_layout.addWidget(self.hard_edge_angle_label,0,0)
-        hard_layout.addWidget(self.hard_edge_slider,0,1)
-        self.hard_edge_count_label = QtWidgets.QLabel(self.hard_edge_panel)
-        self.harden_edge_button = QtWidgets.QPushButton('Harden Edge',self.hard_edge_panel)
-        self.harden_edge_button.setMinimumHeight(32)
-        self.harden_edge_button.setToolTip('Mesh Display → Harden Edge: сделать выделенные рёбра жёсткими. Ctrl+Z — отменить.')
-        self.harden_edge_button.clicked.connect(self.tool_harden_edges)
-        hard_layout.addWidget(self.hard_edge_count_label,1,0)
-        hard_layout.addWidget(self.harden_edge_button,1,1)
-        self.hard_edge_panel._model_pack_apply = self.harden_edge_button
-        self.hard_edge_panel._model_pack_cancel = self.tool_hard_edges
-        self.hard_edge_panel.hide()
         self._sync_slide_button()
         from model_pack_tool_icons import group_tools
         group_tools(self, buttons_data)
@@ -1730,7 +1686,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
                 "UnBevel":"unbevel","Plane Deform":"linear_shift",
-                "Hard Edges":"hard_edges","Mirror Cut":"mirror_cut","Mirror Dup":"mirror_dup",
+                "Mirror Cut":"mirror_cut","Mirror Dup":"mirror_dup",
                 "Reset Tube":"reset_tube","Edge Flow":"edge_flow","Make Planar":"make_planar"}.get(name)
         if kind in ('mirror_cut','mirror_dup','reset_tube'):return command()
         self._prepare_tool(kind)
@@ -1771,6 +1727,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 ('clone', slide_ui.deactivate_drag),
                 ('slide_bevel', slide_ui.deactivate_bevel_drag),
                 ('unbevel', unbevel_ui.shutdown),
+                ('selection', self._clear_selection_repeat),
                 ('selection', selection_ui.shutdown),
                 ('linear_shift', linear_shift_ui.shutdown),
             )
@@ -2016,9 +1973,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def _sync_slide_button(self):
         self._position_selection_palette()
-        retop_panel = getattr(self, "_retop_panel", None)
-        if retop_panel is not None:
-            retop_panel.sync_palette()
         retop = getattr(self, "_retop_panel", None)
         retop_companion = (self._active_tool == 'selection' or getattr(self, '_retop_mirror', False) or
                            (self._active_tool == 'recurve' and getattr(self, '_recurve_panel', None) is not None))
@@ -2061,22 +2015,21 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                     self._finish_retop_select()
                 else:
                     self._prepare_tool(None)
+        self._sync_angle_selection_mode()
         if hasattr(self,"selection_button"):
             self.selection_button.setChecked(not self.selection_panel.isHidden())
             self.selection_actions['Region'].setChecked(selection_ui.active())
             self.selection_actions['Path'].setChecked(selection_ui.path_enabled())
-            threshold=selection_ui.angle_threshold()
-            angle=self.selection_actions['By Angle']
-            active=threshold is not None
-            angle.setChecked(active)
-            angle.setToolButtonStyle(QtCore.Qt.ToolButtonTextUnderIcon if active else QtCore.Qt.ToolButtonIconOnly)
-            size=22 if active else 30
-            angle.setIconSize(QtCore.QSize(size,size))
-            angle.setText(f'{threshold}°' if active else '')
+            self.selection_actions['Angle Select'].setChecked(
+                self._hard_edge_session is not None or selection_ui.angle_threshold() is not None)
+            if (getattr(self, '_selection_value_kind', None) == 'angle_expand'
+                    and selection_ui.angle_threshold() is None):
+                self._show_selection_value(None)
+            for across, label in ((False, 'Along Loop'), (True, 'Across Loop')):
+                self.selection_actions[label].setChecked(
+                    self._selection_repeat is not None and self._selection_repeat[0] == across)
         if hasattr(self,"linear_shift_button"):
             self.linear_shift_button.setChecked(linear_shift_ui.active() or self._edit_kind=='linear_shift')
-        if hasattr(self,'hard_edge_panel'):
-            self.hard_edge_button.setChecked(not self.hard_edge_panel.isHidden())
         if hasattr(self, "unbevel_button"):
             self.unbevel_button.setChecked(not self.unbevel_panel.isHidden())
         if hasattr(self, "gesture_bevel_button"):
@@ -2206,12 +2159,53 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self.unbevel_panel.hide()
         self._sync_slide_button()
 
-    def _layout_selection_actions(self, docked):
-        layout = self.selection_panel.layout()
-        columns = 1 if docked else 2
-        for index, button in enumerate(self.selection_actions.values()):
-            layout.addWidget(button, index // columns, index % columns)
-        layout.addWidget(self.selection_skip_field, (len(self.selection_actions)+columns-1) // columns, 0, 1, columns)
+    def eventFilter(self, watched, event):
+        if (watched is getattr(self, 'selection_panel', None)
+                and event.type() == QtCore.QEvent.Wheel
+                and getattr(self, '_selection_value_kind', None)):
+            steps = event.angleDelta().y()
+            if steps:
+                self.selection_value.stepBy(1 if steps > 0 else -1)
+                return True
+        return super().eventFilter(watched, event)
+
+    def _show_selection_value(self, kind, value=0):
+        self._selection_value_kind = kind
+        if kind:
+            angle = kind in ('angle', 'angle_expand')
+            scale = 10 if kind == 'angle' else 1
+            maximum = 180 if angle else 1000
+            with QtCore.QSignalBlocker(self.selection_value), QtCore.QSignalBlocker(self.selection_slider):
+                self.selection_value.setDecimals(1 if kind == 'angle' else 0)
+                self.selection_value.setRange(0, maximum)
+                self.selection_value.setValue(value)
+                self.selection_value.setAccessibleName('Angle' if angle else 'Skip')
+                self.selection_slider.setRange(0, maximum * scale)
+                self.selection_slider.setSingleStep(scale)
+                self.selection_slider.setValue(round(value * scale))
+        self.selection_value.setVisible(bool(kind))
+        self.selection_slider.setVisible(bool(kind))
+        self._position_selection_palette()
+
+    def _selection_slider_changed(self, value):
+        self.selection_value.setValue(value / (10 if self._selection_value_kind == 'angle' else 1))
+
+    def _selection_value_changed(self, value):
+        if self._sync_angle_selection_mode():
+            return
+        kind = self._selection_value_kind
+        angle = kind == 'angle'
+        with QtCore.QSignalBlocker(self.selection_slider):
+            self.selection_slider.setValue(round(value * (10 if angle else 1)))
+        if angle:
+            self._hard_edge_angle_changed(value)
+        elif kind == 'angle_expand':
+            selection_ui.set_angle_threshold(int(value))
+        elif self._selection_repeat is not None:
+            cmds.optionVar(intValue=('ModelPack_SelectionSkip', int(value)))
+            across, seed, previous = self._selection_repeat
+            if previous == selection_ui.path_mode.snapshot().components:
+                self._apply_selection_repeat(across, seed, int(value))
 
     def _set_selection_panel_visible(self, visible):
         panel = self.selection_panel
@@ -2223,6 +2217,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._attach_selection_palette()
         elif not visible:
             self._stop_hole_overlay()
+            self._clear_hard_edges()
+            self._clear_selection_repeat()
             panel.hide()
             self._detach_selection_palette()
         if visible and self._dock_scroll is None:
@@ -2236,30 +2232,14 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             return
         # A native Maya viewport can cover Qt children of the main window.
         # An owned tool window stays above its Maya parent without taking focus on show.
-        flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
-        host = QtWidgets.QFrame(self._dock_scroll.window(), flags)
-        host.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
-        host.setObjectName('modelPackSelectionPalette')
-        host.setStyleSheet(self.styleSheet() + """
-            QFrame#modelPackSelectionPalette {
-                background: #282b30; border: 1px solid #464b53; border-radius: 6px;
-            }
-            QFrame#modelPackSelectionPalette QSpinBox { padding: 2px; }
-        """)
-        host.setFocusPolicy(QtCore.Qt.NoFocus)
-        layout = QtWidgets.QVBoxLayout(host)
-        layout.setContentsMargins(5, 5, 5, 5)
-        layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
-        layout.addWidget(self.selection_panel)
-        self._selection_palette = host
-        self.destroyed.connect(host.hide)
-        self.destroyed.connect(host.deleteLater)
+        self._selection_palette = create_tool_palette(
+            self, self._dock_scroll.window(), self.selection_panel, 'modelPackSelectionPalette')
         self.selection_panel.layout().setContentsMargins(0, 0, 0, 0)
-        from model_pack_tool_icons import PALETTE_BUTTON_SIZE
-        self.selection_skip_field.setFixedWidth(PALETTE_BUTTON_SIZE)
-        self._layout_selection_actions(docked=True)
 
     def _position_selection_palette(self):
+        retop = getattr(self, '_retop_panel', None)
+        if retop is not None:
+            retop.sync_palette()
         host = getattr(self, '_selection_palette', None)
         if host is None:
             return
@@ -2272,6 +2252,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             bounds = screen.availableGeometry()
             x = corner.x() - host.width() - 6
             y = corner.y() - host.height() - 6
+            retop_palette = retop.palette if retop is not None else None
+            if retop_palette is not None and retop_palette.isVisible():
+                y = retop_palette.geometry().top() - host.height() - 6
             host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
                       min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
             if host.isHidden():
@@ -2288,9 +2271,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         host.hide()
         self.selection_panel.setParent(self)
         self.selection_panel.layout().setContentsMargins(0, 5, 0, 0)
-        self.selection_skip_field.setMinimumWidth(0)
-        self.selection_skip_field.setMaximumWidth(16777215)
-        self._layout_selection_actions(docked=False)
         host.deleteLater()
 
     def tool_selection(self):
@@ -2318,10 +2298,12 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 and retop.session.context != cmds.currentCtx()):
             retop.start_session(native=retop.native_context_enabled())
 
-    def _run_retop_select(self, action, *, interactive=False, region=False):
+    def _run_retop_select(self, action, *, interactive=False, region=False, periodic=False):
         from model_pack_bevel.session import without_undo
 
         retop = getattr(self, '_retop_panel', None)
+        if not periodic:
+            self._clear_selection_repeat()
         self._prepare_tool('selection', keep_retop=True)
         if retop is not None and interactive:
             retop.viewport.restore_cursor()
@@ -2353,31 +2335,104 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self.tool_selection()
         return self._run_retop_select(lambda: selection_ui.toggle_path(self), interactive=True)
 
-    def tool_selection_periodic(self,across=False):
-        return self._run_retop_select(lambda: selection_ui.periodic(
-            across=across, skip=int(cmds.optionVar(q="ModelPack_SelectionSkip"))))
+    def _clear_selection_repeat(self):
+        if getattr(self, '_selection_repeat', None) is not None:
+            self._selection_repeat = None
+            self._show_selection_value(None)
+
+    def _apply_selection_repeat(self, across, seed, skip):
+        result = selection_ui.periodic(across=across, skip=skip, targets=seed)
+        if result:
+            self._selection_repeat = (across, seed, selection_ui.path_mode.snapshot().components)
+        return result
+
+    def tool_selection_periodic(self, across=False):
+        if self.selection_panel.isHidden():
+            self.tool_selection()
+        def apply_repeat():
+            current = selection_ui.path_mode.snapshot().components
+            old = self._selection_repeat
+            try:
+                seed = old[1] if old is not None and old[2] == current else selection_ui.periodic_targets()
+            except ValueError as error:
+                cmds.warning(str(error))
+                return False
+            skip = int(cmds.optionVar(q='ModelPack_SelectionSkip'))
+            if not self._apply_selection_repeat(across, seed, skip):
+                return False
+            self._show_selection_value('skip', skip)
+            return True
+        return self._run_retop_select(apply_repeat, periodic=True)
+
+    def _sync_angle_selection_mode(self):
+        previous = self._angle_follow_kind
+        if previous is None or self._changing_tool:
+            return False
+        if (self.selection_panel.isHidden() or
+                (self._hard_edge_session is None and selection_ui.angle_expansion_kind() is None)):
+            self._angle_follow_kind = None
+            return False
+        kind = selection_ui.angle_selection_mask_kind()
+        if kind is None or kind == previous:
+            return False
+        # The delegated activation calls _sync_slide_button again.
+        self._angle_follow_kind = None
+        if kind == 'edge':
+            self.tool_hard_edges()
+        else:
+            self.tool_selection_angle(kind)
+        return True
+
+    def tool_angle_select(self):
+        kind = selection_ui.angle_component_kind()
+        if self.selection_panel.isHidden():
+            self.tool_selection()
+        if kind in ('face', 'vertex'):
+            if selection_ui.angle_expansion_kind() == kind:
+                self._finish_angle_selection()
+                return False
+            return self.tool_selection_angle(kind)
+        return self.tool_hard_edges()
+
+    def _sync_angle_select_value(self, value):
+        if getattr(self, '_selection_value_kind', None) != 'angle_expand':
+            self._show_selection_value('angle_expand', value)
+            return
+        with QtCore.QSignalBlocker(self.selection_value), QtCore.QSignalBlocker(self.selection_slider):
+            self.selection_value.setValue(value)
+            self.selection_slider.setValue(value)
 
     def _finish_angle_selection(self):
+        self._angle_follow_kind = None
         if self._active_tool == 'selection':
             self._finish_retop_select()
             self._sync_slide_button()
 
     def tool_selection_angle(self,kind=None):
+        if self.selection_panel.isHidden():
+            self.tool_selection()
         result=self._run_retop_select(
-            lambda: selection_ui.activate_angle(kind,self._finish_angle_selection),interactive=True)
-        if not result and not (selection_ui.active() or selection_ui.path_enabled()):
+            lambda: selection_ui.activate_angle(kind, self._finish_angle_selection, self._sync_angle_select_value),interactive=True)
+        if result:
+            self._angle_follow_kind = selection_ui.angle_expansion_kind()
+        elif not (selection_ui.active() or selection_ui.path_enabled()):
             self._finish_angle_selection()
         return result
 
     def _angle_menu(self,parent):
-        menu=QtWidgets.QMenu('By Angle',parent)
-        for label,kind in (('Current Component Mode',None),('Faces','face'),('Edges','edge'),('Vertices','vertex')):
+        menu=QtWidgets.QMenu('Angle Select',parent)
+        for label,kind in (('Faces','face'),('Connected Edges','edge'),('Vertices','vertex')):
             menu.addAction(label).triggered.connect(lambda checked=False,mode=kind:self.tool_selection_angle(mode))
         return menu
 
     def _show_angle_menu(self,pos):
-        button=self.selection_actions['By Angle']
-        menu=self._angle_menu(button)
+        button=self.selection_actions['Angle Select']
+        menu=QtWidgets.QMenu(button)
+        menu.addAction('Edges by Threshold').triggered.connect(self.tool_hard_edges)
+        harden = menu.addAction('Harden Edge')
+        harden.setEnabled(self._hard_edge_session is not None)
+        harden.triggered.connect(self.tool_harden_edges)
+        menu.addMenu(self._angle_menu(menu))
         menu.exec(button.mapToGlobal(pos))
         menu.deleteLater()
 
@@ -2388,7 +2443,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                               ('Directional Grow',lambda:self.tool_selection_grow()),
                               ('Directional Shrink',lambda:self.tool_selection_grow(shrink=True)),
                               ('Along Loop',lambda:self.tool_selection_periodic()),
-                              ('Across Ring',lambda:self.tool_selection_periodic(across=True))):
+                              ('Across Loop',lambda:self.tool_selection_periodic(across=True)),
+                              ('Angle Select',self.tool_angle_select)):
             item=menu.addAction(label)
             if label=='Path':item.setCheckable(True);item.setChecked(selection_ui.path_enabled())
             item.triggered.connect(lambda checked=False,action=command:action())
@@ -2708,8 +2764,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     # HARD EDGES — live angle selection and Maya Harden Edge
     # ------------------------------------------------------------------ #
     def tool_hard_edges(self):
+        if self.selection_panel.isHidden():
+            self.tool_selection()
+        self._clear_selection_repeat()
         self._prepare_tool('hard_edges')
-        if not self.hard_edge_panel.isHidden():
+        if self._hard_edge_session is not None:
             self._clear_hard_edges();self._active_tool=None;self._sync_slide_button();return
         try:
             regions = hard_edges.selected_face_regions()
@@ -2717,20 +2776,22 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if cmds.currentCtx()!='selectSuperContext':cmds.setToolTo('selectSuperContext')
             self._hard_edge_session=hard_edges.Selection(meshes, regions)
             from model_pack_theme import UndoGroup
-            self._hard_edge_group=UndoGroup('Hard Edges',self._clear_hard_edges)
-            cmds.undoInfo(openChunk=True,chunkName='Hard Edges')
-            try:count=self._hard_edge_session.apply(self.hard_edge_slider.value()/10,configure=True)
+            self._hard_edge_group=UndoGroup('Angle Select',self._clear_hard_edges)
+            cmds.undoInfo(openChunk=True,chunkName='Angle Select')
+            angle = float(cmds.optionVar(q='ModelPack_HardEdgeAngle'))
+            try:self._hard_edge_session.apply(angle,configure=True)
             finally:cmds.undoInfo(closeChunk=True)
         except (ValueError,RuntimeError) as error:
             self._clear_hard_edges();self._active_tool=None;self._sync_slide_button()
-            cmds.warning('Hard Edges: '+str(error));return False
-        self.hard_edge_count_label.setText(f'Рёбер: {count}')
-        show_cursor_panel(self, self.hard_edge_panel, 'Hard Edges')
-        self._sync_slide_button();return True
+            cmds.warning('Angle Select: '+str(error));return False
+        self._show_selection_value('angle', angle)
+        self._sync_slide_button()
+        self._angle_follow_kind = 'edge'
+        return True
 
     def _hard_edge_begin_drag(self):
         if self._hard_edge_session is not None and not self._hard_edge_chunk:
-            cmds.undoInfo(openChunk=True,chunkName='Hard Edges angle')
+            cmds.undoInfo(openChunk=True,chunkName='Angle Select angle')
             self._hard_edge_chunk=True
 
     def _hard_edge_finish_drag(self):
@@ -2740,28 +2801,26 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _clear_hard_edges(self):
         self._hard_edge_finish_drag()
         if self._hard_edge_session is not None:
+            self._angle_follow_kind = None
             self._hard_edge_session.close();self._hard_edge_session=None
-        self.hard_edge_panel.hide()
+        if getattr(self, '_selection_value_kind', None) == 'angle':
+            self._show_selection_value(None)
         group=getattr(self,'_hard_edge_group',None);self._hard_edge_group=None
         if group is not None:group.close()
 
-    def _hard_edge_angle_changed(self,value):
-        angle=value/10
+    def _hard_edge_angle_changed(self,angle):
         cmds.optionVar(floatValue=('ModelPack_HardEdgeAngle',angle))
-        self.hard_edge_angle_label.setText(f'Угол ≥ {angle:.1f}°')
-        if self._hard_edge_session is None or self.hard_edge_panel.isHidden():return
+        if self._hard_edge_session is None:return
         try:
-            count=self._hard_edge_session.apply(angle)
-            self.hard_edge_count_label.setText(f'Рёбер: {count}')
+            self._hard_edge_session.apply(angle)
         except (ValueError,RuntimeError) as error:
             self._clear_hard_edges();self._active_tool=None;self._sync_slide_button()
-            cmds.warning('Hard Edges: '+str(error))
+            cmds.warning('Angle Select: '+str(error))
 
     def tool_harden_edges(self):
         self._hard_edge_finish_drag()
         try:
-            count=hard_edges.harden_selected()
-            self.hard_edge_count_label.setText(f'Жёстких рёбер: {count}')
+            hard_edges.harden_selected()
             return True
         except (ValueError,RuntimeError) as error:
             cmds.warning('Harden Edge: '+str(error));return False
@@ -2831,7 +2890,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         if overlay is not None:
             overlay.close()
             self._hole_overlay = None
-        self.selection_actions['Retop Отверстия'].setChecked(False)
+        self.selection_actions['Hole'].setChecked(False)
 
     def tool_selection_holes(self, checked=False, *, select=False):
         if select:

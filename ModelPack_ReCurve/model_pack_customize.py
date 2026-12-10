@@ -77,7 +77,8 @@ class Customization(QtCore.QObject):
         self.buttons = buttons
         self.groups = groups
         self.bodies = {body: name for name, (_, body) in window.tool_groups.items()}
-        pie.set_catalog(buttons, groups)
+        pie.set_catalog({**buttons, 'Angle Select': window.selection_actions['Angle Select']},
+                        {**groups, 'Select': ('Angle Select',)})
         self.press = None
         self.drag_source = None
         self.drop_position = None

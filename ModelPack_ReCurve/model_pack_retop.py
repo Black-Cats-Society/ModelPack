@@ -4305,21 +4305,9 @@ class Panel(QtWidgets.QGroupBox):
             return
         if self.palette is None or self.palette.parentWidget() is not anchor.window():
             self.restore_strip()
-            flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
-            palette = self.palette = QtWidgets.QFrame(anchor.window(), flags)
-            palette.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
-            palette.setObjectName("modelPackRetopPalette")
-            self.toolbox.destroyed.connect(palette.hide)
-            self.toolbox.destroyed.connect(palette.deleteLater)
-            palette.setStyleSheet(self.toolbox.styleSheet() + """
-                QFrame#modelPackRetopPalette {
-                    background: #282b30; border: 1px solid #464b53; border-radius: 6px;
-                }
-            """)
-            layout = QtWidgets.QVBoxLayout(palette)
-            layout.setContentsMargins(5, 5, 5, 5)
-            layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
-            layout.addWidget(self.tool_strip)
+            from model_pack_theme import create_tool_palette
+            self.palette = create_tool_palette(
+                self.toolbox, anchor.window(), self.tool_strip, 'modelPackRetopPalette')
             self.tool_strip.show()
         host = self.palette
         if not (anchor.isVisible() and self.toolbox.isVisible() and self.isVisible()):
@@ -4331,12 +4319,12 @@ class Panel(QtWidgets.QGroupBox):
         bounds = screen.availableGeometry()
         x = corner.x() - host.width() - 6
         y = corner.y() - host.height() - 6
-        selection = getattr(self.toolbox, "_selection_palette", None)
-        if selection is not None and selection.isVisible():
-            x = selection.geometry().left() - host.width() - 6
-            if x < bounds.left():
-                x = corner.x() - host.width() - 6
-                y = selection.geometry().top() - host.height() - 6
+        selection = getattr(self.toolbox, '_selection_palette', None)
+        if selection is not None and not self.toolbox.selection_panel.isHidden():
+            selection.adjustSize()
+            stack_height = selection.height() + 6 + host.height()
+            if stack_height <= bounds.height():
+                y = max(y, bounds.top() + selection.height() + 6)
         host.move(min(max(bounds.left(), x), bounds.right() - host.width() + 1),
                   min(max(bounds.top(), y), bounds.bottom() - host.height() + 1))
         if host.isHidden():
@@ -4638,7 +4626,7 @@ def toggle(toolbox):
     toolbox._prepare_tool(KIND)
     panel = toolbox._retop_panel = Panel(toolbox)
     toolbox._embed_tool_settings(panel)
-    panel.sync_palette()
+    toolbox._position_selection_palette()
     panel.restore_last()
     toolbox.retop_button.setChecked(True)
 
@@ -4659,5 +4647,6 @@ def close(toolbox):
         panel.hide()
         panel.deleteLater()
         toolbox.retop_button.setChecked(False)
+        toolbox._position_selection_palette()
         if toolbox._active_tool == KIND:
             toolbox._active_tool = None

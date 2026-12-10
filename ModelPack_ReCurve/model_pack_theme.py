@@ -1608,6 +1608,29 @@ class CursorPopup(QtWidgets.QWidget):
         painter.drawRoundedRect(frame, 11, 11)
         painter.end()
 
+def create_tool_palette(toolbox, parent, panel, name):
+    """Create a viewport palette with the same frame used by tool popups."""
+    flags = QtCore.Qt.Tool | QtCore.Qt.FramelessWindowHint | QtCore.Qt.NoDropShadowWindowHint
+    palette = QtWidgets.QFrame(parent, flags)
+    palette.setAttribute(QtCore.Qt.WA_TranslucentBackground)
+    palette.setAttribute(QtCore.Qt.WA_ShowWithoutActivating)
+    palette.setObjectName(name)
+    palette.setFocusPolicy(QtCore.Qt.NoFocus)
+    palette.setStyleSheet(toolbox.styleSheet() + f"""
+        QFrame#{name} {{
+            background: rgba(43, 43, 43, {_CURSOR_ALPHA});
+            border: 1px solid rgba(211, 228, 221, 185); border-radius: 11px;
+        }}
+    """)
+    layout = QtWidgets.QVBoxLayout(palette)
+    layout.setContentsMargins(8, 8, 8, 8)
+    layout.setSizeConstraint(QtWidgets.QLayout.SetFixedSize)
+    layout.addWidget(panel)
+    toolbox.destroyed.connect(palette.hide)
+    toolbox.destroyed.connect(palette.deleteLater)
+    return palette
+
+
 def owns_widget(widget, host):
     """True when a widget belongs to host, even inside a reparented cursor popup."""
     if not isinstance(widget, QtWidgets.QWidget) or host is None:

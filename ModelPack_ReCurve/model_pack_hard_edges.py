@@ -15,7 +15,7 @@ def selected_meshes():
     for index in range(selection.length()):
         try:nodes.add(selection.getDagPath(index).fullPathName())
         except RuntimeError:continue
-    if not nodes and cmds.selectMode(query=True,component=True):
+    if not nodes:
         nodes.update(cmds.ls(hilite=True,long=True) or [])
     for node in sorted(nodes):
         candidates=([node] if cmds.nodeType(node)=='mesh' else

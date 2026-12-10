@@ -13,7 +13,7 @@ def style_palette_button(button):
 
 GROUPS={
  'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','LP Maker','Retop','Boolean','Nonplanar','Clean History','Check Normals'),
- 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Hard Edges','Select','Auto Merge','Edge Flow','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
+ 'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Select','Auto Merge','Edge Flow','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Floater','Floater Fit','Floater Pattern')}
 # hue, checked tint (17% over #2f3135), checked hover tint (24%), hover border (55% over #3a3c41)
@@ -197,9 +197,10 @@ def tool_pixmap(name,color,size,ratio=1.0,progress=None,ghost=False):
  _TOOL_CACHE[key]=pix;return pix
 
 class NeonTube(QtWidgets.QWidget):
- """Section rule drawn as a neon tube: lights from the left electrode, dims while another section works."""
- def __init__(self,color,index,parent):
+ """Section rule that lights outward from the title."""
+ def __init__(self,color,index,parent,*,reverse=False):
   super().__init__(parent);self.color=QtGui.QColor(color);self.index=index
+  self.reverse=reverse
   self.setFixedHeight(18);self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
   self.lit=1.0;self.reveal=1.0;self.level=self._target=1.0;self._motions={}
  def _tween(self,attr,end,duration):
@@ -246,7 +247,9 @@ class NeonTube(QtWidgets.QWidget):
   if strength<.01:return
   # level: 0 another section works, 1 normal, 2 this section works.
   level=self.level;core=.55+.45*min(level,1);glow=.3+.7*min(level,1)+.8*max(level-1,0)
-  p.setClipRect(QtCore.QRectF(0,0,x0+(x1-x0)*self.reveal+2,self.height()))
+  extent = x0 + (x1 - x0) * self.reveal + 2
+  start = self.width() - extent if self.reverse else 0
+  p.setClipRect(QtCore.QRectF(start, 0, extent, self.height()))
   def line(width,color,alpha):
    c=QtGui.QColor(color);c.setAlphaF(max(0.0,min(1.0,alpha)))
    p.setPen(QtGui.QPen(c,width,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap));p.drawLine(QtCore.QPointF(x0,cy),QtCore.QPointF(x1,cy))
@@ -262,7 +265,7 @@ class SectionHead(QtWidgets.QToolButton):
   if color!=self._model_pack_color:self._model_pack_color=color;self.update()
  def paintEvent(self,event):
   p=QtGui.QPainter(self);p.setFont(self.font());p.setPen(QtGui.QColor(self._model_pack_color))
-  p.drawText(self.rect(),QtCore.Qt.AlignLeft|QtCore.Qt.AlignVCenter,self.text());p.end()
+  p.drawText(self.rect(),QtCore.Qt.AlignCenter,self.text());p.end()
 
 _COMPONENT_SECTIONS=(('polymeshEdge','Edges'),('polymeshFace','Surface'),('polymeshVertex',None),
                      ('controlVertex','Curves'),('editPoint','Curves'))
@@ -290,22 +293,30 @@ def group_tools(window,data):
   row=QtWidgets.QWidget(container);row_layout=QtWidgets.QHBoxLayout(row);row_layout.setContentsMargins(0,0,0,0);row_layout.setSpacing(10)
   head=SectionHead(row);head.setText(name);head.setCheckable(True);head.setChecked(True)
   head.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly);head.setCursor(QtCore.Qt.PointingHandCursor)
-  font=head.font();font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing,.5);head.setFont(font)
-  head.setStyleSheet('QToolButton{background:transparent;border:0;font-family:Bahnschrift,"Segoe UI";'
-                     'font-size:13px;font-weight:600;padding:0;min-height:20px;text-align:left;}')
-  tube=NeonTube(hue,index,row)
-  row_layout.addWidget(head);row_layout.addWidget(tube,1);outer.addWidget(row)
+  head.setStyleSheet('QToolButton{background:transparent;border:0;padding:0;min-height:25px;font-size:17px;}')
+  font = QtGui.QFont()
+  font.setFamilies(['Bahnschrift', 'Segoe UI'])
+  font.setPixelSize(17)
+  font.setWeight(QtGui.QFont.DemiBold)
+  font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, 1.25)
+  head.setFont(font)
+  tubes = (NeonTube(hue, index, row, reverse=True), NeonTube(hue, index, row))
+  row_layout.addWidget(tubes[0], 1)
+  row_layout.addWidget(head)
+  row_layout.addWidget(tubes[1], 1)
+  outer.addWidget(row)
   body=QtWidgets.QWidget(container);grid=QtWidgets.QGridLayout(body);grid.setContentsMargins(0,0,0,0);grid.setSpacing(5)
   # On the body, not the buttons: a button dragged to another section takes that section's colour.
   body.setProperty('sectionColor',hue)
   for i,label in enumerate(labels):
    btn=buttons[label];layout.removeWidget(btn);grid.addWidget(btn,i//2,i%2)
   grid.setColumnStretch(0,1);grid.setColumnStretch(1,1);outer.addWidget(body)
-  def toggle(checked,body=body,tube=tube):
+  def toggle(checked, body=body, tubes=tubes):
    body.setVisible(checked)
-   if checked:tube.ignite()
-   else:tube.extinguish()
-  head.toggled.connect(toggle);window.tool_groups[name]=(head,body);window.tool_tubes[name]=tube
+   for tube in tubes:
+    if checked:tube.ignite()
+    else:tube.extinguish()
+  head.toggled.connect(toggle);window.tool_groups[name]=(head,body);window.tool_tubes[name]=tubes
  def refresh_sections(*_,animate=True):
   live={name:next((b.text() for b in body.findChildren(QtWidgets.QPushButton) if b.isChecked()),None)
         for name,(head,body) in window.tool_groups.items()}
@@ -313,7 +324,8 @@ def group_tools(window,data):
   busy={name for name,label in live.items() if label}|({window.selection_section}-{None})
   for name,(head,body) in window.tool_groups.items():
    hue=SECTION_COLORS[name][0];level=1 if not busy else 2 if name in busy else 0
-   window.tool_tubes[name].set_level(level,animate)
+   for tube in window.tool_tubes[name]:
+    tube.set_level(level, animate)
    color='#6f737a' if not head.isChecked() else hue if level else mix('#6f737a',hue,.65).name()
    text=name+(f'   · {live[name]}' if live[name] and not head.isChecked() else '')
    if head.text()!=text:head.setText(text)

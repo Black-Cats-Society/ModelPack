@@ -192,9 +192,10 @@ def periodic_targets():
     return kind,result
 
 
-def periodic(*,across=False,skip=1):
+def periodic(*,across=False,skip=1,targets=None):
     try:
-        kind,selection=periodic_targets();operation={'edge':repeat.edges,'face':repeat.faces,'vertex':repeat.vertices}[kind]
+        kind,selection=targets if targets is not None else periodic_targets()
+        operation={'edge':repeat.edges,'face':repeat.faces,'vertex':repeat.vertices}[kind]
         results={mesh:operation(core.Mesh(mesh),ids,across=across,skip=skip) for mesh,ids in selection.items()}
         shutdown()
         _apply(results,"Selection repeat groups",kind=kind)
@@ -207,31 +208,62 @@ def angle_threshold():
     return _ANGLE_MODE.angle if _ANGLE_MODE is not None else None
 
 
+def angle_expansion_kind():
+    return _ANGLE_MODE.kind if _ANGLE_MODE is not None else None
+
+
+def set_angle_threshold(value):
+    if _ANGLE_MODE is not None:
+        _ANGLE_MODE.set_angle(value)
+
+
 def _stop_angle():
     global _ANGLE_MODE
     mode,_ANGLE_MODE=_ANGLE_MODE,None
     if mode is not None:mode.close()
 
 
-def _angle_kind():
-    enabled=[kind for kind,mask in COMPONENT_MASKS.items() if cmds.selectType(query=True,**{mask:True})]
-    if cmds.selectMode(query=True,component=True) and len(enabled)==1:
-        return enabled[0]
-    last=path_mode.snapshot().last
-    return last[1] if last else 'edge'
+def angle_component_kind():
+    state = path_mode.snapshot()
+    kinds = {kind for _, kind in state.components}
+    if any('.f[' in name for name in state.names):
+        kinds.add('face')
+    if kinds == {'face'}:
+        return 'face'
+    mode = angle_selection_mask_kind()
+    if mode is not None:
+        return mode
+    if 'face' in kinds:
+        return 'face'
+    return state.last[1] if state.last else 'edge'
 
 
-def activate_angle(kind,finished):
+def angle_selection_mask_kind():
+    """Read Maya's current pick mode, even while old components are selected."""
+    scopes = []
+    if cmds.selectMode(query=True, component=True):
+        scopes.append({})
+    if cmds.ls(hilite=True, head=1):
+        scopes.append({'ocm': True})
+    for scope in scopes:
+        enabled = [kind for kind, mask in COMPONENT_MASKS.items()
+                   if cmds.selectType(query=True, **scope, **{mask: True})]
+        if len(enabled) == 1:
+            return enabled[0]
+    return None
+
+
+def activate_angle(kind, finished, changed=None):
     global _ANGLE_MODE
     if kind is None and _ANGLE_MODE is not None:
         _stop_angle()
         return False
-    kind=kind or _angle_kind()
+    kind=kind or angle_component_kind()
     shutdown()
     try:
         if cmds.currentCtx()!='selectSuperContext':
             cmds.setToolTo('selectSuperContext')
-        _ANGLE_MODE=AngleMode(kind,finished)
+        _ANGLE_MODE=AngleMode(kind, finished, changed)
         _ANGLE_MODE.start()
         return True
     except (ValueError,RuntimeError) as error:
@@ -241,10 +273,11 @@ def activate_angle(kind,finished):
 
 
 class AngleMode(QtCore.QObject):
-    def __init__(self,kind,finished):
+    def __init__(self, kind, finished, changed):
         super().__init__()
         self.kind=kind
         self.finished=finished
+        self.changed=changed
         self.angle=ANGLE_DEFAULT
         self.wheel_delta=0
         self.seeds={}
@@ -277,6 +310,8 @@ class AngleMode(QtCore.QObject):
         self.show_angle()
 
     def show_angle(self):
+        if self.changed is not None:
+            self.changed(self.angle)
         if not cmds.about(batch=True):
             hint=f'Угол ≤ {self.angle}° · Shift + колесо'
             if not self.seeds:
@@ -304,10 +339,8 @@ class AngleMode(QtCore.QObject):
     def update_pick(self):
         try:
             state=path_mode.snapshot()
-            if state.last is not None and state.last[1]!=self.kind:
-                self.kind=state.last[1]
-                self.seeds={}
-                self.results={}
+            if state.last is not None and state.last[1] != self.kind:
+                return
             picked={mesh:ids for (mesh,kind),ids in state.components.items() if kind==self.kind}
             if self.pick_modifiers&5:
                 # Native additive selection also contains the last expanded patch.
@@ -351,7 +384,12 @@ class AngleMode(QtCore.QObject):
         self.wheel_delta+=event.angleDelta().y()
         steps=math.trunc(self.wheel_delta/120)
         self.wheel_delta-=steps*120
-        angle=max(0,min(180,self.angle+steps*ANGLE_STEP))
+        self.set_angle(self.angle + steps * ANGLE_STEP)
+        event.accept()
+        return True
+
+    def set_angle(self, value):
+        angle = max(0, min(180, value))
         if angle!=self.angle and not self.finish_timer.isActive():
             self.angle=angle
             try:
@@ -360,8 +398,6 @@ class AngleMode(QtCore.QObject):
             except (RuntimeError,ValueError) as error:
                 cmds.warning('Выбор по углу: '+str(error))
                 self.queue_finish()
-        event.accept()
-        return True
 
 
 def active():return cmds.currentCtx()==CONTEXT

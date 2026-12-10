@@ -23,7 +23,7 @@ RADIAL_RADIUS = 70.
 PIE_SIZE = 18
 DURATION = 320
 DEFAULT_SLOTS = dict(zip(("N", "NE", "E", "SE", "S", "SW", "W", "NW"), (
-    "Select", "Hard Edges", "Bevel", "Make Planar",
+    "Select", "Angle Select", "Bevel", "Make Planar",
     "Nonplanar", "Reset Tube", "Mirror Cut", "Control Curve",
 )))
 _clients = globals().get("_clients", weakref.WeakSet())
@@ -64,7 +64,8 @@ def default_layout(legacy=True):
         try:
             saved = json.loads(cmds.optionVar(query=LEGACY_OPTION))
             if isinstance(saved, dict):
-                slots = saved
+                slots = {key: "Angle Select" if value in ("Hard Edges", "Angle Edge") else value
+                         for key, value in saved.items()}
         except (TypeError, ValueError):
             pass
     return dict(version=1, slots={d: entry(slots[d]) if slots.get(d) in _buttons else None
@@ -99,7 +100,10 @@ def validate(raw):
         if count[0] > 200:
             raise ValueError("Слишком много пунктов меню.")
         kind = node.get("kind")
-        if kind == "action" and node.get("action") not in _buttons:
+        action = node.get("action")
+        if action in ("Hard Edges", "Angle Edge"):
+            action = "Angle Select"
+        if kind == "action" and action not in _buttons:
             return None
         if kind not in ("action", "submenu", "separator"):
             raise ValueError("Неверный тип пункта меню.")
@@ -111,7 +115,9 @@ def validate(raw):
         if kind != "separator":
             result["label"] = str(node.get("label", "")).strip()[:80] or "Новое подменю"
         if kind == "action":
-            result["action"] = node["action"]
+            result["action"] = action
+            if result["label"] in ("Hard Edges", "Angle Edge"):
+                result["label"] = "Angle Select"
             pair = node.get("pair")
             if (isinstance(pair, str) and len(pair) == 36 and pair.startswith("row_") and
                     all(char in "0123456789abcdef" for char in pair[4:])):
