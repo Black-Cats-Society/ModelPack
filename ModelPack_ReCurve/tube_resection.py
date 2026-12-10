@@ -1089,13 +1089,16 @@ class ResectMenuWidget(QtWidgets.QWidget):
             (0, 0, 'Sides', self.spin), (0, 2, 'Rows', self.rows),
             (1, 0, 'Angle', self.angle_spin), (1, 2, 'Extra Loops', self.extra_spin),
         ):
-            fields.addWidget(QtWidgets.QLabel(label, self), row, column)
+            caption = QtWidgets.QLabel(label, self)
+            caption.setBuddy(widget)
+            fields.addWidget(caption, row, column)
             fields.addWidget(widget, row, column + 1)
         fields.setColumnStretch(1, 1)
         fields.setColumnStretch(3, 1)
 
         self.reduce_loops.toggled.connect(self.rows.setDisabled)
         self.reduce_loops.toggled.connect(self.angle_spin.setEnabled)
+        self.angle_spin.setEnabled(self.reduce_loops.isChecked())
         if on_change is not None:
             for signal in (self.spin.valueChanged, self.rows.valueChanged,
                            self.angle_spin.valueChanged, self.extra_spin.valueChanged,
@@ -1415,6 +1418,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Make Planar", "linear_shift.svg", self.tool_make_planar, None),
             ("Circulize", None, self.tool_circulize, None),
             ("Clean History", None, self.tool_clean_history, None),
+            ("Check Normals", None, self.tool_check_normals, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
             ("Nonplanar", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
             ("Retop", None, lambda: model_pack_retop.toggle(self), None),
@@ -1522,6 +1526,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 self.retop_button = btn
                 btn.setCheckable(True)
                 btn.setToolTip("Ретопология с привязкой к опорному мешу.")
+            if label == "Check Normals":
+                self.check_normals_button = btn
+                btn.setCheckable(True)
             if label == "Nonplanar":
                 self.nonplanar_hp_button = btn
                 btn.setCheckable(True)
@@ -1718,7 +1725,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return None
 
     def _run_tool(self, name, command):
-        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'LP Maker', 'Select', 'Retop'):return command()
+        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -2773,6 +2780,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def tool_fast_draft(self):
         model_pack_fast_draft.toggle(self)
+
+    def tool_check_normals(self):
+        from model_pack_check_normals import toggle
+        return toggle(self)
 
     def tool_clean_history(self):
         from model_pack_draft.cleanup import clean_history

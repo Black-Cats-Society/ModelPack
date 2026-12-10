@@ -1,6 +1,6 @@
 """Face-region controls and topology for rectangular ReSegments selections."""
 from collections import Counter, defaultdict, deque
-from math import floor, gcd, nextafter
+from math import cos, floor, gcd, nextafter, sin, tau
 import numpy as np
 from maya.api import OpenMaya as om
 from recurve_bulk import ints, native, splice
@@ -32,6 +32,26 @@ def resample_grid_axis(points, samples, axis, closed):
     a,b,c,d = (controls[index+offset] for offset in range(4))
     result = b + .5*t*((c-a)+t*((2*a-5*b+4*c-d)+t*(-a+3*b-3*c+d)))
     return np.moveaxis(result,0,axis)
+
+
+def resample_grid_ring(points, count, axis):
+    from recurve_strip import circle, periodic_samples
+
+    rows = np.moveaxis(points, axis, 0)
+    result = np.empty((count + 1, rows.shape[1], 3))
+    for index in range(rows.shape[1]):
+        ring = [tuple(point) for point in rows[:-1, index]]
+        fit = circle(ring)
+        if fit is None:
+            result[:, index] = periodic_samples(ring, count)
+        else:
+            center, radius, _, u, v, _ = fit
+            result[:, index] = [
+                tuple(center + (u * cos(tau * i / count) + v * sin(tau * i / count)) * radius)
+                for i in range(count + 1)
+            ]
+            result[0, index] = result[-1, index] = ring[0]
+    return np.moveaxis(result, 0, axis)
 
 
 class GridSource:
@@ -120,6 +140,14 @@ class SegmentGrid:
 
         xmin = min(x for coords in positions.values() for x, _ in coords)
         ymin = min(y for coords in positions.values() for _, y in coords)
+        if any(periods):
+            first_vertex = min(v for ring in selected.values() for v in ring)
+            first_face = next(face for face, ring in selected.items() if first_vertex in ring)
+            x, y = positions[first_face][selected[first_face].index(first_vertex)]
+            if periods[0]:
+                xmin = x
+            if periods[1]:
+                ymin = y
         lattice = {}
         vertex_coords = {}
         self.cells = {}
@@ -188,8 +216,14 @@ class SegmentGrid:
         points = om.MPointArray(self.points)
         grid_points = np.array([[tuple(self.points[self.lattice[self.wrap(u,v)]])[:3]
                                  for v in range(nv+1)] for u in range(nu+1)])
-        if cu!=nu:grid_points = resample_grid_axis(grid_points,us,0,self.periods[0])
-        if cv!=nv:grid_points = resample_grid_axis(grid_points,vs,1,self.periods[1])
+        ring_changed = False
+        for axis, old, count, samples in ((0, nu, cu, us), (1, nv, cv, vs)):
+            if count != old and not self.periods[axis]:
+                grid_points = resample_grid_axis(grid_points, samples, axis, False)
+        for axis, old, count in ((0, nu, cu), (1, nv, cv)):
+            if count != old and self.periods[axis]:
+                grid_points = resample_grid_ring(grid_points, count, axis)
+                ring_changed = True
         u_index = {value:index for index,value in enumerate(us)}
         v_index = {value:index for index,value in enumerate(vs)}
         vertices = dict(self.lattice)
@@ -213,7 +247,9 @@ class SegmentGrid:
             uv = self.wrap(u,v)
             if uv not in vertices:
                 vertices[uv] = len(points)
-                points.append(om.MPoint(*grid_points[u_index[u],v_index[v]].tolist()))
+                points.append(om.MPoint(*grid_points[u_index[u], v_index[v]].tolist()))
+            elif ring_changed:
+                points[vertices[uv]] = om.MPoint(*grid_points[u_index[u], v_index[v]].tolist())
             return vertices[uv]
 
         # Collapse or split each side into the new sample chain. Remapping the

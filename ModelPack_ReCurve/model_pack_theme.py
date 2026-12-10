@@ -271,7 +271,7 @@ class ParameterDrag(QtCore.QObject):
             return None
         buddy = label.buddy()
         if isinstance(buddy, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
-            return buddy
+            return buddy if buddy.isEnabled() and not buddy.isReadOnly() else None
         # Layout geometry also handles several label/field pairs in one row.
         rect = QtCore.QRect(label.mapTo(owner, QtCore.QPoint()), label.size())
         candidates = []

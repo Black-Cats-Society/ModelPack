@@ -278,6 +278,8 @@ class ToolPanels:
         retop_mirror = getattr(self, '_retop_mirror', False)
         self._retop_mirror = False
         panel_group=getattr(self,'_panel_undo',None);self._panel_undo=None
+        reset_state = getattr(self, "_reset_tube_state", None)
+        self._reset_tube_state = None
         kind=self._edit_kind or self._active_tool
         panel=self._edit_panel;nodes=list(self._modifier_nodes)
         if panel is not None and hasattr(panel, 'width_control'):
@@ -304,6 +306,8 @@ class ToolPanels:
                 cmds.undoInfo(openChunk=True,chunkName='Apply Mirror Dup')
                 try:mirror_session.apply(nodes)
                 finally:cmds.undoInfo(closeChunk=True)
+            if interrupted and kind == 'reset_tube' and reset_state is not None:
+                self._cancel_reset_tube(nodes, reset_state)
             if not interrupted and kind=='reset_tube' and any(cmds.objExists(n) and modifiers.reset_delete_original(n) for n in nodes):
                 cmds.undoInfo(openChunk=True,chunkName='Apply Reset Tube')
                 try:modifiers.finish_reset_tubes(nodes)
@@ -315,6 +319,30 @@ class ToolPanels:
                 panel.hide();panel.deleteLater()
             if retop_mirror and getattr(self, '_retop_panel', None) is not None and self._active_tool is None:
                 self._active_tool = 'retop'
+
+    def _cancel_reset_tube(self, nodes, state):
+        selection, snapshots, sides = state
+        cmds.undoInfo(openChunk=True, chunkName='Cancel Reset Tube')
+        try:
+            for node, (existing, source, visibility, values) in zip(nodes, snapshots):
+                if cmds.objExists(node):
+                    if existing:
+                        for attr, value in values.items():
+                            plug = node + '.' + attr
+                            if value is None:
+                                if cmds.objExists(plug):
+                                    cmds.deleteAttr(plug)
+                            elif cmds.getAttr(plug) != value:
+                                cmds.setAttr(plug, value)
+                    else:
+                        target = modifiers.related(node)
+                        cmds.delete([item for item in (target, node) if item and cmds.objExists(item)])
+                if source and cmds.objExists(source) and cmds.getAttr(source + '.visibility') != visibility:
+                    cmds.setAttr(source + '.visibility', visibility)
+            cmds.optionVar(intValue=('ModelPack_ResectSides', sides))
+            om.MGlobal.setActiveSelectionList(selection)
+        finally:
+            cmds.undoInfo(closeChunk=True)
 
     def _show_edit_panel(self,kind):
         if self._edit_panel is not None and self._edit_kind==kind:return
@@ -420,6 +448,16 @@ class ToolPanels:
         panel._model_pack_cancel = lambda: dismiss_panel(interrupted=True)
         if kind not in ('crease', 'make_planar'):
             panel._model_pack_apply = dismiss_panel
+        if kind == 'reset_tube':
+            actions = QtWidgets.QHBoxLayout()
+            ok = QtWidgets.QPushButton('OK', panel)
+            cancel = QtWidgets.QPushButton('Отмена', panel)
+            ok.setProperty('primary', True)
+            ok.clicked.connect(lambda: dismiss_panel())
+            cancel.clicked.connect(panel._model_pack_cancel)
+            actions.addWidget(ok)
+            actions.addWidget(cancel)
+            layout.addLayout(actions)
         titles = {'mirror_cut': 'Mirror Cut', 'mirror_dup': 'Mirror Dup', 'reset_tube': 'Reset Tube',
                   'clone': 'Clone Slide', 'slide_bevel': 'Slide Bevel', 'linear_shift': 'Plane Deform',
                   'edge_flow': 'Edge Flow', 'make_planar': 'Make Planar', 'crease': 'Crease'}
@@ -576,6 +614,15 @@ class ToolPanels:
                         modifiers.validate_reset_tube(mesh,seam)
                         jobs.append((mesh,seam,None))
                     else:jobs.append((mesh,None,node))
+                attributes = ('sides', 'lengthSegments', 'reductionAngle', 'extraLoops',
+                              'reduceByAngle', 'triangulateCaps', 'modelPackDeleteOriginal')
+                snapshots = []
+                for mesh, _, node in jobs:
+                    source = modifiers.related(node, 'modelPackSource') if node else mesh
+                    values = {attr: cmds.getAttr(node + '.' + attr) if cmds.objExists(node + '.' + attr) else None
+                              for attr in attributes} if node else {}
+                    snapshots.append((node is not None, source, cmds.getAttr(source + '.visibility'), values))
+                reset_state = (original, snapshots, int(cmds.optionVar(q='ModelPack_ResectSides')))
                 for mesh,seam,node in jobs:
                     nodes.append(node or modifiers.reset_tube(mesh,seam,int(cmds.optionVar(q='ModelPack_ResectSides'))))
                 for node,(_,seam,existing) in zip(nodes,jobs):
@@ -647,6 +694,7 @@ class ToolPanels:
             cmds.setToolTo('selectSuperContext')
         elif kind=='reset_tube':
             from model_pack_tube_viewport import TubeGesture
+            self._reset_tube_state = reset_state
             self._tube_gesture=TubeGesture(self)
             self._restore_modifier_controls()
             if automatic:
