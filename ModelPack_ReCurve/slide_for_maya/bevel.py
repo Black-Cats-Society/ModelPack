@@ -32,6 +32,7 @@ class BevelPlan:
     anchor_ends: bool = True
     has_ngon_turn: bool = False
     has_folded_junction: bool = False
+    boundary_width: float = math.inf
 
 
 def _use_native_bevel(plan, count):
@@ -445,9 +446,19 @@ def analyze_bevel_selection(transition_vertices=None, *, anchor_ends=True) -> Be
         polygon.setIndex(face)
         _, ids = polygon.getTriangles(om.MSpace.kObject)
         surfaces[face] = tuple(tuple(ids[i:i+3]) for i in range(0, len(ids), 3))
+    # Keep terminal support cuts off the next source vertex when a transverse
+    # edge on the border is shorter than the rails in the rest of the chain.
+    boundary_width = min(
+        (width for run in runs for vertex, rail, width in
+         zip(run.vertices, run.rails, _normal_distances(run))
+         if rail >= 0 and degree[vertex] == 1 and len(edge_faces[rail]) == 1
+         and width > _EPS),
+        default=math.inf,
+    )
     return BevelPlan(mesh, edges, pairs, tuple(runs), fn.numVertices,
                      transition_vertices=transition_vertices, face_triangles=surfaces,
                      anchor_ends=anchor_ends, has_folded_junction=folded_junction,
+                     boundary_width=boundary_width,
                      has_ngon_turn=any(len(run.edge_ids) > 1
                                        and len(fn.getPolygonVertices(run.faces[0])) > 4
                                        for run in runs))
@@ -473,7 +484,7 @@ def _actual_amount(plan: BevelPlan, amount: float, mode: str) -> float:
                 run_limits.append(max(widths))
         if not run_limits or max(run_limits) < _EPS:
             raise SlideError("Не удалось определить ширину для выбранных рёбер.")
-        return min(amount, max(run_limits))
+        return min(amount, max(run_limits), plan.boundary_width * _MAX_FRACTION)
     raise SlideError("Режим должен быть relative или uniform.")
 
 
