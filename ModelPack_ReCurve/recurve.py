@@ -1107,10 +1107,10 @@ def start(view=None,allow_faces=False,segment_faces=False,on_grid_error=None):
         face_region = None
         segment_grid = None
         if faces:
-            from recurve_faces import FaceRegion, GridSelectionError, segment_grid as build_segment_grid
+            from recurve_faces import FaceRegion, GridSelectionError, SegmentRegions
             if segment_faces:
                 try:
-                    segment_grid = build_segment_grid(fn,elements)
+                    segment_grid = SegmentRegions(fn,elements)
                 except GridSelectionError as exc:
                     # The user can adjust the selection without a mesh dump.
                     (on_grid_error or cmds.warning)(str(exc))

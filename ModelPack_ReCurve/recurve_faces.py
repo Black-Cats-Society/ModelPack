@@ -150,12 +150,6 @@ class SegmentGrid:
         self.points = fn.getPoints()
         self.mesh_data = None
 
-    def moved(self, face):
-        """Index of an untouched face after the last rebuild."""
-        if face in self.changed_faces:
-            raise ValueError('ReSegments: выделенные области стоят слишком близко друг к другу.')
-        return int(self.face_starts[face])
-
     def wrap(self, u, v):
         pu,pv = self.periods
         return (u%pu if pu else u, v%pv if pv else v)
@@ -179,7 +173,7 @@ class SegmentGrid:
             weights = ((0,1-t),(2,s),(3,t-s))
         return tuple((corner,weight) for corner,weight in weights if weight>1e-12)
 
-    def rebuild(self, source, counts, triangulate=False):
+    def rebuild(self, source, counts, triangulate=False, *, face_remap=None, selected_owners=None):
         from recurve import transfer_face_groups, triangulate_corners
 
         if self.mesh_data is None or self.mesh_data.source!=source:
@@ -356,15 +350,19 @@ class SegmentGrid:
         face_counts = np.ones(len(mesh.counts),dtype=np.int32)
         for face,pieces in replacements.items():
             face_counts[face] = len(pieces)
-        # Lets SegmentGroup follow untouched faces into the rebuilt mesh.
-        self.face_starts = np.concatenate(([0],np.cumsum(face_counts)))
-        self.changed_faces = set(replacements)
         first_patch = len(out_counts)-len(patch)
         data = self.transfer_attributes(mesh,data,out,points,mapping.tolist(),face_counts,
                                         polygons,replacements,patch,boundary_coords)
+        if face_remap is not None:
+            start = 0
+            for face, count in enumerate(face_counts):
+                end = start + int(count)
+                face_remap[face] = list(range(start, end))
+                start = end
         owners = np.repeat(np.arange(len(face_counts),dtype=np.int32),face_counts).tolist()+patch_owners
         data = transfer_face_groups(source,data,owners)
-        return data, list(range(first_patch,len(out_counts)))
+        return data, [first_patch + i for i, owner in enumerate(patch_owners)
+                      if selected_owners is None or owner in selected_owners]
 
     def transfer_attributes(self, mesh, data, out, points, mapping, face_counts,
                             polygons, replacements, patch, boundary_coords):
@@ -469,59 +467,104 @@ class SegmentGrid:
         return colors.apply(data)
 
 
-def face_islands(fn, faces):
-    """Split faces into groups connected through shared edges."""
-    parent = {face:face for face in faces}
+class SegmentRegions:
+    """Apply one pair of controls to independent quad regions on the mesh."""
 
-    def root(face):
-        while parent[face]!=face:
-            parent[face] = face = parent[parent[face]]
-        return face
-
-    owners = defaultdict(list)
-    for face in parent:
-        for a,b in polygon_edges(list(fn.getPolygonVertices(face))):
-            owners[edge_key(a,b)].append(face)
-    for group in owners.values():
-        for face in group[1:]:
-            parent[root(face)] = root(group[0])
-    islands = defaultdict(list)
-    for face in parent:
-        islands[root(face)].append(face)
-    return sorted(islands.values())
-
-
-class SegmentGroup:
-    """Separate rectangular grids rebuilt with the same segment counts."""
-
-    def __init__(self, fn, islands):
-        grids = [SegmentGrid(fn,faces) for faces in islands]
-        self.counts,self.periods = grids[0].counts,grids[0].periods
-        self.islands = []
-        for grid in grids:
-            if (grid.counts,grid.periods)==(self.counts,self.periods):
-                swap = False
-            elif (grid.counts[::-1],grid.periods[::-1])==(self.counts,self.periods):
-                swap = True
-            else:
-                raise GridSelectionError('ReSegments: у выделенных областей разное число сечений.')
-            self.islands.append((grid.faces,swap))
-        self.faces = sorted(face for faces,_ in self.islands for face in faces)
+    def __init__(self, fn, faces):
+        faces = sorted(set(faces))
+        if not faces:
+            raise GridSelectionError('ReSegments: выделите полигоны.')
+        pending = set(faces)
+        by_edge = defaultdict(list)
+        for face in faces:
+            for a, b in polygon_edges(fn.getPolygonVertices(face)):
+                by_edge[edge_key(a, b)].append(face)
+        neighbors = defaultdict(set)
+        for linked in by_edge.values():
+            for face in linked:
+                neighbors[face].update(linked)
+        grids = []
+        used = set()
+        for seed in faces:
+            if seed not in pending:
+                continue
+            pending.remove(seed)
+            region = [seed]
+            for face in region:
+                following = neighbors[face] & pending
+                pending.difference_update(following)
+                region.extend(sorted(following))
+            grid = SegmentGrid(fn, region)
+            vertices = grid.vertex_coords.keys()
+            if used.intersection(vertices):
+                raise GridSelectionError('ReSegments: отдельные области не должны касаться вершинами.')
+            used.update(vertices)
+            grids.append(grid)
+        grids.sort(key=lambda grid: not any(grid.periods))
+        self.grids = grids
+        self.faces = faces
+        self.periods = grids[0].periods
+        self.counts = grids[0].counts
+        self.bridge_grid = None
+        if len(grids) == 2 and all(any(grid.periods) for grid in grids):
+            first, second = (set(grid.faces) for grid in grids)
+            borders = {}
+            for grid in grids:
+                for face in grid.faces:
+                    for a, b in polygon_edges(fn.getPolygonVertices(face)):
+                        borders[edge_key(a, b)] = 1 if face in first else 2
+            bridge = []
+            vertex_faces = om.MItMeshVertex(fn.object())
+            candidates = set()
+            for v in grids[0].vertex_coords:
+                vertex_faces.setIndex(v)
+                candidates.update(vertex_faces.getConnectedFaces())
+            for face in candidates - first - second:
+                ring = list(fn.getPolygonVertices(face))
+                if len(ring) != 4:
+                    continue
+                labels = [borders.get(edge_key(a, b), 0) for a, b in polygon_edges(ring)]
+                if any({labels[i], labels[i + 2]} == {1, 2} for i in (0, 1)):
+                    bridge.append(face)
+            if bridge:
+                try:
+                    combined = SegmentGrid(fn, faces + bridge)
+                except GridSelectionError:
+                    pass
+                else:
+                    if any(combined.periods):
+                        self.bridge_grid = combined
 
     def rebuild(self, source, counts, triangulate=False):
-        data,done = source,[]
-        pending = [faces for faces,_ in self.islands]
-        for index,(_,swap) in enumerate(self.islands):
-            grid = SegmentGrid(om.MFnMesh(data),pending[index])
-            data,patch = grid.rebuild(data,tuple(counts)[::-1] if swap else counts,triangulate)
-            done = [grid.moved(face) for face in done]+patch
-            pending[index+1:] = [[grid.moved(face) for face in faces] for faces in pending[index+1:]]
-        return data,sorted(done)
-
-
-def segment_grid(fn, faces):
-    islands = face_islands(fn,set(faces))
-    return SegmentGroup(fn,islands) if len(islands)>1 else SegmentGrid(fn,faces)
+        if len(self.grids) == 1:
+            return self.grids[0].rebuild(source, counts, triangulate)
+        if self.bridge_grid is not None:
+            axis = 0 if self.periods[0] else 1
+            if counts[1-axis] == self.counts[1-axis] and counts[axis] != self.counts[axis]:
+                bridge_axis = 0 if self.bridge_grid.periods[0] else 1
+                target = list(self.bridge_grid.counts)
+                target[bridge_axis] = counts[axis]
+                return self.bridge_grid.rebuild(source, tuple(target), triangulate,
+                                                selected_owners=set(self.faces))
+        data = source
+        pending = [list(grid.faces) for grid in self.grids]
+        selected = []
+        for index, original in enumerate(self.grids):
+            swap = any(original.periods) and bool(original.periods[0]) != bool(self.periods[0])
+            requested = counts[::-1] if swap else counts
+            defaults = self.counts[::-1] if swap else self.counts
+            target = tuple(old if value == default else value
+                           for old, value, default in zip(original.counts, requested, defaults))
+            if target == original.counts:
+                selected.extend(pending[index])
+                continue
+            grid = original if data == source else SegmentGrid(om.MFnMesh(data), pending[index])
+            mapping = {}
+            data, patch = grid.rebuild(data, target, triangulate, face_remap=mapping)
+            selected = [new for face in selected for new in mapping[face]] + patch
+            for later in range(index + 1, len(pending)):
+                pending[later] = [new for face in pending[later] for new in mapping[face]]
+        return data, sorted(selected)
 
 
 def weighted_id(ids, cache, values, *, columns=False):
