@@ -78,6 +78,10 @@ def _orphaned_history(root, model_pack_nodes):
     return visited
 
 
+# Maya's sculpt tools leave these behind; native Delete History keeps them.
+SCULPT_COLOR_SETS = ('SculptFreezeColorTemp', 'SculptMaskColorTemp')
+
+
 def clean_history():
     selected = cmds.ls(selection=True, objectsOnly=True, long=True) or []
     selected_shapes = set(cmds.ls(selected, dag=True, noIntermediate=True, long=True,
@@ -87,6 +91,7 @@ def clean_history():
     cleaned_transforms = set()
     proxies = []
     helpers = set()
+    sculpt_sets = {}
     for node in cmds.ls(type='transform',long=True) or []:
         if cmds.referenceQuery(node, isNodeReferenced=True):
             continue
@@ -105,7 +110,13 @@ def clean_history():
             history = set(cmds.listHistory(shape) or [])
             native_history = shape in selected_shapes and cmds.connectionInfo(
                 shape + '.inMesh', isDestination=True)
-            if not (draft_owned or history.intersection(model_pack_nodes) or native_history):
+            if shape in selected_shapes:
+                found = [name for name in cmds.polyColorSet(shape, q=True, allColorSets=True) or []
+                         if name in SCULPT_COLOR_SETS]
+                if found:
+                    sculpt_sets[shape] = found
+            if not (draft_owned or history.intersection(model_pack_nodes) or native_history
+                    or shape in sculpt_sets):
                 continue
             mesh = om.MFnMesh(core.path_for(shape))
             meshes[shape] = mesh.numVertices, mesh.numPolygons
@@ -126,6 +137,9 @@ def clean_history():
     with core.transaction('Clean History'):
         for plug in proxies:
             cmds.deleteAttr(plug)
+        for shape, names in sculpt_sets.items():
+            for name in names:
+                cmds.polyColorSet(shape, delete=True, colorSet=name)
         if meshes or nurbs:
             cmds.delete([*meshes, *nurbs], constructionHistory=True)
         for shape, counts in meshes.items():

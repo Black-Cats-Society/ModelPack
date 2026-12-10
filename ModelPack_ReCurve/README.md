@@ -56,13 +56,13 @@ LP Maker сохраняет рёбра излома High и удаляет ос�
 грани с отклонением выше порога. **Triangulate by HP** разбивает найденные грани
 диагоналями по опорным поверхностям. Триангуляция отменяется одним **Ctrl+Z**.
 
-### ExtrudeX
+### Открытые края в Clone Slide и Offset
 
-Для кнопки **ExtrudeX** скачайте оригинальный комплект Joe Wu 1.01 у автора.
-Скопируйте `extrudeX.py` и папку `plug-ins` из этого комплекта в
-`vendor/extrudeX/` внутри распакованного Model Pack. Структура папки:
-`vendor/extrudeX/extrudeX.py` и `vendor/extrudeX/plug-ins/2027/extrudeX.mll`.
-Модуль должен соответствовать версии Maya.
+Выделите открытые (border) рёбра и тяните в Clone Slide или Offset. Новый край
+растёт по поверхности, перпендикулярно рёбрам и нормалям граней, с одинаковой
+шириной. Острые и узкие вогнутые углы не схлопываются: их вершины ровно
+разводятся вдоль двух линий отступа. Движение влево (отрицательное значение)
+выдавливает край по нормали. Операция отменяется одним Ctrl+Z.
 
 
 ## Floater Fit (Surface Fit 0.1.10)
@@ -846,7 +846,7 @@ With Model Pack open, **G** in its toolbox or a Maya viewport replays the most
 recent completed Model Pack operation on the current selection, without reopening
 the tool. Model Pack also adds completed operations to Maya's Recent Commands
 list. Interactive drawing (Fast Draft,
-Pencil Curve, Floater Pattern, ExtrudeX), live sliders (Auto Merge, Surface Fit)
+Pencil Curve, Floater Pattern), live sliders (Auto Merge, Surface Fit)
 and reference-captured Make Planar pin/perpendicular modes are not replayed by
 G; finish those tools with their own Apply. Bevel and Mirror/Reset operations
 register when their edit panel is committed, not on every preview step.
@@ -932,6 +932,3 @@ Inset can self-intersect at excessive widths; choose a width appropriate to the 
 
 
 
-## ExtrudeX internal contour Inset
-
-Select a closed internal edge contour around a filled, nearly planar region and click ExtrudeX. Offset now creates a new contour inside the original on the same mesh. Drag to change its inset; the original contour stays fixed and the new inner contour becomes selected. The inset stops before an original cap polygon reverses orientation. Shift-drag switches to normal extrusion; Q or another tool finishes the operation as one native Undo step. Open border edges continue to use the supplied ExtrudeX implementation. Internal contours must be closed, unbranched and identify a unique filled side. ExtrudeX uses the original Joe Wu runtime installed separately (see above).

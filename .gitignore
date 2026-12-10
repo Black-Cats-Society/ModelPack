@@ -20,3 +20,9 @@ __pycache__/
 /*.zip
 !/ModelPack_ReCurve/vendor/manifold/**/*.pyd
 /ModelPack_ReCurve/vendor/extrudeX/
+
+# Local scratch and probe folders
+/.dsh_tmp/
+/.impeccable/
+/.lp-probe/
+/.lpmaker_scratch/

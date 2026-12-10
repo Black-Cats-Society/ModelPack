@@ -9,6 +9,7 @@ from PySide6 import QtCore,QtGui,QtWidgets
 from shiboken6 import isValid,wrapInstance
 from slide_for_maya.core import _mesh_fn
 from model_pack_offset_geometry import Contour,CurvedRegion
+from model_pack_border_offset import BorderSession,border_selection
 from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
 
 CONTEXT='modelPackOffsetContext'
@@ -471,7 +472,8 @@ class Host(QtCore.QObject):
     def window(self):
         w=self.window_ref();return w if w is not None and isValid(w) else None
     def start(self):
-        self.session=Session();window=self.window();self.panel=QtWidgets.QWidget(window)
+        border=border_selection();self.border=bool(border)
+        self.session=BorderSession(*border,'Offset') if border else Session();window=self.window();self.panel=QtWidgets.QWidget(window)
         self.panel.setObjectName('modelPackOffsetSettings');layout=QtWidgets.QVBoxLayout(self.panel)
         layout.setContentsMargins(0,5,0,0);layout.setSpacing(6)
         label_width=self.panel.fontMetrics().horizontalAdvance('Offset Variation')+10
@@ -507,7 +509,7 @@ class Host(QtCore.QObject):
         for field in (self.preserve,self.radius):layout.addWidget(field)
         for field in (self.variation,self.subdivisions,self.max_angle):field.valueChanged.connect(lambda *_:self.change(self.amount.value()))
         for field in (self.preserve,self.radius):field.toggled.connect(lambda *_:self.change(self.amount.value()))
-        self.hint=QtWidgets.QLabel('Drag LMB · Negative offset expands outward\nEnter — Apply · Esc — Cancel',self.panel)
+        self.hint=QtWidgets.QLabel(('Drag LMB · Negative offset extrudes along normals' if self.border else 'Drag LMB · Negative offset expands outward')+'\nEnter — Apply · Esc — Cancel',self.panel)
         self.hint.setWordWrap(True);self.hint.setAlignment(QtCore.Qt.AlignCenter);self.hint.setStyleSheet('color:#a4adb7;font-size:10px;')
         layout.addWidget(self.hint);row=QtWidgets.QHBoxLayout()
         self.apply_button=QtWidgets.QPushButton('Apply',self.panel);self.cancel_button=QtWidgets.QPushButton('Cancel',self.panel)
@@ -530,9 +532,10 @@ class Host(QtCore.QObject):
     def change(self,value):
         if self.stopped:return
         try:
-            self.max_angle.setEnabled(self.preserve.isChecked())
-            self.sliders[3].setEnabled(self.preserve.isChecked())
+            self.max_angle.setEnabled(self.preserve.isChecked() and not self.border)
+            self.sliders[3].setEnabled(self.preserve.isChecked() and not self.border)
             self.radius.setEnabled(self.session.radius_available and self.preserve.isChecked() and self.subdivisions.value()==0)
+            for field in (self.variation,self.subdivisions,self.preserve,*self.sliders[1:3]):field.setEnabled(not self.border)
             self.session.configure(self.preserve.isChecked(),self.max_angle.value(),self.variation.value(),self.subdivisions.value(),self.radius.isChecked())
             actual=self.session.update(float(value)/display_scale())*display_scale()
             blocker=QtCore.QSignalBlocker(self.amount);self.amount.setValue(actual);del blocker

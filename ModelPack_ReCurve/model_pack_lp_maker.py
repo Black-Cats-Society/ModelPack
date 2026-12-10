@@ -6,9 +6,13 @@ from maya import cmds
 from model_pack_nonplanar_hp import selected_meshes
 from model_pack_theme import show_cursor_panel
 import model_pack_lp_core as core
+import model_pack_lp_points as lp_points
 
 
 TOOL_KIND = "lp_maker"
+STRICTNESS = "ModelPack_LPStrictness"
+TRIANGULATE = "ModelPack_LPTriangulate"
+DUPLICATE = "ModelPack_LPDuplicate"
 
 
 class Panel(QtWidgets.QGroupBox):
@@ -23,12 +27,52 @@ class Panel(QtWidgets.QGroupBox):
         self.status.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         layout.addWidget(self.status)
 
+        saved = cmds.optionVar(query=STRICTNESS) if cmds.optionVar(exists=STRICTNESS) else None
+        row = QtWidgets.QHBoxLayout()
+        label = QtWidgets.QLabel("Строгость", self)
+        self.strictness = QtWidgets.QSlider(QtCore.Qt.Horizontal, self)
+        self.strictness.setRange(1, 10)
+        self.strictness.setPageStep(1)
+        self.strictness.setValue(saved if isinstance(saved, int) and 1 <= saved <= 10
+                                 else lp_points.DEFAULT_STRICTNESS)
+        value = QtWidgets.QLabel(str(self.strictness.value()), self)
+        value.setMinimumWidth(value.fontMetrics().horizontalAdvance("10"))
+        self.strictness.valueChanged.connect(lambda number: value.setText(str(number)))
+        self.strictness.valueChanged.connect(
+            lambda number: cmds.optionVar(intValue=(STRICTNESS, number)))
+        hint = ("Сколько формы может унести удалённая точка High. Мягче — меньше полигонов, "
+                "строже — сохраняются скругления и мелкие детали.")
+        label.setToolTip(hint)
+        self.strictness.setToolTip(hint)
+        label.setBuddy(self.strictness)
+        row.addWidget(label)
+        row.addWidget(self.strictness, 1)
+        row.addWidget(value)
+        layout.addLayout(row)
+
+        self.triangulate = self._option("Триангулировать n-гоны", TRIANGULATE, False,
+                                        "И проблемные квады: вогнутые или с углом острее 10°. "
+                                        "Непланарные и хорошие квады не меняются.")
+        self.duplicate = self._option("Дублировать меш", DUPLICATE, True,
+                                      "Выкл — Low заменяет выделенный High (Ctrl+Z — вернуть).")
+        layout.addWidget(self.triangulate)
+        layout.addWidget(self.duplicate)
+
         self.apply_button = QtWidgets.QPushButton("Создать Low", self)
         self.apply_button.setProperty("primary", True)
-        self.apply_button.setToolTip("Построить Low и сшить стыкующиеся оболочки. Ctrl+Z — отменить.")
+        self.apply_button.setToolTip("Построить Low и сшить стыкующиеся оболочки. С выделенными "
+                                     "полигонами/рёбрами/вершинами — чистит только участок, "
+                                     "его граница не меняется. Ctrl+Z — отменить.")
         self.apply_button.clicked.connect(self.run)
         self._model_pack_apply = self.apply_button
         layout.addWidget(self.apply_button)
+
+    def _option(self, text, key, default, hint):
+        box = QtWidgets.QCheckBox(text, self)
+        box.setChecked(bool(cmds.optionVar(query=key)) if cmds.optionVar(exists=key) else default)
+        box.setToolTip(hint)
+        box.toggled.connect(lambda on: cmds.optionVar(intValue=(key, int(on))))
+        return box
 
     def run(self):
         try:
@@ -47,16 +91,32 @@ class Panel(QtWidgets.QGroupBox):
             cmds.progressWindow(edit=True, progress=int(fraction * 100), status=label)
 
     def make_lp(self):
-        paths = selected_meshes()
+        selection = cmds.ls(selection=True)
+        region = core.region_faces(selection)
+        paths = None if region else selected_meshes()
         if not cmds.undoInfo(query=True, state=True):
             raise ValueError("Для отмены включите Undo в настройках Maya.")
 
         self.apply_button.setEnabled(False)
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
         cmds.undoInfo(openChunk=True, chunkName="LP Maker")
+        done = False
         try:
-            result = core.make_lp([path.fullPathName() for path in paths], progress=self.progress)
+            # Never an empty chunk, so a failed run can always be undone as one step below.
+            cmds.select(selection, replace=True)
+            if region:
+                result = core.clean_region(*region, strictness=self.strictness.value(),
+                                           triangulate=self.triangulate.isChecked(),
+                                           in_place=not self.duplicate.isChecked(),
+                                           progress=self.progress)
+            else:
+                highs = [path.fullPathName() for path in paths]
+                result = core.make_lp(highs, progress=self.progress,
+                                      strictness=self.strictness.value())
+                result = core.finish_low(highs, result, triangulate=self.triangulate.isChecked(),
+                                         in_place=not self.duplicate.isChecked())
             cmds.select(result["name"], replace=True)
+            done = True
         finally:
             try:
                 if self._progress_open:
@@ -64,13 +124,20 @@ class Panel(QtWidgets.QGroupBox):
             finally:
                 self._progress_open = False
                 cmds.undoInfo(closeChunk=True)
+                # A failed repeat must not leave a no-op step that swallows the next Ctrl+Z.
+                if not done:
+                    cmds.undo()
                 QtWidgets.QApplication.restoreOverrideCursor()
                 self.apply_button.setEnabled(True)
 
         topology = result["topology"]
-        status = (f"High → Low   {result['hp_tris']} → {topology['triangles']} треугольников\n"
-                  f"{topology['vertices']} вершин · {topology['faces']} граней "
+        totals = (f"{topology['vertices']} вершин · {topology['faces']} граней "
                   f"({topology['quads']} quad, {topology['tri_faces']} tri)")
+        if region:
+            self.status.setText(f"Участок: {result['before']} → {result['after']} полигонов\n{totals}")
+            return result
+        status = (f"High → Low   {result['hp_tris']} → {topology['triangles']} треугольников\n"
+                  + totals)
         if result["mode"] == "reference":
             status = "По эталону Example_01\n" + status
         if result["shells"] is not None:

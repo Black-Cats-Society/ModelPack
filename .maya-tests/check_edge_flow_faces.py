@@ -1,4 +1,4 @@
-"""Edge Flow Relax/Space on selected faces: interior grid evens out, border stays."""
+"""Edge Flow Relax/Space on selected faces: interior grid evens out; Space also evens border sides along themselves."""
 import sys, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack_ReCurve'))
@@ -36,6 +36,26 @@ class FaceFlow(unittest.TestCase):
             self.assertAlmostEqual(after[i][0], -2 + c, places=4)
             self.assertAlmostEqual(after[i][2], 2 - r, places=4)
         self.assertEqual(cmds.ls(sl=True, fl=True)[:1], [f'{mesh}.f[0]'])
+
+    def test_space_evens_strip_border_both_ways(self):
+        # 4x2 strip: vertices row-major 5 per row, rows z=1,0,-1.
+        mesh = cmds.polyPlane(w=4, h=2, sx=4, sy=2, ch=False)[0]
+        cmds.move(0.4, 0, 0, f'{mesh}.vtx[1]', f'{mesh}.vtx[12]', r=True)
+        cmds.move(0, 0, 0.3, f'{mesh}.vtx[7]', r=True)
+        cmds.select(f'{mesh}.f[0:7]')
+        self.assertGreater(ef.apply('space'), 0)
+        after = pts(mesh)
+        for i in range(15):
+            r, c = divmod(i, 5)
+            self.assertAlmostEqual(after[i][0], -2 + c, places=4)
+            self.assertAlmostEqual(after[i][2], 1 - r, places=4)
+
+    def test_space_one_face_strip(self):
+        mesh = cmds.polyPlane(w=4, h=1, sx=4, sy=1, ch=False)[0]
+        cmds.move(0.4, 0, 0, f'{mesh}.vtx[1]', r=True)
+        cmds.select(f'{mesh}.f[0:3]')
+        self.assertGreater(ef.apply('space'), 0)
+        self.assertAlmostEqual(pts(mesh)[1][0], -1, places=4)
 
     def test_relax_moves_only_interior_and_undoes(self):
         mesh = self.plane(); before = pts(mesh)

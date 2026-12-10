@@ -699,11 +699,46 @@ def face_lines(fn, faces):
     return lines
 
 
+def face_border_lines(fn, faces):
+    """Sides of the region's border, split at its corners."""
+    polygon=om.MItMeshPolygon(fn.dagPath());edge_count={};vertex_faces={}
+    for face in faces:
+        polygon.setIndex(face)
+        for edge in polygon.getEdges():edge_count[edge]=edge_count.get(edge,0)+1
+        for vertex in polygon.getVertices():vertex_faces[vertex]=vertex_faces.get(vertex,0)+1
+    border_edges=sorted(e for e,n in edge_count.items() if n==1);border={}
+    for edge in border_edges:
+        for vertex in fn.getEdgeVertices(edge):border.setdefault(vertex,[]).append(edge)
+    corners={v for v,edges in border.items() if len(edges)!=2 or vertex_faces[v]!=2}
+    used=set();lines=[]
+    def walk(vertex,edge):
+        line=[vertex]
+        while True:
+            used.add(edge);a,b=fn.getEdgeVertices(edge);vertex=b if a==vertex else a
+            if vertex in corners:return tuple(line+[vertex]),False
+            if vertex==line[0]:return tuple(line),True
+            line.append(vertex);edge=next(e for e in border[vertex] if e!=edge)
+    for corner in sorted(corners):
+        for edge in border[corner]:
+            if edge not in used:lines.append(walk(corner,edge))
+    for edge in border_edges:
+        if edge not in used:lines.append(walk(fn.getEdgeVertices(edge)[0],edge))
+    return lines
+
+
 def face_positions(fn, faces, mode, *, preserve_shape=False):
     """Both grid directions act on the same points and their moves add up.
-    Space repeats until the grid settles; Relax is one step, as for edges."""
-    original=fn.getPoints(om.MSpace.kWorld);points=om.MPointArray(original)
-    lines=face_lines(fn,faces);moved=set()
+    Space repeats until the grid settles; Relax is one step, as for edges.
+    Space first evens each border side along itself, so its corners and silhouette stay."""
+    original=fn.getPoints(om.MSpace.kWorld);points=om.MPointArray(original);moved=set()
+    if mode=='space':
+        for vertices,closed in face_border_lines(fn,faces):
+            for vertex,point in _path_positions(fn,original,vertices,closed,'space').items():
+                points[vertex]=point;moved.add(vertex)
+    try:lines=face_lines(fn,faces)
+    except ValueError:
+        if mode!='space':raise
+        lines=[]  # A one-face-wide strip has only its border to even out.
     for _ in range(1 if mode=='relax' else 50):
         step={}
         for vertices,closed in lines:

@@ -20,12 +20,6 @@ Author website: [im3djoe.com](http://im3djoe.com).
 
 The original source header, author information and usage notes are retained. Model Pack's recognition, UI and integration code are maintained in separate modules.
 
-## ExtrudeX 1.01
-
-ExtrudeX is a separate tool by **Joe Wu**. The Model Pack integration loads an
-original copy obtained by the user. The ExtrudeX script and binaries are
-distributed by the author through his [channel](https://www.youtube.com/@Im3dJoe).
-
 ## Manifold 3.5.1
 
 Model Pack Boolean uses [Manifold](https://github.com/elalish/manifold) for

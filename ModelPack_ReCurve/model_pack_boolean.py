@@ -93,6 +93,10 @@ class Operand:
         self.uv_sets = set(fn.getUVSetNames())
         self._uv_data = {}
         self._normals = {}
+        self.locked = [fn.isNormalLocked(i) for i in range(fn.numNormals)]
+
+    def has_locked_normals(self, face):
+        return any(self.locked) and any(self.locked[i] for i in self.fn.getFaceNormalIds(face))
 
     def face_normals(self, face):
         if face not in self._normals:
@@ -185,6 +189,10 @@ def normal_payload(result, operands):
     payload = []
     for face, (owner, original) in zip(result.mesh.faces, result.sources):
         operand = operands[owner]
+        if not operand.has_locked_normals(original):
+            # Maya locks every normal it is given: leave automatic sources automatic.
+            payload.append(None)
+            continue
         source = operand.mesh.faces[original]
         normals = operand.face_normals(original)
         face_normal = geometry.polygon_normal(result.mesh.points, face)
@@ -200,9 +208,13 @@ def normal_payload(result, operands):
 
 
 def assign_normals(fn, result, payload):
-    faces = [face_id for face_id, face in enumerate(result.mesh.faces) for _ in face]
-    vertices = [vertex for face in result.mesh.faces for vertex in face]
-    normals = [normal for face in payload for normal in face]
+    authored = [(face_id, face, values) for face_id, (face, values)
+                in enumerate(zip(result.mesh.faces, payload)) if values is not None]
+    if not authored:
+        return
+    faces = [face_id for face_id, face, _ in authored for _ in face]
+    vertices = [vertex for _, face, _ in authored for vertex in face]
+    normals = [normal for _, _, values in authored for normal in values]
     # A partial write can change the normal IDs shared by other corners in Maya.
     fn.unlockFaceVertexNormals(faces, vertices)
     fn.setFaceVertexNormals(normals, faces, vertices, om.MSpace.kObject)

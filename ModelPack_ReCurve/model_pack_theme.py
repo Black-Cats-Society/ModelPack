@@ -719,6 +719,11 @@ class _ShortcutRouter(QtCore.QObject):
                             and hasattr(widget, '_last_tool_action')), None)
         if toolbox is None or not toolbox.isVisible():
             return False
+        from maya import cmds
+        latest = (cmds.repeatLast(cl=1) or [''])[0]
+        if (latest != getattr(toolbox, '_repeat_mark', None)
+                and 'model_pack_update_bridge.open_toolbox' not in latest):
+            return False    # A native Maya command is newer: Maya repeats it.
         action = toolbox._last_tool_action()
         if action is None or not toolbox._can_repeat_last():
             # Suppress Maya Repeat Last here: it can replay the shelf launcher.

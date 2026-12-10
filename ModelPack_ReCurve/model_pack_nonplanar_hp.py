@@ -158,9 +158,14 @@ def preserve_shading(topology, original):
             offset = source_offsets[parent]
             for vertex in corners:
                 source_id = source_ids[offset + source_corners.index(vertex)]
+                # Writing a normal locks it: copy only the source's own locks.
+                if not source.isNormalLocked(source_id):
+                    continue
                 normals.append(om.MVector(source_values[source_id]))
                 normal_faces.append(face)
                 normal_vertices.append(vertex)
+    if not normals:
+        return output
     result.setFaceVertexNormals(normals, normal_faces, normal_vertices)
     # Writing face-vertex normals makes Maya harden the affected edges.
     # Restore the flags after the write, without regenerating the normals.

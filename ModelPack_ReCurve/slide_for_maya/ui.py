@@ -18,6 +18,7 @@ from .core import LiveEdit, SlideError, _EPS, _edges_for_pairs, _mesh_fn, _norma
 from .bevel import LiveBevel, analyze_bevel_selection, _use_native_bevel
 from .multiple import LiveMultiple, NativeSlideBevel, _hard_segments, _matching_clone_side, _preserve_hard_edges
 from . import edit_session
+from model_pack_border_offset import BorderSession, border_selection
 
 
 _WINDOW = "slideForMayaWindow"
@@ -299,6 +300,16 @@ def _on_press(bevel=False):
         _STATE = _new_bevel_state(plan, mode)
         _STATE.update(guides=guides, anchor=tuple(anchor[:2]))
         return
+    border = border_selection()
+    if border:
+        try:
+            session = BorderSession(*border, "Clone Slide")
+        except ValueError as exc:
+            cmds.warning(f"Clone Slide: {exc}")
+            return
+        anchor = cmds.draggerContext(context, query=True, anchorPoint=True)
+        _STATE = {"border": session, "anchor": (anchor[0], anchor[1]), "context": context}
+        return
     plans = {}
     errors = []
     for side in (0, 1):
@@ -464,6 +475,17 @@ def _on_drag():
         return
     _STATE["last_drag_point"] = point
     delta = (point[0] - _STATE["anchor"][0], point[1] - _STATE["anchor"][1])
+    if "border" in _STATE:
+        session = _STATE["border"]
+        try:
+            session.update(delta[0] * session.scale * .003)
+        except Exception as exc:
+            session.cancel()
+            _STATE = None
+            cmds.warning(f"Clone Slide: {exc}")
+            return
+        cmds.refresh(force=True, currentView=True)
+        return
     if _STATE.get("bevel"):
         if math.hypot(*delta) >= 2.0 and _STATE["guide_index"] is None:
             _STATE["guide_index"] = _bevel_guide_index(delta, _STATE["guides"])
@@ -715,6 +737,13 @@ def _on_release():
         return
     state = _STATE
     _STATE = None
+    if "border" in state:
+        try:
+            if state["border"].commit():
+                cmds.inViewMessage(amg=f"Clone Slide: {state['border'].amount:.3f}", pos="midCenterTop", fade=True)
+        except Exception as exc:
+            cmds.warning(f"Clone Slide: {exc}")
+        return
     if state["live"] is None and state["multi_amount"] is None:
         return
     try:
@@ -735,6 +764,9 @@ def _on_finalize(clear_selection_click=True,keep_session=False):
     global _STATE, _LAST_SHIFT_CLICK
     if clear_selection_click:
         _LAST_SHIFT_CLICK = None
+    if _STATE is not None and "border" in _STATE:
+        _STATE["border"].cancel()
+        _STATE = None
     if _STATE is not None and _STATE.get("temp") is not None:
         # A native selection tool may already have selected something else
         # before this context receives its finalize callback. Only restore the

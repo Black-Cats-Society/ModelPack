@@ -12,6 +12,7 @@ from maya import cmds
 import maya.api.OpenMaya as om
 
 import model_pack_lp_features as lp_features
+import model_pack_lp_points as lp_points
 import model_pack_lp_quads as lp_quads
 import model_pack_lp_simplify as lp_simplify
 import model_pack_lp_support as lp_support
@@ -52,6 +53,8 @@ BEVEL_ALONG = 0.7
 # A band between faces closer than this (degrees) that turns both ways is a step
 # (a lip, a ledge): it keeps its height unless narrower than BEVEL_TINY of the size.
 STEP_TURN = 20.0
+# A band is a set of support loops when one crease carries this share of its turn.
+SUPPORT_SHARE = 0.75
 BEVEL_TINY = 0.002
 # Points left on straight Low edges go with their cross edges when the Low stays
 # within STRAIGHT_CAP tolerances of the High (about 2% of the size: a bevel that bent
@@ -1094,7 +1097,17 @@ def _feature_quads(points, faces, settings, check, progress, face_labels=None, s
     keep = set(settings["keep"])
     if support:
         progress("Удаление поддерживающих петель", 0.2)
-        regions = _without_support_loops(points, faces, plan["regions"], bands, face_labels, keep)
+        regions, moved = _without_support_loops(points, faces, plan["regions"], bands,
+                                                face_labels, keep)
+        # what is left are chamfers and roundings: they fold as without support loops
+        bands = [[moved[strip] for strip in band] for band in bands
+                 if all(strip in moved for strip in band)]
+        bevel = {vertex: {moved[strip]: axis for strip, axis in held.items() if strip in moved}
+                 for vertex, held in bevel.items()}
+        bevel = {vertex: held for vertex, held in bevel.items() if held}
+        progress("Складывание фасок", 0.4)
+        regions = _folded_bevels(points, {"regions": regions}, triangles, bevel, bands, keep,
+                                 smooth, check, tol)
     else:
         progress("Складывание фасок", 0.2)
         regions = _folded_bevels(points, plan, triangles, bevel, bands, keep, smooth, check, tol)
@@ -1119,6 +1132,87 @@ def _feature_quads(points, faces, settings, check, progress, face_labels=None, s
     return coords, polygons, inserted, joined, labels
 
 
+def _points_quads(points, faces, settings, check, progress, face_labels=None,
+                  strictness=lp_points.DEFAULT_STRICTNESS):
+    """High points deleted one at a time against the High (see model_pack_lp_points),
+    then flat pieces as n-gons cut into quads and triangles on existing points.
+    Same return as _feature_quads."""
+    triangles, source = [], []
+    for index, face in enumerate(faces):
+        for k in range(1, len(face) - 1):
+            triangles.append((face[0], face[k], face[k + 1]))
+            source.append(index)
+    progress("Удаление точек", 0.2)
+    left, stands, features = lp_points.reduce(
+        points, triangles, strictness, features=settings["locked"], keep=settings["keep"],
+        progress=lambda fraction: progress("Удаление точек", 0.2 + 0.35 * fraction))
+    if not left:
+        return None
+    progress("Сборка n-gon", 0.55)
+    plan = lp_features.plan(points, left, holes=True, **{**settings, "locked": frozenset(features)})
+    regions = plan["regions"]
+    progress("Разбиение на квады", 0.6)
+    result = lp_quads.quad_regions(points, [loops for _, loops in regions], max_steiner=0)
+    if result is None:
+        return None
+    coords, polygons, inserted, owners = result
+    labels = ([face_labels[source[stands[regions[owner][0][0]][0]]] for owner in owners]
+              if face_labels else [0] * len(polygons))
+    polygons, labels = pair_triangles(coords, polygons, labels, features,
+                                      lp_points.limits(strictness)[1])
+    return coords, polygons, inserted, [], labels
+
+
+
+
+def pair_triangles(V, polygons, labels, features, max_fold):
+    """Join neighbouring triangles into good quads (curved areas stay triangles after
+    point removal). Never across a feature edge or a label border, never into a concave
+    or sliver quad; a fold up to max_fold degrees is allowed."""
+    V = np.asarray(V, float)
+    features = {(min(e), max(e)) for e in features}
+    owner = {}
+    for index, poly in enumerate(polygons):
+        if len(poly) == 3:
+            for k in range(3):
+                a, b = poly[k], poly[(k + 1) % 3]
+                owner.setdefault((min(a, b), max(a, b)), []).append((index, k))
+    candidates = []
+    for edge, sides in owner.items():
+        if len(sides) != 2 or edge in features:
+            continue
+        (i, k), (j, m) = sides
+        if labels[i] != labels[j]:
+            continue
+        t, u = polygons[i], polygons[j]
+        a, b, c = t[(k + 2) % 3], t[k], t[(k + 1) % 3]   # shared edge b->c in t
+        d = u[(m + 2) % 3]
+        if (u[m], u[(m + 1) % 3]) != (c, b):
+            continue                                      # inconsistent winding
+        loop = (a, b, d, c)
+        corners = V[list(loop)]
+        if bad_quad(corners):
+            continue
+        n1 = np.cross(V[b] - V[a], V[c] - V[a])
+        n2 = np.cross(V[c] - V[d], V[b] - V[d])
+        cos = n1 @ n2 / (np.linalg.norm(n1) * np.linalg.norm(n2) or 1.0)
+        if np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))) > max_fold:
+            continue
+        edges = np.roll(corners, -1, axis=0) - corners
+        lengths = np.linalg.norm(edges, axis=1)
+        cosines = -(np.roll(edges, 1, axis=0) * edges).sum(axis=1) / (np.roll(lengths, 1) * lengths)
+        squareness = float(np.abs(np.degrees(np.arccos(np.clip(cosines, -1, 1))) - 90).sum())
+        candidates.append((squareness, i, j, loop))
+    used, quads = set(), {}
+    for _, i, j, loop in sorted(candidates):
+        if i not in used and j not in used:
+            used.update((i, j))
+            quads[i] = loop
+    keep = [index for index in range(len(polygons)) if index not in used or index in quads]
+    return ([list(quads.get(index, polygons[index])) for index in keep],
+            [labels[index] for index in keep])
+
+
 def _support_corner(intersector, points, creases, normal_a, normal_b):
     """Index of the crease where the smoothed High turns the most: its normal is
     closest to the bisector of the two parent faces."""
@@ -1139,9 +1233,13 @@ def _without_support_loops(points, faces, regions, bands, face_labels, keep=froz
     """Support loops of the cage go away whole: the strips of a band on each side
     of its true corner join the face on that side. The corner is chosen on the
     High smoothed twice (Catmull-Clark); no vertex moves. A removed loop goes up
-    to its ends, like Delete Edge Loop: its last vertices leave the outlines too."""
+    to its ends, like Delete Edge Loop: its last vertices leave the outlines too.
+    A chamfer or a rounding is not a support loop and stays.
+
+    Returns (regions, {old index: new index} of the regions left as they were)."""
+    same = {index: index for index in range(len(regions))}
     if not bands:
-        return regions
+        return regions, same
     areas = lp_features.face_areas(points, faces)
     normals = lp_features.face_normals(points, faces)
 
@@ -1165,7 +1263,7 @@ def _without_support_loops(points, faces, regions, bands, face_labels, keep=froz
         intersector.create(smooth_data)
     except RuntimeError:
         # a cage Maya cannot smooth keeps its support loops
-        return regions
+        return regions, same
 
     parent = list(range(len(regions)))
 
@@ -1181,6 +1279,12 @@ def _without_support_loops(points, faces, regions, bands, face_labels, keep=froz
         if sides is None:
             continue
         a, b, strips, creases = sides
+        chain = [normal_of(region) for region in (a, *strips, b)]
+        turns = [np.arccos(np.clip(n @ m, -1.0, 1.0)) for n, m in zip(chain, chain[1:])]
+        # support loops lie in the planes of their faces and leave the turn to one
+        # crease; a chamfer or a rounding shares it out between its creases
+        if max(turns) < SUPPORT_SHARE * sum(turns):
+            continue
         k = _support_corner(intersector, points, creases, normal_of(a), normal_of(b))
         groups = ([a, *strips[:k]], [b, *strips[k:]])
         # a merge never crosses a material border
@@ -1204,7 +1308,10 @@ def _without_support_loops(points, faces, regions, bands, face_labels, keep=froz
                   if lp_support.merge_regions(points, faces, regions, [group]) is not None]
         merged = lp_support.merge_regions(points, faces, regions, groups)
     if merged is None:
-        return regions
+        return regions, same
+    used = set().union(*groups)
+    moved = {index: len(groups) + order for order, index in
+             enumerate(index for index in range(len(regions)) if index not in used)}
     # A loop end is taken off the one border it lies on; where three outlines meet,
     # taking it off all of them would leave a hole between them.
     outlines = Counter(vertex for _, loops in merged for loop in loops for vertex in loop)
@@ -1215,7 +1322,7 @@ def _without_support_loops(points, faces, regions, bands, face_labels, keep=froz
             if sum(vertex not in ends for vertex in loop) < 3:
                 ends -= set(loop)
     return [(members, [[vertex for vertex in loop if vertex not in ends] for loop in loops])
-            for members, loops in merged]
+            for members, loops in merged], moved
 
 
 def _folded_bevels(points, plan, triangles, bevel, bands, keep, smooth, check, tol):
@@ -1351,14 +1458,16 @@ def _bevel_strips(points, faces, regions, width, tiny=0.0):
     return strips, found
 
 
-def _feature_cleanup(path, materials, name, check, progress):
-    """Keep the High's feature edges, delete the rest, split n-gons into clean quads.
-    Without its support loops when that passes the shape check, else as in 0.1.181."""
-    return (_feature_low(path, materials, name, check, progress, support=True)
+def _feature_cleanup(path, materials, name, check, progress, strictness=lp_points.DEFAULT_STRICTNESS):
+    """High points deleted one at a time while the shape holds; when that fails the
+    shape check, the High's feature edges kept and the rest deleted (without its
+    support loops, else as in 0.1.181)."""
+    return (_feature_low(path, materials, name, check, progress, support=True, strictness=strictness)
+            or _feature_low(path, materials, name, check, progress, support=True)
             or _feature_low(path, materials, name, check, progress, support=False))
 
 
-def _feature_low(path, materials, name, check, progress, support):
+def _feature_low(path, materials, name, check, progress, support, strictness=None):
     source = om.MFnMesh(path)
     # Vertex colours of the High (polypaint, bake ids) do not shape the Low and are
     # not carried over: clean topology matters more than a colour set.
@@ -1370,8 +1479,10 @@ def _feature_low(path, materials, name, check, progress, support):
                     locked=frozenset(locked), keep=frozenset(keep))
     shaders, face_shaders = materials
     labelled = len(shaders) > 1 and face_shaders
-    polygons = _feature_quads(points, faces, settings, check, progress,
-                              list(face_shaders) if labelled else None, support=support)
+    labels_in = list(face_shaders) if labelled else None
+    polygons = (_feature_quads(points, faces, settings, check, progress, labels_in, support=support)
+                if strictness is None else
+                _points_quads(points, faces, settings, check, progress, labels_in, strictness))
     labels = None
     if polygons is not None:
         coords_all, polygons, inserted, joined, labels = polygons
@@ -1427,7 +1538,7 @@ def _feature_low(path, materials, name, check, progress, support):
             cmds.delete(target)
 
 
-def _automatic_mesh(path, materials, name, progress):
+def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAULT_STRICTNESS):
     """Keep feature edges and delete the rest; reduce against the surface as a fallback."""
     original_triangles = cmds.polyEvaluate(path.fullPathName(), triangle=True)
     check = _ShapeCheck(path)
@@ -1439,7 +1550,7 @@ def _automatic_mesh(path, materials, name, progress):
     # with the fewest vertices wins and the others are deleted.
     candidates = []
     for stage in (lambda n: _round_shell(path, materials, n, check, original_triangles, progress),
-                  lambda n: _feature_cleanup(path, materials, n, check, progress)):
+                  lambda n: _feature_cleanup(path, materials, n, check, progress, strictness)):
         result = stage(name + "_candidate%d" % len(candidates))
         if result:
             candidates.append(result)
@@ -1555,12 +1666,12 @@ def _split_shells(paths):
         raise
 
 
-def _single_low(path, name, progress, keep_copy=False):
+def _single_low(path, name, progress, keep_copy=False, strictness=lp_points.DEFAULT_STRICTNESS):
     """Low of one connected shell, with its shading restored from that shell.
 
     keep_copy: a shell that cannot be reduced is kept as it is."""
     materials = _materials(om.MFnMesh(path), path.instanceNumber())
-    result = _automatic_mesh(path, materials, name, progress)
+    result = _automatic_mesh(path, materials, name, progress, strictness)
     if result is None:
         if not keep_copy:
             raise ValueError("Не удалось сократить сетку в пределах допуска по форме.")
@@ -1574,7 +1685,7 @@ def _single_low(path, name, progress, keep_copy=False):
     return target, shape
 
 
-def _combined_low(paths, name, progress):
+def _combined_low(paths, name, progress, strictness=lp_points.DEFAULT_STRICTNESS):
     """One Low for several shells: each shell is reduced on its own and the pieces
     are combined without merging. Built with undo paused; returns a temporary mesh."""
     shells, temporary = _split_shells(paths)
@@ -1583,7 +1694,8 @@ def _combined_low(paths, name, progress):
         for number, shell in enumerate(shells):
             def shell_progress(label, fraction, number=number):
                 progress(f"{label} ({number + 1}/{len(shells)})", (number + fraction) / len(shells))
-            lows.append(_single_low(shell, f"{name}_part{number}", shell_progress, keep_copy=True))
+            lows.append(_single_low(shell, f"{name}_part{number}", shell_progress, keep_copy=True,
+                                    strictness=strictness))
         united = cmds.polyUnite([low[0] for low in lows], constructionHistory=False,
                                 mergeUVSets=1, name=name + "_combined")[0]
         return cmds.ls(united, long=True)[0], len(shells)
@@ -1594,8 +1706,218 @@ def _combined_low(paths, name, progress):
             cmds.delete(leftovers)
 
 
-def make_lp(hp, progress=None):
+QUAD_CORNER = 10.0    # a quad corner sharper than this (or flatter than 180 minus it)
+
+
+def _convex(corners):
+    p = np.asarray(corners, dtype=float)
+    edges = np.roll(p, -1, axis=0) - p
+    turns = np.cross(np.roll(edges, 1, axis=0), edges)
+    normal = turns.sum(axis=0)
+    return bool(np.linalg.norm(normal)) and bool((turns @ normal > 0).all())
+
+
+def bad_quad(corners):
+    """A concave or nearly degenerate quad (non-planar ones have their own tool)."""
+    p = np.asarray(corners, dtype=float)
+    edges = np.roll(p, -1, axis=0) - p
+    if not _convex(p):
+        return True
+    lengths = np.linalg.norm(edges, axis=1)
+    if not lengths.all():
+        return True
+    cosines = -(np.roll(edges, 1, axis=0) * edges).sum(axis=1) / (np.roll(lengths, 1) * lengths)
+    angles = np.degrees(np.arccos(np.clip(cosines, -1.0, 1.0)))
+    return bool(((angles < QUAD_CORNER) | (angles > 180.0 - QUAD_CORNER)).any())
+
+
+def finish_low(hp, result, triangulate=False, in_place=False):
+    """Optionally triangulate the Low's n-gons and bad quads and move it into the first High's transform,
+    deleting the selected High shapes (one undoable step with the caller's chunk)."""
+    target = result["name"]
+    if triangulate:
+        fn = om.MFnMesh(dag_path(target))
+        shape = dag_path(target).fullPathName()
+        points = _points(fn)
+        ngons = [f"{shape}.f[{face}]" for face, loop in enumerate(_faces(fn))
+                 if len(loop) > 4 or (len(loop) == 4 and bad_quad(points[list(loop)]))]
+        if ngons:
+            cmds.polyTriangulate(ngons)
+            cmds.delete(target, constructionHistory=True)
+    if in_place:
+        highs = [dag_path(node) for node in ([hp] if isinstance(hp, str) else hp)]
+        home = om.MFnDagNode(highs[0].transform()).fullPathName()
+        name = highs[0].partialPathName().rsplit("|", 1)[-1]
+        target = cmds.parent(target, home)[0]
+        target = cmds.ls(target, long=True)[0]
+        # Bake the Low transform into its points so the shape can sit under home.
+        cmds.makeIdentity(target, apply=True, translate=True, rotate=True, scale=True,
+                          normal=0, preserveNormals=True)
+        owners = {om.MFnDagNode(path.transform()).fullPathName() for path in highs}
+        cmds.delete([path.fullPathName() for path in highs])
+        cmds.parent(dag_path(target).fullPathName(), home, shape=True, relative=True)
+        cmds.delete(target)
+        for owner in owners - {home}:
+            if cmds.objExists(owner) and not cmds.listRelatives(owner, children=True):
+                cmds.delete(owner)
+        cmds.rename(dag_path(home).fullPathName(), name)
+        target = home
+    shape = dag_path(target).fullPathName()
+    return dict(result, name=target, mesh=shape, topology=_topology(shape))
+
+
+def region_faces(selection):
+    """(mesh shape, face ids) of the selected vertices, edges or faces; None for objects.
+
+    A face counts only when all its vertices (edges) are selected, so a region never grows."""
+    # vertices, edges, faces, UVs, vertex-faces
+    components = cmds.filterExpand(selection, selectionMask=(31, 32, 34, 35, 70), expand=False) or []
+    if not components:
+        return None
+    shapes = {dag_path(component.split(".", 1)[0]).fullPathName() for component in components}
+    if len(shapes) != 1:
+        raise ValueError("Выделите участок одного меша.")
+    faces = cmds.ls(cmds.polyListComponentConversion(components, toFace=True, internal=True) or [],
+                    flatten=True)
+    if not faces:
+        raise ValueError("Выделите полигоны участка целиком.")
+    return shapes.pop(), sorted(int(face.rsplit("[", 1)[1][:-1]) for face in faces)
+
+
+def _restore_seam_smoothing(united, source, seam, rest_id):
+    """Give each seam edge of the stitched mesh the smoothing it had in the source."""
+    soft, hard = [], []
+    target = om.MFnMesh(dag_path(united))
+    lookup = {}
+    for edge in range(target.numEdges):
+        lookup[frozenset(target.getEdgeVertices(edge))] = edge
+    for edge in range(source.numEdges):
+        a, b = source.getEdgeVertices(edge)
+        if a not in seam or b not in seam:
+            continue
+        ends = frozenset((rest_id[a], rest_id[b]))
+        if ends in lookup:
+            (soft if source.isEdgeSmooth(edge) else hard).append(f"{united}.e[{lookup[ends]}]")
+    for edges, angle in ((soft, 180), (hard, 0)):
+        if edges:
+            cmds.polySoftEdge(edges, angle=angle, constructionHistory=False)
+
+
+def clean_region(shape, faces, strictness=lp_points.DEFAULT_STRICTNESS, triangulate=False,
+                 in_place=True, progress=None):
+    """Delete points inside a face region of one mesh; its border and the rest stay as they are.
+
+    The region is cut out, reduced with its border points kept, and stitched back in."""
+    if progress is None:
+        def progress(_label, _fraction):
+            pass
+    path = dag_path(shape)
+    shape = path.fullPathName()
+    transform = om.MFnDagNode(path.transform()).fullPathName()
+    fn = om.MFnMesh(path)
+    points, all_faces = _points(fn), _faces(fn)
+    region = sorted(set(faces))
+    inside = set(region)
+    materials = _materials(fn, path.instanceNumber())
+    shaders, face_shaders = materials
+
+    used = sorted({v for index in region for v in all_faces[index]})
+    local = {vertex: i for i, vertex in enumerate(used)}
+    outside = {v for index, face in enumerate(all_faces) if index not in inside for v in face}
+    seam = [vertex for vertex in used if vertex in outside]
+    locked, keep = _locked_pairs(path, materials)
+    locked = {tuple(sorted((local[a], local[b]))) for a, b in locked if a in local and b in local}
+    keep = {local[v] for v in keep if v in local} | {local[v] for v in seam}
+    diagonal = float(np.linalg.norm(np.ptp(points, axis=0)))
+    settings = dict(angle=FEATURE_ANGLE, crease_angle=FEATURE_CREASE,
+                    flat_tol=diagonal * FEATURE_FLAT, straight_angle=FEATURE_ANGLE,
+                    locked=frozenset(locked), keep=frozenset(keep))
+    labelled = len(shaders) > 1 and face_shaders
+    reduced = _points_quads(points[used], [tuple(local[v] for v in all_faces[index]) for index in region],
+                            settings, None, progress,
+                            [face_shaders[index] for index in region] if labelled else None, strictness)
+    if reduced is None:
+        raise ValueError("Не удалось сократить участок.")
+    coords, polygons, _inserted, _joined, labels = reduced
+    left = sorted({vertex for face in polygons for vertex in face})
+    if len(left) >= len(used):
+        raise ValueError("Не удалось сократить участок.")
+    if not {local[v] for v in seam} <= set(left):
+        raise RuntimeError("LP Maker сдвинул границу участка.")
+    index = {vertex: i for i, vertex in enumerate(left)}
+    coords = np.asarray(coords)[left]
+    polygons = [tuple(index[v] for v in face) for face in polygons]
+    normals = lp_features.face_normals(coords, polygons)
+    # A border edge (one face) reads as 180 degrees; the seam gets its own smoothing back below.
+    hard = {pair for pair, incident in lp_features.edge_table(polygons).items()
+            if len(incident) == 2 and lp_features.dihedral(normals, incident) > FEATURE_HARD}
+    hard |= {tuple(sorted((index[a], index[b]))) for a, b in locked if a in index and b in index}
+
+    progress("Вшивание участка", 0.8)
+    name = om.MFnDagNode(path.transform()).name()
+    piece = holed = united = None
+    try:
+        piece, piece_shape = _rebuild_untextured_mesh(
+            path, (shaders, labels if labelled else []), name + "_region", coords, polygons, hard,
+            _rebuilt_uv_sets(fn))
+        if triangulate:
+            finish_low(shape, dict(name=piece), triangulate=True)
+        after = om.MFnMesh(dag_path(piece)).numPolygons
+        if len(region) == len(all_faces):
+            united = piece
+        else:
+            holed = cmds.duplicate(transform, returnRootsOnly=True, name=name + "_rest")[0]
+            holed = cmds.ls(holed, long=True)[0]
+            holed_shape = dag_path(holed).fullPathName()
+            extra = [child for child in cmds.listRelatives(holed, children=True, fullPath=True) or []
+                     if child != holed_shape]
+            if extra:
+                cmds.delete(extra)
+            cmds.delete([f"{holed_shape}.f[{i}]" for i in region])
+            # Deleting faces drops the region-only points and keeps the rest in order, so the
+            # seam is matched by id: coincident points of other shells are never welded.
+            survivors = sorted(set(range(len(points))) - (set(used) - outside))
+            rest_id = {vertex: i for i, vertex in enumerate(survivors)}
+            count = om.MFnMesh(dag_path(holed)).numVertices
+            if count != len(survivors):
+                raise RuntimeError("Не удалось сшить участок с остальной сеткой.")
+            united = cmds.polyUnite([holed, piece], constructionHistory=False, mergeUVSets=1,
+                                    name=name + "_united")[0]
+            united = cmds.ls(united, long=True)[0]
+            pairs = []
+            for vertex in seam:
+                pairs += [f"{united}.vtx[{rest_id[vertex]}]",
+                          f"{united}.vtx[{count + index[local[vertex]]}]"]
+            before = cmds.polyEvaluate(united, vertex=True)
+            if pairs:
+                cmds.polyMergeVertex(pairs, distance=max(diagonal, 1.0) * 1e-6,
+                                     constructionHistory=False)
+            if cmds.polyEvaluate(united, vertex=True) != before - len(seam):
+                # shortcut: seam points sharing one position (coincident rims) are refused, not split
+                raise RuntimeError("Не удалось сшить участок с остальной сеткой.")
+            _restore_seam_smoothing(united, fn, set(seam), rest_id)
+        if in_place:
+            result = finish_low(shape, dict(name=united), in_place=True)
+        else:
+            parents = cmds.listRelatives(transform, parent=True, fullPath=True) or []
+            target = cmds.rename(united, name + "_LP")
+            if parents:
+                target = cmds.parent(target, parents[0])[0]
+            target = cmds.ls(target, long=True)[0]
+            result = dict(name=target, mesh=dag_path(target).fullPathName(),
+                          topology=_topology(dag_path(target).fullPathName()))
+        united = None
+        return dict(result, before=len(region), after=after)
+    finally:
+        leftovers = [node for node in (united, holed, piece) if node and cmds.objExists(node)]
+        if leftovers:
+            cmds.delete(leftovers)
+
+
+def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS):
     """Build an independent Low mesh and report its topology.
+
+    strictness 1 (loose) .. 10 (strict): how much shape a deleted High point may take.
 
     Every shell (a separate selected mesh or an unconnected part of a combined one)
     gets its own Low; the pieces are combined into one mesh without merging."""
@@ -1628,7 +1950,7 @@ def make_lp(hp, progress=None):
                     topology=_topology(shape), shells=None, join_warning=None)
 
     if len(paths) == 1 and len(_shell_faces(fn)) == 1:
-        target, shape = _single_low(path, name, progress)
+        target, shape = _single_low(path, name, progress, strictness=strictness)
         return dict(name=target, mesh=shape, mode="automatic", hp_tris=source_tris,
                     topology=_topology(shape), shells=None, join_warning=None)
 
@@ -1639,7 +1961,7 @@ def make_lp(hp, progress=None):
     try:
         if recording:
             cmds.undoInfo(stateWithoutFlush=False)
-        united, count = _combined_low(paths, name, progress)
+        united, count = _combined_low(paths, name, progress, strictness)
     finally:
         if recording:
             cmds.undoInfo(stateWithoutFlush=True)

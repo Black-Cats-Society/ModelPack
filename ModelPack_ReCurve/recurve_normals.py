@@ -13,6 +13,15 @@ def matching_corner(fn, source_points, points, vertex, face, a, b, weight):
     return corner
 
 
+def edge_flags(out):
+    return [out.isEdgeSmooth(edge) for edge in range(out.numEdges)]
+
+
+def restore_edge_flags(out, smooth):
+    """Writing face-vertex normals makes Maya harden the edges they touch."""
+    out.setEdgeSmoothings(list(range(out.numEdges)), smooth)
+
+
 class NormalTransfer:
     def __init__(self, fn, points):
         self.fn = fn
@@ -43,7 +52,9 @@ class NormalTransfer:
         # setFaceVertexNormals itself locks the specified normals in Maya.
         # Never pass automatic normals to it, even just to copy their values.
         if self.normals:
+            smooth = edge_flags(out)
             out.setFaceVertexNormals(self.normals, self.faces, self.vertices)
+            restore_edge_flags(out, smooth)
 
 
 def transfer_bulk(fn, out, points, pieces, outcounts, outconnections, splice, ints):
@@ -78,9 +89,11 @@ def transfer_bulk(fn, out, points, pieces, outcounts, outconnections, splice, in
                          dtype=np.float32, count=len(source)*3).reshape(-1, 3)
     required = values[ids[selected]]
     faces = np.repeat(np.arange(len(outcounts), dtype=np.int32), outcounts)
+    smooth = edge_flags(out)
     if len(selected) < 50000:
         out.setFaceVertexNormals(om.MVectorArray(required), faces[selected].tolist(),
                                  outconnections[selected].tolist())
+        restore_edge_flags(out, smooth)
         return
     # Avoid millions of Python vectors for densely locked imported meshes.
     # setNormals locks its entire array; immediately restore the corner mask
@@ -99,3 +112,4 @@ def transfer_bulk(fn, out, points, pieces, outcounts, outconnections, splice, in
     free = np.flatnonzero(~keep)
     if len(free):
         out.unlockFaceVertexNormals(faces[free].tolist(), outconnections[free].tolist())
+    restore_edge_flags(out, smooth)

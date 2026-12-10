@@ -247,14 +247,38 @@ def build_cap(points, contour, surface):
     raise ValueError("Не удалось построить временную заглушку без пересечений.")
 
 
-def solid(md, mesh, points, owner, origins, untouched, cap_open, *, cap_builder=None):
+def slab(points, source, boundary, depth):
+    """Back copy and rim walls that turn an open sheet into a thin solid behind its normals."""
+    count = len(points)
+    normals = np.zeros_like(points)
+    for face in source:
+        relative = points[list(face)] - points[face[0]]
+        normal = np.cross(relative, np.roll(relative, -1, axis=0)).sum(axis=0)
+        normals[list(face)] += normal
+    used = sorted({i for face in source for i in face})
+    length = np.linalg.norm(normals[used], axis=1)
+    if np.any(length <= 1e-12):
+        raise ValueError("Не удалось определить сторону открытого листа.")
+    back = points.copy()
+    back[used] -= normals[used] / length[:, None] * depth
+    triangles = [tuple(i + count for i in piece[::-1])
+                 for face in source for piece in triangulate(points, face)]
+    walls = [piece for a, b in boundary
+             for piece in ((b, a, a + count), (b, a + count, b + count))]
+    return np.concatenate((points, back)), triangles, walls
+
+
+def solid(md, mesh, points, owner, origins, untouched, cap_open, *, cap_builder=None, sheet=0.0):
     source = [tuple(face) for face in mesh.faces]
     if not source or any(i < 0 or i >= len(points) for face in source for i in face):
         raise ValueError("Сетка пуста или содержит недопустимый индекс вершины.")
     boundary = border(source)
-    if boundary and not cap_open:
+    if boundary and not (cap_open or sheet):
         raise ValueError(f"Открытая сетка ({len(boundary)} граничных рёбер).")
-    caps = [loop[::-1] for loop in loops(boundary)]
+    back = walls = []
+    if boundary and sheet:
+        points, back, walls = slab(points, source, boundary, sheet)
+    caps = [] if back else [loop[::-1] for loop in loops(boundary)]
     triangles, labels = [], []
     cap_areas = {}
     for index, face in enumerate(source + caps):
@@ -280,12 +304,18 @@ def solid(md, mesh, points, owner, origins, untouched, cap_open, *, cap_builder=
                 cap_areas[tag] = cap_areas.get(tag, 0) + area
         elif not single_plane:
             untouched.append((tuple(range(first_label, len(origins))), points[list(face)]))
+    # Index -1 marks the slab back, -2 its rim walls: a wall may trim the other sheet, the back may not.
+    for index, pieces in ((-1, back), (-2, walls)):
+        if pieces:
+            origins.append((owner, True, index))
+            triangles += pieces
+            labels += [len(origins) - 1] * len(pieces)
     coords = points[np.array(triangles)]
     normal = np.cross(coords[:, 1] - coords[:, 0], coords[:, 2] - coords[:, 0])
     if np.any(np.linalg.norm(normal, axis=1) == 0):
         raise ValueError("В сетке есть треугольник нулевой площади.")
     signed = float(np.einsum("ij,ij->", coords[:, 0], normal) / 6)
-    if signed < 0:
+    if signed < 0 and not back:
         triangles = [face[::-1] for face in triangles]
         boundary = [(b, a) for a, b in boundary]
     surface = md.Mesh64(
@@ -462,18 +492,24 @@ def seam_arcs(points, faces, labels, origins):
             walls[second[0]][linked[0][:2]] = second[2]
 
     for owner, directed in walls.items():
-        try:
-            rings = loops(list(directed))
-        except ValueError:
+        chains = seam_chains(directed)
+        if chains is None:
             continue
-        for ring in rings:
+        for ring, closed in chains:
             if any(cutter_neighbors[vert] != {0, owner} for vert in ring):
                 continue
-            sides = [directed[edge] for edge in edges(ring)]
-            corners = [i for i, side in enumerate(sides) if side != sides[i - 1]]
-            if len(corners) < 3:
-                continue
-            for start, end in zip(corners, corners[1:] + [corners[0] + len(ring)]):
+            if closed:
+                sides = [directed[edge] for edge in edges(ring)]
+                corners = [i for i, side in enumerate(sides) if side != sides[i - 1]]
+                if len(corners) < 3:
+                    continue
+                spans = zip(corners, corners[1:] + [corners[0] + len(ring)])
+            else:
+                # Seam between open sheets: its ends are corners too.
+                sides = [directed[edge] for edge in zip(ring, ring[1:])]
+                corners = [0] + [i for i in range(1, len(sides)) if sides[i] != sides[i - 1]] + [len(ring) - 1]
+                spans = zip(corners, corners[1:])
+            for start, end in spans:
                 if end - start < 2:
                     continue
                 arc = (ring + ring)[start:end + 1]
@@ -487,6 +523,24 @@ def seam_arcs(points, faces, labels, origins):
                 bow = np.linalg.norm(relative - along[:, None] * chord, axis=1).max()
                 if bow <= 0.09 * np.sqrt(length_squared) and min(np.diff(along)) > -1e-8:
                     yield arc, int(np.count_nonzero(along[1:-1] < 0.5))
+
+
+def seam_chains(directed):
+    """Split directed seam edges into closed rings and open chains; None if the seam branches."""
+    following = dict(list(directed))
+    if len(following) != len(directed) or len(set(following.values())) != len(following):
+        return None
+    chains = []
+    for start in set(following) - set(following.values()):
+        chain = [start]
+        while chain[-1] in following:
+            chain.append(following.pop(chain[-1]))
+        chains.append((tuple(chain), False))
+    try:
+        chains.extend((ring, True) for ring in loops(list(following.items())))
+    except ValueError:
+        return None
+    return chains
 
 
 def polygon_normal(points, face):
@@ -631,12 +685,13 @@ def stitch_short_spokes(points, faces, labels, origins, corners, open_edges):
     return faces, labels
 
 
-def stitch_is_clear(points, faces, corners):
+def stitch_conflict(points, faces, corners):
+    """Vertices of triangles that cross after stitching; [] when the surface is clear."""
     nearby, unchanged = [], []
     for face in faces:
         (nearby if corners.intersection(face) else unchanged).append(face)
     if not nearby:
-        return True
+        return []
     local = points[list({i for face in nearby for i in face})]
     low, high = local.min(axis=0), local.max(axis=0)
     surface = []
@@ -649,41 +704,63 @@ def stitch_is_clear(points, faces, corners):
         for face in nearby:
             surface.extend(triangulate(points, face))
     except ValueError:
-        return False
-    return not surface_conflict(points, surface, start)
+        return list(corners)
+    return [i for triangle in surface_conflict(points, surface, start) for i in triangle]
+
+
+def stitch_is_clear(points, faces, corners):
+    return not stitch_conflict(points, faces, corners)
 
 
 def stitch_seams(points, faces, labels, origins):
     open_edges = set(border(faces))
     boundary_vertices = {vertex for pair in open_edges for vertex in pair}
     arcs = [(arc, split) for arc, split in seam_arcs(points, faces, labels, origins)
-            if not boundary_vertices.intersection(arc)]
-    redirects = {i: arc[0] if j < split else arc[-1]
-                 for arc, split in arcs for j, i in enumerate(arc[1:-1])}
-    if not redirects:
+            if not boundary_vertices.intersection(arc[1:-1])]
+    pieces = [{i: arc[0] if j < split else arc[-1] for j, i in enumerate(arc[1:-1])}
+              for arc, split in arcs]
+    if not pieces:
         return faces, labels
-    candidate = contract_arcs(points, faces, labels, redirects, open_edges)
-    if candidate is None:
-        redirects = {}
+    if contract_arcs(points, faces, labels, merged(pieces), open_edges) is None:
+        pieces, redirects = [], {}
         for arc, split in arcs:
             # Keep every split monotonic around the ring. Prefer the nearest corner.
             for cut in sorted(range(len(arc) - 1), key=lambda i: abs(i - split)):
-                combined = redirects | {i: arc[0] if j < cut else arc[-1]
-                                        for j, i in enumerate(arc[1:-1])}
-                checked = contract_arcs(points, faces, labels, combined, open_edges)
-                if checked is not None:
-                    redirects, candidate = combined, checked
+                piece = {i: arc[0] if j < cut else arc[-1] for j, i in enumerate(arc[1:-1])}
+                if contract_arcs(points, faces, labels, redirects | piece, open_edges) is not None:
+                    pieces.append(piece)
+                    redirects |= piece
                     break
-    if candidate is None:
-        return faces, labels
-    corners = set(redirects.values())
-    stitched = stitch_short_spokes(points, *candidate, origins, corners, open_edges)
-    recovered = recover_stitched_faces(points, *stitched, origins, corners)
-    if stitch_is_clear(points, recovered[0], corners):
-        return recovered
-    if stitch_is_clear(points, candidate[0], corners):
-        return candidate
+    # One bad arc (e.g. a notch at an open sheet end) must not cancel the rest: drop the arcs it touches.
+    while pieces:
+        redirects = merged(pieces)
+        candidate = contract_arcs(points, faces, labels, redirects, open_edges)
+        if candidate is None:
+            return faces, labels
+        corners = set(redirects.values())
+        stitched = stitch_short_spokes(points, *candidate, origins, corners, open_edges)
+        recovered = recover_stitched_faces(points, *stitched, origins, corners)
+        if stitch_is_clear(points, recovered[0], corners):
+            return recovered
+        touched = set(stitch_conflict(points, candidate[0], corners))
+        if not touched:
+            return candidate
+        culprits = [piece for piece in pieces if touched.intersection(piece) or touched.intersection(piece.values())]
+        if not culprits:
+            return faces, labels
+        for culprit in culprits:
+            rest = [piece for piece in pieces if piece is not culprit]
+            checked = contract_arcs(points, faces, labels, merged(rest), open_edges) if rest else None
+            if checked is not None and stitch_is_clear(points, checked[0], set(merged(rest).values())):
+                pieces = rest
+                break
+        else:
+            pieces = [piece for piece in pieces if piece not in culprits]
     return faces, labels
+
+
+def merged(pieces):
+    return {key: value for piece in pieces for key, value in piece.items()}
 
 
 def seam_edges(links, labels, origins):
@@ -827,10 +904,56 @@ def support_narrow_strips(points, faces, labels, origins):
     return points, faces, labels
 
 
+def check_trimmed_boundary(expected, actual, points, walls):
+    """A sheet border edge must lie on an original rim or where another sheet's rim wall trimmed it."""
+    for a, b in actual:
+        x, y = points[a], points[b]
+        if edge_key(a, b) not in walls and not any(edge_on_segment(x, y, c, d) for c, d in expected):
+            raise ValueError("Открытые листы не удалось сшить: заглушка задела поверхность.")
+
+
+def edge_on_segment(x, y, c, d):
+    direction = d - c
+    length = float(direction @ direction)
+    if length == 0:
+        return False
+    tolerance = 1e-9 * max(1.0, np.sqrt(length))
+    for point in (x, y):
+        t = float((point - c) @ direction) / length
+        if t < -1e-9 or t > 1 + 1e-9 or np.linalg.norm(c + t * direction - point) > tolerance:
+            return False
+    return True
+
+
+# Union of open sheets: each sheet becomes a temporary slab behind its normals; try thin to thick.
+SHEET_DEPTHS = (0.01, 0.03, 0.08)
+
+
 def boolean(operation, meshes, *, cap_open_base=False):
     """Evaluate A union B ... or A minus the union of B ... in scene coordinates."""
     if operation not in ("union", "difference") or len(meshes) < 2:
         raise ValueError("Выберите Union или Difference и минимум два объекта.")
+    open_cutters = cap_open_base and any(border(mesh.faces) for mesh in meshes[1:])
+    if not (cap_open_base and operation == "union"):
+        return evaluate(operation, meshes, cap_open_base, 0.0)
+    if not open_cutters:
+        try:
+            return evaluate(operation, meshes, True, 0.0)
+        except ValueError as error:
+            if not border(meshes[0].faces):
+                raise
+            failure = error
+    else:
+        failure = None
+    for depth in SHEET_DEPTHS:
+        try:
+            return evaluate(operation, meshes, False, depth)
+        except ValueError as error:
+            failure = failure or error
+    raise failure
+
+
+def evaluate(operation, meshes, cap_open_base, sheet):
     md = load_kernel()
     positions = [np.asarray(mesh.points, dtype=np.float64) for mesh in meshes]
     if any(p.ndim != 2 or p.shape[1] != 3 or not len(p) or not np.isfinite(p).all()
@@ -848,7 +971,7 @@ def boolean(operation, meshes, *, cap_open_base=False):
         points = (coords - origin) / scale
         try:
             body, boundary, cap_areas = solid(md, mesh, points, owner, origins, untouched,
-                                              cap_open_base and owner == 0)
+                                              cap_open_base and owner == 0, sheet=sheet)
         except ValueError as error:
             raise ValueError(f"{mesh.name} — {error}") from error
         solids.append(body)
@@ -872,12 +995,18 @@ def boolean(operation, meshes, *, cap_open_base=False):
         if not np.isclose(triangle_area(points, retained_caps[label]).sum(), area,
                           rtol=1e-8, atol=1e-14):
             raise ValueError("Резак пересекает временную заглушку открытой детали.")
-    check_boundary(original_boundary, border(triangles), points)
+    if sheet:
+        walls = {edge_key(a, b) for label, group in retained_caps.items() if origins[label][2] == -2
+                 for piece in group for a, b in edges(tuple(piece))}
+        check_trimmed_boundary(original_boundary, border(triangles), points, walls)
+    else:
+        check_boundary(original_boundary, border(triangles), points)
     faces, face_labels, protected = reconstruct(points, triangles, labels, untouched)
     faces = dissolve_straight(points, faces, protected)
     faces, face_labels = stitch_seams(points, faces, face_labels, origins)
     points, faces, face_labels = support_narrow_strips(points, faces, face_labels, origins)
-    check_boundary(original_boundary, border(faces), points)
+    if not sheet:
+        check_boundary(original_boundary, border(faces), points)
 
     seam = seam_edges(incidence(faces), face_labels, origins)
     used = sorted({i for face in faces for i in face})

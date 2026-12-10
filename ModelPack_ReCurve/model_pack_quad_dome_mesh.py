@@ -188,17 +188,8 @@ class Mesh:
         transfer=NormalTransfer(source,vertices)
         for face,part in enumerate(records):
             for vertex,(f,a,b,w) in zip(faces[face],part):transfer.add(face,vertex,f,a,b,w)
+        # Only the source's own locks: analytic cap normals would lock the user's mesh.
         transfer.apply(out)
-        # Analytic ellipsoid normals remove shading pinches at grid corners.
-        # Convex caps share rim normals with the side. A recess has a hard lip:
-        # applying its inward normals to the outer side would invert shading.
-        normal_map={v:om.MVector(*n)*self.matrix.transpose() for v,n in zip(cap_ids,normals)}
-        values=[];normal_faces=[];normal_vertices=[]
-        for face,polygon in enumerate(faces):
-            for vertex in polygon:
-                if vertex in normal_map and (height>0 or face>=first_cap):
-                    values.append(normal_map[vertex].normal());normal_faces.append(face);normal_vertices.append(vertex)
-        out.setFaceVertexNormals(values,normal_faces,normal_vertices)
         from recurve_uv import assign_uv_sets
         uvsets={}
         projected={v:(((world[kept[v]]-om.MPoint(*patch.origin))*om.MVector(*patch.u))/patch.scale*.5+.5,

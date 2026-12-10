@@ -150,6 +150,12 @@ class SegmentGrid:
         self.points = fn.getPoints()
         self.mesh_data = None
 
+    def moved(self, face):
+        """Index of an untouched face after the last rebuild."""
+        if face in self.changed_faces:
+            raise ValueError('ReSegments: выделенные области стоят слишком близко друг к другу.')
+        return int(self.face_starts[face])
+
     def wrap(self, u, v):
         pu,pv = self.periods
         return (u%pu if pu else u, v%pv if pv else v)
@@ -350,6 +356,9 @@ class SegmentGrid:
         face_counts = np.ones(len(mesh.counts),dtype=np.int32)
         for face,pieces in replacements.items():
             face_counts[face] = len(pieces)
+        # Lets SegmentGroup follow untouched faces into the rebuilt mesh.
+        self.face_starts = np.concatenate(([0],np.cumsum(face_counts)))
+        self.changed_faces = set(replacements)
         first_patch = len(out_counts)-len(patch)
         data = self.transfer_attributes(mesh,data,out,points,mapping.tolist(),face_counts,
                                         polygons,replacements,patch,boundary_coords)
@@ -458,6 +467,61 @@ class SegmentGrid:
                                  changed_colors,[sample_colors(part) for part in patch])
             record['ids'] = ids.tolist()
         return colors.apply(data)
+
+
+def face_islands(fn, faces):
+    """Split faces into groups connected through shared edges."""
+    parent = {face:face for face in faces}
+
+    def root(face):
+        while parent[face]!=face:
+            parent[face] = face = parent[parent[face]]
+        return face
+
+    owners = defaultdict(list)
+    for face in parent:
+        for a,b in polygon_edges(list(fn.getPolygonVertices(face))):
+            owners[edge_key(a,b)].append(face)
+    for group in owners.values():
+        for face in group[1:]:
+            parent[root(face)] = root(group[0])
+    islands = defaultdict(list)
+    for face in parent:
+        islands[root(face)].append(face)
+    return sorted(islands.values())
+
+
+class SegmentGroup:
+    """Separate rectangular grids rebuilt with the same segment counts."""
+
+    def __init__(self, fn, islands):
+        grids = [SegmentGrid(fn,faces) for faces in islands]
+        self.counts,self.periods = grids[0].counts,grids[0].periods
+        self.islands = []
+        for grid in grids:
+            if (grid.counts,grid.periods)==(self.counts,self.periods):
+                swap = False
+            elif (grid.counts[::-1],grid.periods[::-1])==(self.counts,self.periods):
+                swap = True
+            else:
+                raise GridSelectionError('ReSegments: у выделенных областей разное число сечений.')
+            self.islands.append((grid.faces,swap))
+        self.faces = sorted(face for faces,_ in self.islands for face in faces)
+
+    def rebuild(self, source, counts, triangulate=False):
+        data,done = source,[]
+        pending = [faces for faces,_ in self.islands]
+        for index,(_,swap) in enumerate(self.islands):
+            grid = SegmentGrid(om.MFnMesh(data),pending[index])
+            data,patch = grid.rebuild(data,tuple(counts)[::-1] if swap else counts,triangulate)
+            done = [grid.moved(face) for face in done]+patch
+            pending[index+1:] = [[grid.moved(face) for face in faces] for faces in pending[index+1:]]
+        return data,sorted(done)
+
+
+def segment_grid(fn, faces):
+    islands = face_islands(fn,set(faces))
+    return SegmentGroup(fn,islands) if len(islands)>1 else SegmentGrid(fn,faces)
 
 
 def weighted_id(ids, cache, values, *, columns=False):

@@ -224,9 +224,8 @@ class LPMaker(unittest.TestCase):
                 self.assertEqual(core._surface_topology(core.dag_path(result["mesh"])), final)
                 panel.deleteLater()
 
-    def _l_profile(self):
-        # top y=1, two support strips turning 45° each, side x=1; depth z 0..2
-        section = [(0, 1), (0.8, 1), (0.95, 0.95), (1, 0.8), (1, 0)]
+    def _l_profile(self, section=((0, 1), (0.8, 1), (0.95, 0.95), (1, 0.8), (1, 0))):
+        # top y=1, two strips between, side x=1; depth z 0..2. The default is a rounding.
         n = len(section)
         points = np.array([(x, y, z) for z in (0.0, 2.0) for x, y in section], float)
         faces = [(k, k + 1, n + k + 1, n + k) for k in range(n - 1)]
@@ -241,6 +240,15 @@ class LPMaker(unittest.TestCase):
         self.assertEqual(len(creases), 3)
         # the border strip has one neighbour: no chain between two parents
         self.assertIsNone(support.band_sides(points, faces, regions, [0, 1]))
+
+    def test_support_loops_are_merged_but_roundings_stay(self):
+        # support strips bend 3° off their faces, the corner between them takes 84°
+        cage = self._l_profile(((0, 1), (0.9, 1), (0.995, 0.995), (1, 0.9), (1, 0)))
+        for (points, faces, regions), support in ((cage, True), (self._l_profile(), False)):
+            with self.subTest(support=support):
+                result, moved = core._without_support_loops(points, faces, regions, [[1, 2]], None)
+                self.assertEqual(len(result), 2 if support else 4)
+                self.assertEqual(moved, {} if support else {k: k for k in range(4)})
 
     def test_support_merge_regions_unites_faces_and_traces_loops(self):
         import model_pack_lp_support as support
@@ -529,15 +537,15 @@ class LPMaker(unittest.TestCase):
         cmds.polySoftEdge(cube, angle=180, constructionHistory=False)
         return cube
 
-    def test_support_loops_are_removed_up_to_their_ends(self):
+    def test_roundings_fold_instead_of_merging_as_support_loops(self):
         cube = self._bevelled_cube()
         path = core.dag_path(cube)
         materials = core._materials(mesh_fn(cube), path.instanceNumber())
         _, shape = core._feature_low(path, materials, "loopEnds", core._ShapeCheck(path),
                                      lambda *_: None, support=True)
-        # only the middle edge of each two-segment bevel stays; at each of the 8 corners
-        # its 3 ends and the centre of the corner patch where they meet (104 without)
-        self.assertEqual(core._topology(shape)["vertices"], 32)
+        # a two-segment round bevel is a rounding, not support loops: it folds as
+        # without support removal (merged into the faces it left 32 vertices, bent)
+        self.assertEqual(core._topology(shape)["vertices"], 48)
 
     def test_support_removal_rejected_by_shape_check_falls_back(self):
         cube = self._bevelled_cube()
@@ -557,18 +565,295 @@ class LPMaker(unittest.TestCase):
             return original(*args, **kwargs)
 
         try:
-            core._feature_quads = lambda *a, **k: quads(*a, **{**k, "support": False})
-            expected = cleanup("plainLow")
-            calls.clear()
+            _, shape = core._feature_low(path, materials, "plainLow", core._ShapeCheck(path),
+                                         lambda *_: None, support=False)
+            expected = core._faces(mesh_fn(shape)), world_points(mesh_fn(shape))
             core._feature_quads = quads
             core._ShapeCheck.accepts = (lambda check, *a, **k:
-                                        bool(checks.append(1)) or (len(checks) > 1 and accepts(check, *a, **k)))
+                                        bool(checks.append(1)) or (len(checks) > 2 and accepts(check, *a, **k)))
             faces, coords = cleanup("fallbackLow")
         finally:
             core._feature_quads, core._ShapeCheck.accepts = original, accepts
         self.assertEqual(calls, [True, False])
         self.assertEqual(faces, expected[0])
         np.testing.assert_allclose(coords, expected[1], atol=1e-6)
+
+    def test_points_reduce_a_subdivided_cube_to_its_corners(self):
+        cube = cmds.polyCube(width=4, height=4, depth=4, subdivisionsX=4, subdivisionsY=4,
+                             subdivisionsZ=4, constructionHistory=False)[0]
+        result = core.make_lp(cube)
+        self.assertEqual(result["topology"]["vertices"], 8)
+        self.assertEqual(result["topology"]["quads"], 6)
+
+    def test_panel_triangulates_and_replaces_the_high_in_place(self):
+        cube = cmds.polyCube(width=4, height=4, depth=4, subdivisionsX=4, subdivisionsY=4,
+                             subdivisionsZ=4, name="box", constructionHistory=False)[0]
+        cmds.xform(cube, translation=(3, 1, -2), rotation=(0, 30, 0))
+        before = world_points(mesh_fn(cube))
+        panel = Panel(None)
+        try:
+            panel.triangulate.setChecked(True)
+            panel.duplicate.setChecked(False)
+            cmds.select(cube, replace=True)
+            result = panel.make_lp()
+        finally:
+            panel.triangulate.setChecked(False)
+            panel.duplicate.setChecked(True)
+        self.assertEqual(cmds.ls(type="mesh", noIntermediate=True, long=True), [result["mesh"]])
+        self.assertEqual(result["name"], "|box")
+        self.assertEqual(result["mesh"], "|box|boxShape")
+        self.assertEqual((result["topology"]["faces"], result["topology"]["quads"]), (6, 6))
+        after = world_points(mesh_fn(cube))
+        np.testing.assert_allclose(after.min(axis=0), before.min(axis=0), atol=1e-5)
+        np.testing.assert_allclose(after.max(axis=0), before.max(axis=0), atol=1e-5)
+        cmds.undo()
+        self.assertEqual(mesh_fn(cube).numVertices, len(before))
+
+    def test_repeated_cleanups_of_one_mesh_undo_and_redo_step_by_step(self):
+        for in_place in (False, True):
+            cmds.file(new=True, force=True)
+            parts = [cmds.polyCube(width=2, height=2, depth=2, subdivisionsX=3, subdivisionsY=3,
+                                   subdivisionsZ=3, constructionHistory=False)[0] for _ in range(2)]
+            cmds.move(4, 0, 0, parts[1])
+            # Two shells: a shell that cannot shrink further is copied, so repeats succeed.
+            cube = cmds.polyUnite(parts, name="box", constructionHistory=False)[0]
+            panel = Panel(None)
+            states = [(cmds.ls(dagObjects=True, long=True), mesh_fn(cube).numVertices)]
+            try:
+                panel.duplicate.setChecked(not in_place)
+                for strictness in (10, 5, 1):
+                    panel.strictness.setValue(strictness)
+                    cmds.undoInfo(stateWithoutFlush=False)  # keep the selection out of the queue
+                    cmds.select(cube, replace=True)
+                    cmds.undoInfo(stateWithoutFlush=True)
+                    panel.make_lp()
+                    states.append((cmds.ls(dagObjects=True, long=True), mesh_fn(cube).numVertices))
+            finally:
+                panel.duplicate.setChecked(True)
+            for state in reversed(states[:-1]):
+                cmds.undo()
+                self.assertEqual((cmds.ls(dagObjects=True, long=True), mesh_fn(cube).numVertices),
+                                 state, f"undo, in_place={in_place}")
+            for state in states[1:]:
+                cmds.redo()
+                self.assertEqual((cmds.ls(dagObjects=True, long=True), mesh_fn(cube).numVertices),
+                                 state, f"redo, in_place={in_place}")
+
+    def test_failed_repeat_cleanup_leaves_no_undo_step(self):
+        cube = cmds.polyCube(width=4, height=4, depth=4, subdivisionsX=4, subdivisionsY=4,
+                             subdivisionsZ=4, name="box", constructionHistory=False)[0]
+        source = mesh_fn(cube).numVertices
+        panel = Panel(None)
+        try:
+            panel.duplicate.setChecked(False)
+            for _ in range(2):  # the second run has nothing left to reduce and fails
+                cmds.select(cube, replace=True)
+                panel.run()
+        finally:
+            panel.duplicate.setChecked(True)
+        self.assertEqual(mesh_fn(cube).numVertices, 8)
+        self.assertIn("Не удалось", panel.status.text())
+        cmds.undo()  # the select above
+        cmds.undo()
+        self.assertEqual(mesh_fn(cube).numVertices, source)
+
+    def _region_box(self):
+        cube = cmds.polyCube(width=4, height=4, depth=4, subdivisionsX=4, subdivisionsY=4,
+                             subdivisionsZ=4, name="box", constructionHistory=False)[0]
+        cmds.xform(cube, translation=(3, 1, -2), rotation=(0, 30, 0), scale=(1, 2, 1))
+        shape = core.dag_path(cube).fullPathName()
+        fn = mesh_fn(cube)
+        top = [i for i in range(fn.numPolygons) if fn.getPolygonNormal(i).y > 0.9]
+        return cube, shape, top
+
+    @staticmethod
+    def _polygons(node):
+        """World loop of every polygon -> (shader, its hard edges), comparable across rebuilds."""
+        path = core.dag_path(node)
+        fn = om.MFnMesh(path)
+        pts = [tuple(p) for p in np.round(world_points(fn), 4)]
+        shaders, face_shaders = core._materials(fn, path.instanceNumber())
+        hard = {frozenset((pts[a], pts[b])) for a, b in
+                (fn.getEdgeVertices(e) for e in range(fn.numEdges) if not fn.isEdgeSmooth(e))}
+        out = {}
+        for index in range(fn.numPolygons):
+            loop = list(fn.getPolygonVertices(index))
+            edges = {frozenset((pts[a], pts[b])) for a, b in zip(loop, loop[1:] + loop[:1])}
+            shader = shaders[face_shaders[index]] if face_shaders[index] >= 0 else None
+            out[tuple(sorted(pts[v] for v in loop))] = (shader, frozenset(edges & hard))
+        return out
+
+    def test_region_cleans_only_selected_faces_and_keeps_its_border(self):
+        cube, shape, top = self._region_box()
+        before = self._polygons(cube)
+        fn = mesh_fn(cube)
+        pts = [tuple(p) for p in np.round(world_points(fn), 4)]
+        region = {tuple(sorted(pts[v] for v in fn.getPolygonVertices(i))) for i in top}
+        outside = {loop: value for loop, value in before.items() if loop not in region}
+        cmds.select([f"{shape}.f[{i}]" for i in top], replace=True)
+        self.assertEqual(core.region_faces(cmds.ls(selection=True)), (shape, top))
+        cmds.undoInfo(openChunk=True)  # the panel's chunk
+        try:
+            result = core.clean_region(shape, top)
+        finally:
+            cmds.undoInfo(closeChunk=True)
+        self.assertEqual(result["name"], "|box")
+        self.assertEqual(result["before"], 16)
+        self.assertLess(result["after"], 16)
+        after = self._polygons(result["name"])
+        self.assertEqual({loop: after.get(loop) for loop in outside}, outside)
+        fn = mesh_fn(result["name"])
+        self.assertEqual(fn.numVertices, 98 - 9)
+        self.assertEqual(fn.numPolygons, len(outside) + result["after"])
+        self.assertFalse(cmds.polyInfo(result["mesh"], nonManifoldEdges=True))
+        self.assertEqual(cmds.polyEvaluate(result["mesh"], shell=True), 1)
+        self.assertFalse(core._has_boundary(core.dag_path(result["mesh"])))
+        cmds.undo()
+        self.assertEqual(mesh_fn(cube).numPolygons, 96)
+
+    def test_region_converts_vertices_and_edges_without_growing(self):
+        cube, shape, top = self._region_box()
+        faces = [f"{shape}.f[{i}]" for i in top]
+        cmds.select(cmds.polyListComponentConversion(faces, toVertex=True), replace=True)
+        self.assertEqual(core.region_faces(cmds.ls(selection=True)), (shape, top))
+        cmds.select(cmds.polyListComponentConversion(faces, toEdge=True), replace=True)
+        self.assertEqual(core.region_faces(cmds.ls(selection=True)), (shape, top))
+        cmds.select(cube, replace=True)
+        self.assertIsNone(core.region_faces(cmds.ls(selection=True)))
+        other = cmds.polyCube(constructionHistory=False)[0]
+        cmds.select([faces[0], f"{other}.f[0]"], replace=True)
+        with self.assertRaisesRegex(ValueError, "одного меша"):
+            core.region_faces(cmds.ls(selection=True))
+
+    def test_region_keeps_outside_hard_edges_materials_and_ngons(self):
+        cube, shape, top = self._region_box()
+        fn = mesh_fn(cube)
+        bottom = [i for i in range(fn.numPolygons) if fn.getPolygonNormal(i).y < -0.9]
+        side = next(i for i in range(fn.numPolygons) if fn.getPolygonNormal(i).x > 0.9)
+        shader = cmds.shadingNode("lambert", asShader=True)
+        group = cmds.sets(renderable=True, noSurfaceShader=True, empty=True)
+        cmds.connectAttr(shader + ".outColor", group + ".surfaceShader")
+        cmds.sets(f"{shape}.f[{side}]", edit=True, forceElement=group)
+        cmds.polySoftEdge([f"{shape}.f[{i}]" for i in bottom], angle=0, constructionHistory=False)
+        shared = set(fn.getPolygonVertices(bottom[0])) & set(fn.getPolygonVertices(bottom[1]))
+        edge = next(e for e in range(fn.numEdges) if set(fn.getEdgeVertices(e)) == shared)
+        cmds.polyDelEdge(f"{shape}.e[{edge}]", cleanVertices=False, constructionHistory=False)
+        fn = mesh_fn(cube)
+        top = [i for i in range(fn.numPolygons) if fn.getPolygonNormal(i).y > 0.9]
+        before = self._polygons(cube)
+        pts = [tuple(p) for p in np.round(world_points(fn), 4)]
+        region = {tuple(sorted(pts[v] for v in fn.getPolygonVertices(i))) for i in top}
+        outside = {loop: value for loop, value in before.items() if loop not in region}
+        self.assertTrue(any(len(loop) > 4 for loop in outside))
+        result = core.clean_region(shape, top, triangulate=True)
+        after = self._polygons(result["name"])
+        self.assertEqual({loop: after.get(loop) for loop in outside}, outside)
+
+    def test_region_does_not_merge_coincident_vertices_outside(self):
+        planes = []
+        for offset in (0, 2):
+            plane = cmds.polyPlane(width=2, height=2, subdivisionsX=4, subdivisionsY=4,
+                                   constructionHistory=False)[0]
+            cmds.move(offset, 0, 0, plane)
+            planes.append(plane)
+        sheet = cmds.polyUnite(planes, name="sheet", constructionHistory=False)[0]
+        shape = core.dag_path(sheet).fullPathName()
+        fn = mesh_fn(sheet)
+        first = [i for i in range(fn.numPolygons)
+                 if np.mean(world_points(fn)[list(fn.getPolygonVertices(i)), 0]) < 1]
+        result = core.clean_region(shape, first)
+        self.assertEqual(cmds.polyEvaluate(result["mesh"], shell=True), 2)
+
+    def test_region_welds_to_its_own_shell_at_a_coincident_rim(self):
+        planes = []
+        for offset in (0, 2):
+            plane = cmds.polyPlane(width=2, height=2, subdivisionsX=4, subdivisionsY=4,
+                                   constructionHistory=False)[0]
+            cmds.move(offset, 0, 0, plane)
+            planes.append(plane)
+        sheet = cmds.polyUnite(planes, name="sheet", constructionHistory=False)[0]
+        shape = core.dag_path(sheet).fullPathName()
+        fn = mesh_fn(sheet)
+        pts = world_points(fn)
+        # second sheet, touching the rim it shares (by position only) with the first
+        region = [i for i in range(fn.numPolygons)
+                  if 1 < pts[list(fn.getPolygonVertices(i)), 0].mean() < 2.5
+                  and pts[list(fn.getPolygonVertices(i)), 2].mean() < 0.5]
+        result = core.clean_region(shape, region)
+        self.assertEqual(cmds.polyEvaluate(result["mesh"], shell=True), 2)
+        self.assertFalse(cmds.polyInfo(result["mesh"], nonManifoldEdges=True))
+
+    def test_region_keeps_a_soft_seam_soft(self):
+        cube, shape, top = self._region_box()
+        cmds.polySoftEdge(cube, angle=180, constructionHistory=False)
+        result = core.clean_region(shape, top)
+        fn = mesh_fn(result["name"])
+        self.assertTrue(all(fn.isEdgeSmooth(e) for e in range(fn.numEdges)))
+
+    def test_region_from_uvs_and_vertex_faces(self):
+        cube, shape, top = self._region_box()
+        faces = [f"{shape}.f[{i}]" for i in top]
+        for target in ("toUV", "toVertexFace"):
+            cmds.select(cmds.polyListComponentConversion(faces, **{target: True}), replace=True)
+            self.assertEqual(core.region_faces(cmds.ls(selection=True)), (shape, top), target)
+
+    def test_region_of_a_whole_shell_needs_no_seam(self):
+        cube, shape, _ = self._region_box()
+        result = core.clean_region(shape, list(range(96)))
+        self.assertEqual(result["topology"]["vertices"], 8)
+
+    def test_panel_cleans_the_selected_region_in_one_undo_step(self):
+        cube, shape, top = self._region_box()
+        panel = Panel(None)
+        try:
+            panel.duplicate.setChecked(False)
+            cmds.select([f"{shape}.f[{i}]" for i in top], replace=True)
+            panel.make_lp()
+        finally:
+            panel.duplicate.setChecked(True)
+        self.assertRegex(panel.status.text().splitlines()[0], r"^Участок: 16 → \d+ полигонов$")
+        self.assertEqual(mesh_fn(cube).numVertices, 89)
+        cmds.undo()
+        self.assertEqual(mesh_fn(cube).numPolygons, 96)
+
+    def test_region_with_nothing_to_reduce_leaves_mesh_untouched(self):
+        cube = cmds.polyCube(name="box", constructionHistory=False)[0]
+        shape = core.dag_path(cube).fullPathName()
+        with self.assertRaisesRegex(ValueError, "Не удалось сократить участок"):
+            core.clean_region(shape, [0])
+        self.assertEqual(mesh_fn(cube).numPolygons, 6)
+        self.assertEqual(cmds.ls(type="mesh"), ["boxShape"])
+
+    def test_triangulates_ngons_and_bad_quads_only(self):
+        cylinder = cmds.polyCylinder(subdivisionsAxis=8, subdivisionsCaps=0,
+                                     constructionHistory=False)[0]
+        topology = core.finish_low(cylinder, {"name": cylinder}, triangulate=True)["topology"]
+        self.assertEqual((topology["quads"], topology["tri_faces"], topology["faces"]), (8, 12, 20))
+        square = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)]
+        self.assertFalse(core.bad_quad(square))
+        self.assertTrue(core.bad_quad([(0, 0, 0), (1, 0, 0), (0.3, 0.3, 0), (0, 1, 0)]))  # concave
+        self.assertFalse(core.bad_quad([(0, 0, 0), (1, 0, 0), (1, 1, 0.5), (0, 1, 0)]))  # non-planar
+        self.assertTrue(core.bad_quad([(0, 0, 0), (1, 0, 0), (2, 0.1, 0), (0, 1, 0)]))  # sliver corner
+
+    def test_pairs_triangles_into_quads_but_not_across_features(self):
+        V = [(0, 0, 0), (1, 0, 0), (1, 1, 0.05), (0, 1, 0)]
+        tris = [(0, 1, 2), (0, 2, 3)]
+        polygons, labels = core.pair_triangles(V, tris, [0, 0], set(), 8.0)
+        self.assertEqual([len(p) for p in polygons], [4])
+        self.assertEqual(len(core.pair_triangles(V, tris, [0, 0], {(2, 0)}, 8.0)[0]), 2)
+        self.assertEqual(len(core.pair_triangles(V, tris, [0, 1], set(), 8.0)[0]), 2)
+        self.assertEqual(len(core.pair_triangles([(0, 0, 0), (1, 0, 0), (1, 1, 1), (0, 1, 0)],
+                                                 tris, [0, 0], set(), 8.0)[0]), 2)
+
+    def test_strictness_keeps_more_of_a_rounded_edge(self):
+        counts = []
+        for strictness in (1, 10):
+            cube = cmds.polyCube(width=10, height=10, depth=10, constructionHistory=False)[0]
+            cmds.polyBevel3(f"{cube}.e[0]", fraction=0.6, segments=8, constructionHistory=False)
+            cmds.polySoftEdge(cube, angle=180, constructionHistory=False)
+            counts.append(core.make_lp(cube, strictness=strictness)["topology"]["triangles"])
+            cmds.delete(cube)
+        self.assertLess(counts[0], counts[1])
 
     def test_support_removal_keeps_both_materials(self):
         cube = self._bevelled_cube()

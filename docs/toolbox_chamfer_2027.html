@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Model Pack 2027: Фаска с неоном</title>
+<style>
+:root{--mesh:#5cc785;--edges:#e2685d;--curves:#5c9ef0;--surface:#ea9a4c}
+*{box-sizing:border-box}
+body{margin:0;background:#1a1b1d;color:#d9dbde;font:14px/1.5 'Segoe UI',sans-serif}
+.page{max-width:980px;margin:0 auto;padding:40px 28px 60px;display:grid;grid-template-columns:320px 1fr;gap:48px;align-items:start}
+h1{font:600 26px/1.2 Bahnschrift,'Segoe UI';color:#fff;margin:0 0 10px}
+.text p{max-width:62ch;color:#a9adb3;margin:0 0 14px}
+.notes{margin:18px 0;padding:0;list-style:none;font-size:13px;color:#b8bcc2;max-width:62ch}
+.notes li{padding:8px 0;border-top:1px solid #2c2e32}
+.notes b{color:#fff;font-weight:600}
+.replay{padding:8px 14px;border:0;color:#fff;font:inherit;cursor:pointer;background:#34363b;
+ border-radius:0 8px 0 8px;clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px)}
+.replay:hover{background:#3e4046}
+.sheet{display:grid;grid-template-columns:repeat(7,48px);gap:8px;margin-top:20px}
+.sheet div{width:48px;height:48px;display:grid;place-items:center;background:#2d2f33;
+ border-radius:0 9px 0 9px;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.sheet svg{width:28px;height:28px}
+.sec{--c:#888}
+.sec[data-s=Mesh]{--c:var(--mesh)} .sec[data-s=Edges]{--c:var(--edges)}
+.sec[data-s=Curves]{--c:var(--curves)} .sec[data-s=Surface]{--c:var(--surface)}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* panel: chamfer top-left & bottom-right, round the other two */
+.panel{width:292px;padding:12px 12px 14px;user-select:none;font-family:Bahnschrift,'Segoe UI';
+ background:linear-gradient(160deg,#2c2e32,#232427 60%);border-radius:0 14px 0 14px;
+ clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px)}
+.ptitle{display:flex;align-items:center;justify-content:space-between;margin:0 2px 8px;color:#fff;font-weight:600;font-size:15px;letter-spacing:.02em}
+.ptitle span{font-size:12px;font-weight:400;color:#8d9197}
+
+/* section header with neon tube */
+.sec-h{display:flex;align-items:center;gap:10px;cursor:pointer;margin:12px 2px 8px;padding:0;width:calc(100% - 4px);
+ background:none;border:0;font:600 12.5px Bahnschrift,'Segoe UI';letter-spacing:.04em;color:#6f737a;text-align:left;transition:color .2s}
+.sec.lit .sec-h{color:var(--c)}
+.sec-h .now{color:#e8eaed;font-weight:400;letter-spacing:0;display:none}
+.sec:not(.open) .sec-h .now{display:inline}
+.tube{flex:1;position:relative;height:4px;border-radius:2px;background:#36383d;box-shadow:inset 0 0 0 1px #404349}
+.tube::before,.tube::after{content:"";position:absolute;top:-1px;width:4px;height:6px;border-radius:1px;background:#55585e}
+.tube::before{left:-2px}.tube::after{right:-2px}
+/* lit gas layer: ignites from the left electrode, then the glow blooms */
+.tube i{position:absolute;inset:0;border-radius:2px;opacity:0;transition:opacity .15s,box-shadow .3s;
+ background:linear-gradient(#fff8,#fff8) center/100% 1px no-repeat,var(--c);
+ box-shadow:0 0 3px var(--c),0 0 9px color-mix(in srgb,var(--c) 55%,transparent)}
+.sec.lit .tube i{opacity:1}
+.tube i{transition:opacity .4s,box-shadow .4s,filter .4s}
+.sec.lit.busy .tube i{background:linear-gradient(#fffd,#fffd) center/100% 2px no-repeat,var(--c);
+ box-shadow:0 0 4px var(--c),0 0 12px var(--c),0 0 24px color-mix(in srgb,var(--c) 70%,transparent),0 0 40px color-mix(in srgb,var(--c) 30%,transparent)}
+.sec.busy .sec-h{text-shadow:0 0 8px color-mix(in srgb,var(--c) 60%,transparent)}
+/* a tool is running: the other tubes dim so its section stands out */
+.panel.has-busy .sec.lit:not(.busy) .tube i{opacity:.55;box-shadow:0 0 4px color-mix(in srgb,var(--c) 40%,transparent);filter:saturate(.8)}
+.panel.has-busy .sec.lit:not(.busy) .sec-h{color:color-mix(in srgb,var(--c) 65%,#6f737a)}
+.sec.igniting .tube i{animation:ignite .6s cubic-bezier(.3,.6,.25,1) both}
+@keyframes ignite{0%{clip-path:inset(-30px 100% -30px -30px);filter:brightness(.45) saturate(.6)}
+ 55%{clip-path:inset(-30px -30px -30px -30px);filter:brightness(.75)}100%{clip-path:inset(-30px -30px -30px -30px);filter:none}}
+.sec-h{transition:color .45s}
+
+/* title bar: same glyphs, colours and 18px size as the plugin */
+.tb{display:flex;align-items:center;gap:6px}
+.tb button{width:24px;height:24px;display:grid;place-items:center;padding:0;border:0;background:transparent;cursor:pointer;color:#a8a8a8;
+ border-radius:0 5px 0 5px;clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px)}
+.tb button:hover{background:#484848;color:#fff}
+.tb svg{width:18px;height:18px;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.tb .x{font:20px/1 'Segoe UI';margin-left:2px}
+
+.grid-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s cubic-bezier(.2,.8,.2,1)}
+.sec.open .grid-wrap{grid-template-rows:1fr}
+.grid{overflow:hidden;display:grid;grid-template-columns:1fr 1fr;gap:5px}
+
+/* buttons: chamfer top-left & bottom-right, round top-right & bottom-left */
+.btn{--e:#4d5056;position:relative;display:flex;align-items:center;gap:8px;height:34px;padding:0 9px;border:0;
+ font:13px Bahnschrift,'Segoe UI';color:#d9dbde;cursor:pointer;text-align:left;white-space:nowrap;
+ border-radius:0 7px 0 7px;
+ background:linear-gradient(135deg,transparent 4.6px,var(--e) 4.6px 6.2px,transparent 6.2px),
+  linear-gradient(315deg,transparent 4.6px,var(--e) 4.6px 6.2px,transparent 6.2px),
+  linear-gradient(180deg,#34363b,#2d2f33);
+ clip-path:polygon(7px 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%,0 7px);transition:transform .08s}
+.btn:hover{--e:#8a8e95;color:#fff}
+.btn:active{transform:translateY(1px)}
+.btn svg{width:20px;height:20px;flex:none;overflow:visible}
+svg .ib,svg .ia{fill:none;stroke-linecap:round}
+.ib{stroke:#c3c6cb;stroke-width:1.6;fill:rgba(255,255,255,.07)!important;stroke-linejoin:miter}
+.ia{stroke:#eef0f2;stroke-width:2.1;stroke-linejoin:miter}
+.btn.run{--e:var(--c);color:#fff;
+ background:linear-gradient(135deg,transparent 4.6px,var(--c) 4.6px 6.4px,transparent 6.4px),
+  linear-gradient(315deg,transparent 4.6px,var(--c) 4.6px 6.4px,transparent 6.4px),
+  linear-gradient(180deg,color-mix(in srgb,var(--c) 20%,#34363b),color-mix(in srgb,var(--c) 12%,#2a2c30))}
+.btn.run .ia,.sheet .ia{stroke:var(--c)}
+/* hover from «Кривая»: accent redraws, CVs and a dashed cage appear */
+.ip{fill:#2d2f33;stroke:#8d9197;stroke-width:1;opacity:0;transition:opacity .15s;transform-box:fill-box;transform-origin:center}
+.btn:hover .ip,.btn.run .ip{opacity:1}
+.btn:hover .ia{stroke:var(--c)}
+.btn:hover .ip{stroke:var(--c)}
+.btn:hover .ib,.btn.run .ib{stroke-dasharray:2 2;stroke-width:1.1}
+.btn:hover .ia{stroke-dasharray:1;animation:draw .45s cubic-bezier(.3,.7,.2,1)}
+@keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.btn.run .ip{stroke:var(--c);fill:var(--c);animation:cv 2.4s ease-in-out infinite}
+@keyframes cv{50%{transform:scale(1.5)}}
+.sheet .ip{display:none}
+.btn::after{content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.22) 50%,transparent 65%);transform:translateX(-120%);pointer-events:none}
+.btn.glint::after{animation:glint .42s cubic-bezier(.3,.6,.2,1)}
+@keyframes glint{to{transform:translateX(120%)}}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:760px){.page{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="page">
+ <div class="host"></div>
+ <div class="text">
+  <h1>Фаска: неоновые трубки секций</h1>
+  <p>Срезаны два угла (левый верхний и правый нижний), два других скруглены. Так у каждой кнопки направление, как у фаски на детали.</p>
+  <p>Полоска секции стала стеклянной трубкой с электродами на концах. Закрытая секция — трубка погашена, заголовок серый. При открытии свет без мигания бежит от левого электрода к правому, затем разгорается свечение. Пока в секции работает инструмент, трубка горит ярче, и это видно даже на свёрнутой панели краем глаза.</p>
+  <ul class="notes">
+   <li><b>Открытие панели:</b> трубки зажигаются по очереди сверху вниз, 0,7 с на каждую, шаг 0,12 с. Это единственный «спектакль»; дальше ничего не движется само.</li>
+   <li><b>Открытие секции:</b> свет заполняет трубку слева направо и разгорается (0,6 с), одновременно кнопки разворачиваются (0,26 с).</li>
+   <li><b>Закрытие секции:</b> трубка гаснет за 0,15 с. В заголовке остаётся имя работающего инструмента.</li>
+   <li><b>Наведение на кнопку:</b> главная линия иконки прорисовывается заново цветом раздела (0,45 с), появляются CV и пунктирный каркас.</li>
+   <li><b>Запуск инструмента:</b> блик по кнопке, грани фаски цвета секции. Трубка этой секции разгорается в полную силу, остальные притухают примерно вдвое (0,4 с). Выключение инструмента возвращает все трубки к ровному свечению.</li>
+   <li><b>Qt:</b> трубка — QPainter, свечение из 3–4 расширяющихся полупрозрачных линий (QSS тени не умеет, а paintEvent умеет). Зажигание — QVariantAnimation 0→1: длина светящегося участка и сила свечения. Скругление плюс срез — один QPainterPath (lineTo для фасок, arcTo для скруглений).</li>
+  </ul>
+  <button class="replay">Зажечь заново</button>
+  <div class="sheet"></div>
+ </div>
+</div>
+<script>
+const ICONS={
+ Combine:{s:'Mesh',b:'M3 7h6v10H3zM15 7h6v10h-6z',a:'M9 12h6'},
+ Boolean:{s:'Mesh',b:'M9 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12z',a:'M15 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12z'},
+ 'Mirror Cut':{s:'Mesh',b:'M4 6l6-2v16l-6-2zM20 6l-6-2v16l6-2z',a:'M12 2v20'},
+ Retop:{s:'Mesh',b:'M4 7l8-4 8 4v10l-8 4-8-4z',a:'M4 7l8 4 8-4M12 11v10'},
+ Bevel:{s:'Edges',b:'M4 21V12M12 4h9',a:'M4 12L12 4'},
+ 'Slide Bevel':{s:'Edges',b:'M4 4h16v16H4z',a:'M9 4v16M15 4v16'},
+ 'Edge Flow':{s:'Edges',b:'M3 5h18M3 19h18',a:'M3 12c6-6 12 6 18 0'},
+ Crease:{s:'Edges',b:'M3 20c3-9 15-9 18 0',a:'M3 17l9-10 9 10'},
+ 'Control Curve':{s:'Curves',b:'M4 19L8 5l8 14 4-14',a:'M4 19C8 5 16 19 20 5'},
+ 'Curve Mesh':{s:'Curves',b:'M3 8h18M3 16h18',a:'M8 3c-3 9 3 9 0 18M16 3c-3 9 3 9 0 18'},
+ 'Pencil Curve':{s:'Curves',b:'M15 3l5 5-9 9H6v-5z',a:'M3 21c4-3 7 1 11-2'},
+ 'Fast Draft':{s:'Surface',b:'M4 8l8-4 8 4v8l-8 4-8-4zM12 12v8',a:'M4 8l8 4 8-4'},
+ Floater:{s:'Surface',b:'M2 18c5-5 15-5 20 0',a:'M8 5h8v7H8z'},
+ 'Quad Dome':{s:'Surface',b:'M3 19a9 9 0 0 1 18 0z',a:'M8 19c0-7 8-7 8 0M5 14h14'}
+};
+const SECS=['Mesh','Edges','Curves','Surface'];
+const PTS={Combine:[[9,12],[15,12]],Boolean:[[12,7.2],[12,16.8]],'Mirror Cut':[[12,2],[12,22]],Retop:[[4,7],[12,11],[20,7],[12,21]],
+ Bevel:[[4,12],[12,4]],'Slide Bevel':[[9,4],[15,4],[9,20],[15,20]],'Edge Flow':[[3,12],[12,12],[21,12]],Crease:[[3,17],[12,7],[21,17]],
+ 'Control Curve':[[4,19],[8,5],[16,19],[20,5]],'Curve Mesh':[[8,3],[16,3],[8,21],[16,21]],'Pencil Curve':[[3,21],[14,19]],
+ 'Fast Draft':[[4,8],[12,12],[20,8]],Floater:[[8,5],[16,5],[16,12],[8,12]],'Quad Dome':[[12,10],[5,14],[19,14]]};
+const svg=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><path class="ib" d="${ICONS[n].b}"/><path class="ia" pathLength="1" d="${ICONS[n].a}"/>${PTS[n].map(([x,y])=>`<circle class="ip" cx="${x}" cy="${y}" r="1.6"/>`).join('')}</svg>`;
+let h='<div class="panel"><div class="ptitle">Model Pack<div class="tb">'+
+ '<button title="Проверить обновления"><svg viewBox="0 0 24 24" stroke="#62c886"><path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="#62c886" stroke="none"/></svg></button>'+
+ '<button title="Настроить сочетание и команды кругового меню"><svg viewBox="0 0 24 24" stroke="#d7a47c"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/></svg></button>'+
+ '<button title="Docked / Floating"><svg viewBox="0 0 24 24" stroke="#d7a47c"><rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/></svg></button>'+
+ '<button class="x" title="Закрыть">×</button></div></div>';
+for(const s of SECS){
+ h+=`<div class="sec" data-s="${s}"><button class="sec-h" aria-expanded="false">${s}<span class="tube"><i></i></span><span class="now"></span></button><div class="grid-wrap"><div class="grid">`;
+ for(const n in ICONS) if(ICONS[n].s===s) h+=`<button class="btn" data-n="${n}">${svg(n)}${n}</button>`;
+ h+='</div></div></div>'}
+document.querySelector('.host').innerHTML=h+'</div>';
+document.querySelector('.sheet').innerHTML=Object.keys(ICONS).map(n=>`<div class="sec" data-s="${ICONS[n].s}" title="${n}">${svg(n)}</div>`).join('');
+const panel=document.querySelector('.panel');
+function setOpen(sec,open,delay=0){
+ sec.classList.toggle('open',open);sec.querySelector('.sec-h').setAttribute('aria-expanded',open);
+ sec.classList.remove('igniting','lit');
+ if(!open)return;
+ setTimeout(()=>{void sec.offsetWidth;sec.classList.add('lit','igniting');setTimeout(()=>sec.classList.remove('igniting'),620)},delay)}
+function ignite(){panel.querySelectorAll('.sec').forEach((s,i)=>{setOpen(s,false);setOpen(s,true,150+i*120)})}
+function stop(){panel.classList.remove('has-busy');panel.querySelectorAll('.btn.run').forEach(b=>b.classList.remove('run'));panel.querySelectorAll('.sec').forEach(s=>{s.classList.remove('busy');s.querySelector('.now').textContent=''})}
+panel.addEventListener('click',e=>{
+ const sh=e.target.closest('.sec-h');if(sh){const s=sh.parentElement;setOpen(s,!s.classList.contains('open'));return}
+ const b=e.target.closest('.btn');if(!b)return;const was=b.classList.contains('run');stop();if(was)return;
+ const s=b.closest('.sec');b.classList.add('run','glint');s.classList.add('busy');panel.classList.add('has-busy');s.querySelector('.now').textContent='· '+b.dataset.n;
+ setTimeout(()=>b.classList.remove('glint'),450)});
+addEventListener('keydown',e=>{if(e.key==='Escape')stop()});
+document.querySelector('.replay').onclick=ignite;
+ignite();
+</script>
+</body>
+</html>

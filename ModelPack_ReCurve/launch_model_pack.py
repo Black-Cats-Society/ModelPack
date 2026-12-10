@@ -79,7 +79,7 @@ def launch():
     for name in ("model_pack_boolean_geometry", "model_pack_boolean"):
         if name in sys.modules:
             _reload_module(name)
-    for name in ("model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern","model_pack_crease","model_pack_extrudex","model_pack_paths","model_pack_help","slide_for_maya.core","slide_for_maya.bevel","slide_for_maya.multiple","slide_for_maya.edit_session",
+    for name in ("model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_floater_pattern_geometry","model_pack_floater_pattern","model_pack_crease","model_pack_border_offset","model_pack_offset_geometry","model_pack_offset","model_pack_paths","model_pack_help","slide_for_maya.core","slide_for_maya.bevel","slide_for_maya.multiple","slide_for_maya.edit_session",
                  "slide_for_maya.ui","slide_for_maya","model_pack_bevel.profiles",
                  "model_pack_bevel.graph","model_pack_bevel.collision","model_pack_bevel.corner_rows","model_pack_bevel.surface","model_pack_bevel.geometry","model_pack_bevel.interaction","model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session",
                  "model_pack_bevel.editor","model_pack_bevel.history","model_pack_bevel.band_overlay","model_pack_bevel.values","model_pack_bevel.support_edit","model_pack_bevel.ribbon_edit","model_pack_bevel.support_slide","model_pack_bevel.support_ribbons","model_pack_bevel.recovered","model_pack_bevel.ui",

@@ -61,7 +61,6 @@ import model_pack_floater_pattern
 import model_pack_offset
 import model_pack_quad_dome
 import model_pack_floater
-import model_pack_extrudex
 import model_pack_crease
 import model_pack_auto_merge
 from model_pack_tool_panels import ToolPanels,EDITABLE
@@ -1410,7 +1409,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Floater", "floater.svg", self.tool_floater, None),
             ("Floater Fit", "surface_fit.svg", self.tool_surface_fit, None),
             ("Curve Mesh", "", lambda: model_pack_curve_mesh.toggle(self), None),
-            ("ExtrudeX", "extrudex.svg", self.tool_extrudex, self.show_extrudex_menu),
             ("Crease", "crease.svg", self.tool_crease, None),
             ("Curve Editor", "control_curve.svg", self.tool_curve_editor, None),
             ("Floater Pattern", "floater.svg", self.tool_floater_pattern, None),
@@ -1458,7 +1456,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 btn.setToolTip('Grid / Staggered флоатеры по поверхности. Выберите Source, Surface и при необходимости Boundary / Exclusions. Кривые обновляют Live Preview.')
             if label == 'Offset':
                 self.offset_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
-                btn.setToolTip('Offset выбранного полигона с сохранением исходного радиуса скруглений. ЛКМ — отступ; Enter — применить; Esc — отменить.')
+                btn.setToolTip('Offset выбранного полигона с сохранением исходного радиуса скруглений; на открытых краях — выдавливание постоянной ширины. ЛКМ — отступ; Enter — применить; Esc — отменить.')
             if label == 'Quad Dome':
                 self.quad_dome_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setToolTip('Квадовая скруглённая крышка выбранной плоской поверхности. Height — высота; Rings — плотность. Нечётный контур дополняется одной вершиной.')
@@ -1468,9 +1466,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if label == 'Floater Fit':
                 self.surface_fit_button=btn;btn.setCheckable(True)
                 btn.setToolTip('Разместить меш на поверхности. Плоскость — привязка; дуги — поворот; голубые стрелки — зазор; центр — масштаб.')
-            if label == 'ExtrudeX':
-                self.extrudex_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
-                btn.setToolTip('ExtrudeX 1.01 · Joe Wu. Выберите открытые рёбра. ЛКМ и перетаскивание — Offset; Shift — Extrude; Ctrl — разведение углов; Q — завершить. ПКМ — выбор режима. Ctrl+Z — отменить операцию.')
             if label == 'Crease':
                 self.crease_button=btn
                 btn.setToolTip('Назначить Crease выбранным рёбрам или хард-рёбрам объекта и применить Smooth. Криз удерживает грань, остальные поверхности сглаживаются. ПКМ — вес, уровни и отдельные действия. Ctrl+Z — отменить операцию.')
@@ -1710,7 +1705,11 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def _invoke_tool_button(self, button, name, command):
         self._last_tool_button = button
-        return self._run_tool(name, command)
+        try:
+            return self._run_tool(name, command)
+        finally:
+            # G repeats this tool only while it is still Maya's newest repeat entry.
+            self._repeat_mark = (cmds.repeatLast(cl=1) or [''])[0]
 
     def _last_tool_action(self):
         button = getattr(self, '_last_tool_button', None)
@@ -1720,7 +1719,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def _run_tool(self, name, command):
         if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'LP Maker', 'Select', 'Retop'):return command()
-        if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'ExtrudeX', 'Crease'):
+        if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
                 "UnBevel":"unbevel","Plane Deform":"linear_shift",
@@ -1748,7 +1747,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             stops = (
                 ('curve_editor', lambda: model_pack_curve_editor.shutdown(apply=not interrupted)),
                 ('floater_pattern', model_pack_floater_pattern.shutdown),
-                ('extrudex', model_pack_extrudex.shutdown),
                 ('fast_draft', lambda: model_pack_fast_draft.shutdown(preserve=not interrupted)),
                 ('pencil_curve', model_pack_pencil_curve.shutdown),
                 ('offset', lambda: model_pack_offset.shutdown(apply=not interrupted)),
@@ -2024,7 +2022,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         timer = getattr(self, '_scene_reset_timer', None)
         if timer is not None and timer.isActive():
             return
-        model_pack_extrudex.sync(self)
         model_pack_fast_draft.sync(self)
         model_pack_pencil_curve.sync(self)
         model_pack_curve_editor.sync(self)
@@ -2628,7 +2625,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         model_pack_offset.shutdown()
         model_pack_quad_dome.shutdown()
         model_pack_floater.shutdown()
-        model_pack_extrudex.shutdown()
         model_pack_recurve.detach(self)
         self._clear_hard_edges()
         self._close_edit_panel()
@@ -2812,12 +2808,6 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def tool_floater(self):
         model_pack_floater.toggle(self)
 
-    def tool_extrudex(self):
-        model_pack_extrudex.toggle(self)
-
-    def show_extrudex_menu(self, pos):
-        model_pack_extrudex.menu(self).exec_(self.extrudex_button.mapToGlobal(pos))
-
     def tool_crease(self):
         if self._edit_kind=='crease':
             self._close_edit_panel()
@@ -2990,7 +2980,6 @@ def launch_toolbox():
     from shiboken6 import isValid
 
     close_toolbox()
-    model_pack_extrudex.shutdown()
     model_pack_fast_draft.shutdown()
     model_pack_pencil_curve.shutdown()
     model_pack_curve_editor.shutdown()
