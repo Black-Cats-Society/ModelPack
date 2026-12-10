@@ -273,7 +273,7 @@ def _restore_planar_fans(plan, run_vertices):
 
 
 def _face_runs(mesh: str, fn: om.MFnMesh, face: int,
-               selected: set[int], selected_degree, anchor_ends) -> list[Plan]:
+               selected: set[int], selected_degree, edge_faces, anchor_ends) -> list[Plan]:
     polygon = om.MItMeshPolygon(fn.dagPath())
     polygon.setIndex(face)
     vertices = tuple(polygon.getVertices())
@@ -343,9 +343,10 @@ def _face_runs(mesh: str, fn: om.MFnMesh, face: int,
                 rail_direction = end - start
                 edge_direction = (last_point - first_point).normal()
                 toward_edge = edge_direction if offset == 0 else -edge_direction
-                # Quad endpoints stay on their transverse edges even at an
-                # obtuse corner. Other faces can use an interior end guide.
-                vertex_end = (count != 4 and anchor_ends and selected_count == 1 and selected_degree[vertex] == 1
+                # A cut reaching an open border must split that border edge.
+                # Interior non-quad endpoints may still need a face guide.
+                vertex_end = (count != 4 and anchor_ends and selected_count == 1
+                              and selected_degree[vertex] == 1 and len(edge_faces[rail]) != 1
                               and rail_direction * toward_edge < -.02 * rail_direction.length())
                 if rail_direction * inward <= _EPS or vertex_end:
                     boundary=_face_ray_boundary(fn,face,vertex,start+inward)
@@ -383,7 +384,7 @@ def analyze_bevel_selection(transition_vertices=None, *, anchor_ends=True) -> Be
     for face in range(fn.numPolygons):
         face_edges = selected.intersection(_polygon_edges(fn, face))
         if face not in collapsed and face_edges:
-            runs.extend(_face_runs(mesh, fn, face, selected, degree, anchor_ends))
+            runs.extend(_face_runs(mesh, fn, face, selected, degree, edge_faces, anchor_ends))
             if transition_vertices is None and len(face_edges) >= 2:
                 polygon = tuple(fn.getPolygonVertices(face))
                 if len(polygon) == 3 and any(
