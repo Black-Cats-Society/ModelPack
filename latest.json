@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.229-recurve-fastdraft",
+  "tag_name": "v0.1.230-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-10T11:11:33Z",
-  "body": "- LP Maker: points and region editing, border offset.\n- Includes all 0.1.224 changes (ReSegments across disconnected regions, loop continuity).\n- Documentation updates.\n\nExtrudeX vendor files are obtained separately.",
+  "published_at": "2026-12-10T11:21:49Z",
+  "body": "- Adds Check Normals to Mesh as a floating panel for finding locked normals and converting normal breaks to hard edges.\n- Fixes Angle label dragging in Reset Tube and adds OK and Cancel.\n- ReSegments uses the same sampling for closed polygon belts and edge rings.\n- Includes LP Maker point and region editing and Border Offset from 0.1.229.\n\nValidated the extracted ZIP and tested Check Normals edge detection and a closed ReSegments belt in Maya 2027 on Windows. The installer GUI was not exercised.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.229-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.229-recurve-fastdraft/ModelPack_0.1.229-recurve-fastdraft.zip",
-      "size": 3215911,
-      "digest": "sha256:bc0988f201c375e51839817bfa58d49d9be9313fecc7c173e86c21a13a34d92c"
+      "name": "ModelPack_0.1.230-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.230-recurve-fastdraft/ModelPack_0.1.230-recurve-fastdraft.zip",
+      "size": 3210999,
+      "digest": "sha256:1cbeda9faa84891a409267d381a513fe358db0dc84e0dae375af3f5005554a37"
     }
   ]
 }
