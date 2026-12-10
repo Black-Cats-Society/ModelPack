@@ -36,7 +36,10 @@ class BevelPlan:
 
 
 def _use_native_bevel(plan, count):
-    return plan.has_ngon_turn or (count > 1 and plan.has_folded_junction)
+    # Native bevel does not keep a support endpoint on its transverse
+    # boundary edge when another face in the selection forces n-gon miters.
+    ngon_needs_native = plan.has_ngon_turn and not math.isfinite(plan.boundary_width)
+    return ngon_needs_native or (count > 1 and plan.has_folded_junction)
 
 
 def _box_axes(plan):
@@ -448,13 +451,27 @@ def analyze_bevel_selection(transition_vertices=None, *, anchor_ends=True) -> Be
         surfaces[face] = tuple(tuple(ids[i:i+3]) for i in range(0, len(ids), 3))
     # Keep terminal support cuts off the next source vertex when a transverse
     # edge on the border is shorter than the rails in the rest of the chain.
-    boundary_width = min(
-        (width for run in runs for vertex, rail, width in
-         zip(run.vertices, run.rails, _normal_distances(run))
-         if rail >= 0 and degree[vertex] == 1 and len(edge_faces[rail]) == 1
-         and width > _EPS),
-        default=math.inf,
-    )
+    selected_border = {v for edge, pair in zip(edges, pairs)
+                       if len(edge_faces[edge]) == 1 for v in pair}
+    selected_interior = {v for edge, pair in zip(edges, pairs)
+                         if len(edge_faces[edge]) == 2 for v in pair}
+    border_junctions = selected_border & selected_interior
+    boundary_width = math.inf
+    for run in runs:
+        # A run turning from the interior onto the rim can consume a thin
+        # lip before the other runs reach their width limits.
+        turns_onto_border = any(v in border_junctions for v in run.vertices)
+        constrained = [
+            index for index, (vertex, rail) in enumerate(zip(run.vertices, run.rails))
+            if turns_onto_border
+            or (rail >= 0 and degree[vertex] == 1 and len(edge_faces[rail]) == 1)
+        ]
+        if constrained:
+            widths = _normal_distances(run)
+            boundary_width = min(boundary_width, min(
+                (widths[index] for index in constrained if widths[index] > _EPS),
+                default=math.inf,
+            ))
     return BevelPlan(mesh, edges, pairs, tuple(runs), fn.numVertices,
                      transition_vertices=transition_vertices, face_triangles=surfaces,
                      anchor_ends=anchor_ends, has_folded_junction=folded_junction,
@@ -1506,7 +1523,7 @@ def apply_bevel(amount: float, *, mode: str = "relative",
     try:
         modified = True
         axes = _box_axes(plan)
-        if plan.has_ngon_turn:
+        if _use_native_bevel(plan, 1):
             from .multiple import NativeSlideBevel
             actual = NativeSlideBevel(plan.mesh, plan.edge_ids, mode, 1, 50).update(amount)
         elif axes:
