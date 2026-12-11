@@ -671,13 +671,8 @@ class _ShortcutRouter(QtCore.QObject):
         if isinstance(focus, _TEXT_EDITORS):
             if key == QtCore.Qt.Key_Space:
                 return False        # Typing a space stays typing.
-            panel = popups[0].panel() if popups else settings
-            def commit():
-                if _finish_editor(focus):
-                    action = _apply_target_for(panel)
-                    if action is not None:
-                        action()
-            return self._claim(event, commit)
+            # Enter in a field confirms only that value; Apply needs a second Enter.
+            return self._claim(event, lambda: _finish_editor(focus))
         if key == QtCore.Qt.Key_Space:
             if (isinstance(focus, (QtWidgets.QCheckBox, QtWidgets.QRadioButton))
                     and focus.isEnabled()):
@@ -1504,7 +1499,7 @@ class CursorPopup(QtWidgets.QWidget):
 
         Text fields keep Enter for themselves, and open menus or modal windows
         keep their own keyboard handling."""
-        return self._key_scope(target)
+        return not isinstance(self._focus_widget(), _TEXT_EDITORS) and self._key_scope(target)
 
     def _apply_target(self):
         """Return the callable that commits this panel, when it has one."""

@@ -73,13 +73,16 @@ class Cage:
         self.centers = centers
         self.sides, self.ups = _frames(centers, axes[1])
         s = _project(p, centers)
-        pad = padding * size
+        # Pad each section axis by its own extent so a thin selection keeps a thin cage.
+        floor = size * 1e-3
         self.lo, self.hi = np.zeros((ns, 2)), np.zeros((ns, 2))
         for i in range(ns):
             near = np.abs(s - i) <= 1.
             local = p[near] - centers[i] if np.any(near) else p - centers[i]
             coords = np.stack((local @ self.sides[i], local @ self.ups[i]), 1)
-            self.lo[i], self.hi[i] = coords.min(0) - pad, coords.max(0) + pad
+            lo, hi = coords.min(0), coords.max(0)
+            pad = np.maximum((hi - lo) * padding, floor)
+            self.lo[i], self.hi[i] = lo - pad, hi + pad
         self.divisions = (ns, nt, nu)
         self.points = self.evaluate()
 
@@ -159,6 +162,9 @@ if __name__ == '__main__':  # self-check: identity at rest, bent arc contained, 
     world = Cage(arc, (5, 3, 2), axes=np.eye(3), follow=False)
     assert np.allclose(np.abs(world.sides[0]), [0, 1, 0]) and np.allclose(world.centers[:, 1], world.centers[0, 1])
     assert np.allclose(order_axes(arc, np.eye(3), 2)[0], [0, 0, 1])
+    strip = np.stack((np.zeros(50), np.linspace(0, 10, 50), np.tile([0., .2], 25)), 1)
+    thin = Cage(strip, (3, 2, 2), .05, axes=[[0, 1, 0], [0, 0, 1], [1, 0, 0]])
+    assert (thin.hi - thin.lo).max() < .3  # 0.2-wide strip, 10 long: cage stays ~0.2 wide
     assert np.allclose(from_maya_order(to_maya_order(cage.points), (5, 3, 2)), cage.points)
     mid = cage.centers[2]
     assert np.linalg.norm(mid - arc.mean(0)) > .3  # centreline follows the bend, not the chord

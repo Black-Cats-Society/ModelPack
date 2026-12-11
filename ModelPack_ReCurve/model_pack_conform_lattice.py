@@ -207,7 +207,7 @@ class Host(QtCore.QObject):
         self.follow = QtWidgets.QCheckBox('Follow Bend', self.panel); self.follow.setChecked(True)
         self.follow.setToolTip('Сечения идут по изгибу формы. Выключено — прямая решётка по выбранным осям.')
         self.row(layout, 'Orientation', self.orientation); self.row(layout, 'S Axis', self.s_axis); layout.addWidget(self.follow)
-        hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter — Apply · Esc — Cancel\n'
+        hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter в поле — подтвердить значение\nEnter — Apply · Esc — Cancel\n'
                                 'Смена делений сохраняет текущую деформацию', self.panel)
         hint.setWordWrap(True); hint.setAlignment(QtCore.Qt.AlignCenter); hint.setStyleSheet('color:#a4adb7;font-size:10px;')
         layout.addWidget(hint)
