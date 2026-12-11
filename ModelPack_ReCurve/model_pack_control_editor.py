@@ -122,6 +122,9 @@ class Editor(QtWidgets.QWidget):
         self.before_points = None
         self.previous_soft_selection = None
         self.original_selection = om.MGlobal.getActiveSelectionList().getSelectionStrings()
+        self.original_mode = om.MGlobal.selectionMode()
+        self.original_mask = om.MGlobal.componentSelectionMask()
+        self.original_hilite = om.MGlobal.getHiliteList().getSelectionStrings()
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 6, 0, 0)
         self.curves = QtWidgets.QListWidget()
@@ -950,11 +953,21 @@ class Editor(QtWidgets.QWidget):
             if cmds.undoInfo(query=True, undoName=True) == 'Control Curve Editor':
                 cmds.undo()
             self.discard_created()
-            self.restore_soft_selection()
-            selection = [name for name in self.original_selection if cmds.objExists(name)]
-            cmds.select(selection, replace=True) if selection else cmds.select(clear=True)
-        else:
-            self.restore_soft_selection()
+        self.restore_soft_selection()
+        # CV editing replaced Maya's selection state; Apply must return it as Cancel does.
+        om.MGlobal.setSelectionMode(self.original_mode)
+        om.MGlobal.setComponentSelectionMask(self.original_mask)
+        hilite = om.MSelectionList()
+        for name in self.original_hilite:
+            if cmds.objExists(name):
+                hilite.add(name)
+        om.MGlobal.setHiliteList(hilite)
+        # Not cmds.select: an undo entry here would make the first Undo skip Apply.
+        selection = om.MSelectionList()
+        for name in self.original_selection:
+            if cmds.objExists(name):
+                selection.add(name)
+        om.MGlobal.setActiveSelectionList(selection)
         self.window._control_curve_editor = None
         if self.window._active_tool == 'recurve':
             self.window._active_tool = None
