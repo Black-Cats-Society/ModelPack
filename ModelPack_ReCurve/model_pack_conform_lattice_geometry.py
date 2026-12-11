@@ -44,6 +44,18 @@ def order_axes(points, axes, s_axis=None):
     return np.array([axes[s], axes[t], np.cross(axes[s], axes[t])])
 
 
+def tightest(points, base, divisions, padding=.05, follow=True):
+    """Auto S: the candidate axis whose conformed cage encloses the least volume."""
+    best = None
+    for s in range(3):
+        axes = order_axes(points, base, s)
+        cage = Cage(points, divisions, padding, axes, follow)
+        volume = cage.volume()
+        if best is None or volume < best[0]:
+            best = volume, axes
+    return best[1]
+
+
 class Cage:
     def __init__(self, points, divisions=(4, 3, 2), padding=.05, axes=None, follow=True):
         p = np.asarray(points, float)
@@ -81,6 +93,20 @@ class Cage:
         self.centers = centers = centers[k] + t[:, None] * (centers[k + 1] - centers[k])
         self.sides, self.ups = _frames(centers, axes[1])
         self.divisions = (ns, nt, nu)
+        if follow:  # turn each section about S (within ±45°, so T/U never swap) to its smallest box
+            near = np.rint(np.clip(_project(p, centers), 0, ns - 1)).astype(int)
+            angles = np.linspace(-np.pi / 4, np.pi / 4, 31)
+            cos, sin = np.cos(angles), np.sin(angles)
+            for k in range(ns):
+                local = p[near == k] - centers[k]
+                if len(local) < 3:
+                    continue
+                a, b = local @ self.sides[k], local @ self.ups[k]
+                x = a[:, None] * cos + b[:, None] * sin
+                y = b[:, None] * cos - a[:, None] * sin
+                best = np.argmin(np.ptp(x, 0) * np.ptp(y, 0))
+                self.sides[k], self.ups[k] = (cos[best] * self.sides[k] + sin[best] * self.ups[k],
+                                              cos[best] * self.ups[k] - sin[best] * self.sides[k])
         # Each section starts from its own half-cell, then grows only as much as
         # the interpolated cage needs to contain every point: no slack from neighbours.
         s, i, f, coords = self._local(p)
@@ -103,6 +129,10 @@ class Cage:
         pad = np.maximum((hi - lo) * padding, size * 1e-3)
         self.lo, self.hi = lo - pad, hi + pad
         self.points = self.evaluate()
+
+    def volume(self):
+        area = (self.hi - self.lo).prod(1)
+        return float(((area[:-1] + area[1:]) / 2 * np.linalg.norm(np.diff(self.centers, axis=0), axis=1)).sum())
 
     def evaluate(self):
         ns, nt, nu = self.divisions
@@ -203,4 +233,5 @@ if __name__ == '__main__':  # self-check: identity at rest, bent arc contained, 
     assert np.allclose(from_maya_order(to_maya_order(cage.points), (5, 3, 2)), cage.points)
     mid = cage.centers[2]
     assert np.linalg.norm(mid - arc.mean(0)) > .3  # centreline follows the bend, not the chord
+    assert abs(tightest(bar, np.eye(3), (4, 2, 2))[0] @ [1, 0, 0]) > .99  # Auto S runs along the bent bar
     print('conform lattice geometry ok')

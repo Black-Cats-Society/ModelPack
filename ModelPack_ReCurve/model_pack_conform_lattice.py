@@ -8,7 +8,7 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid, wrapInstance
 from model_pack_offset import transient
 from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
-from model_pack_conform_lattice_geometry import Cage, Binding, to_maya_order, principal_axes, order_axes
+from model_pack_conform_lattice_geometry import Cage, Binding, to_maya_order, principal_axes, order_axes, tightest
 
 ORIENTATIONS = ("Object", "World", "Auto")
 S_AXES = ("Auto", "X", "Y", "Z")
@@ -48,20 +48,22 @@ class Session:
         self.current = self.original.copy()
         self.lattice = self.shape = None; self.closed = False
 
-    def axes(self, points, orientation='Object', s_axis='Auto'):
+    def axes(self, points, orientation='Object', s_axis='Auto', divisions=(4, 3, 2), padding=.05, follow=True):
         if orientation == 'World':
             base = np.eye(3)
         elif orientation == 'Object':
             base = np.array(list(self.matrix)).reshape(4, 4)[:3, :3]
         else:
             base = principal_axes(points)
-        return order_axes(points, base, None if s_axis == 'Auto' or orientation == 'Auto' else 'XYZ'.index(s_axis))
+        if s_axis == 'Auto':
+            return tightest(points, base, divisions, padding, follow)
+        return order_axes(points, base, 'XYZ'.index(s_axis))
 
     def build(self, divisions, padding, influence, orientation='Object', s_axis='Auto', follow=True):
         """(Re)conform the cage around the current shape; earlier cage edits stay baked in."""
         self.remove_lattice()
         points = self.current[self.indices]
-        self.cage = Cage(points, divisions, padding, self.axes(points, orientation, s_axis), follow)
+        self.cage = Cage(points, divisions, padding, self.axes(points, orientation, s_axis, divisions, padding, follow), follow)
         self.binding = Binding(points, self.cage, influence); self.last = None
         self.base = self.current.copy()
         with transient():
@@ -205,7 +207,7 @@ class Host(QtCore.QObject):
         self.orientation = QtWidgets.QComboBox(self.panel); self.orientation.addItems(ORIENTATIONS)
         self.orientation.setToolTip('Оси решётки: Object — оси объекта, World — мировые, Auto — главные оси формы.')
         self.s_axis = QtWidgets.QComboBox(self.panel); self.s_axis.addItems(S_AXES)
-        self.s_axis.setToolTip('Ось S (вдоль формы). Auto — самая длинная сторона.')
+        self.s_axis.setToolTip('Ось S (вдоль формы). Auto — ось, при которой решётка плотнее всего охватывает выделение.')
         self.follow = QtWidgets.QCheckBox('Follow Bend', self.panel); self.follow.setChecked(True)
         self.follow.setToolTip('Сечения идут по изгибу формы. Выключено — прямая решётка по выбранным осям.')
         self.row(layout, 'Orientation', self.orientation); self.row(layout, 'S Axis', self.s_axis); layout.addWidget(self.follow)
