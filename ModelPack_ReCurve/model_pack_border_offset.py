@@ -292,9 +292,10 @@ class BorderSession:
                 for v, q in zip(ring, rim(pts, normals, sides, closed, abs(amount), mode, keep_radius=self.radius))}
 
     def _extrude(self, shape, history):
-        """Extrude with zero offset; return {old border vertex: new vertex}."""
+        """Extrude with zero offset, soft except a hard seam; return {old border vertex: new vertex}."""
         fn = _mesh(shape)
         count = fn.numVertices
+        seam = {frozenset(fn.getEdgeVertices(e)) for e in self.edges}
         cmds.polyExtrudeEdge(['%s.e[%d]' % (shape, e) for e in self.edges], keepFacesTogether=True,
                              offset=0., localTranslateZ=0., smoothingAngle=180., constructionHistory=history)
         fn = _mesh(shape)
@@ -309,6 +310,10 @@ class BorderSession:
             if len(match) != 1:
                 raise ValueError(self.label + ': совпадающие вершины на краю.')
             pairs[match[0]] = v
+        # the old border keeps its vertex ids and becomes the seam to the new strip
+        hard = ['%s.e[%d]' % (shape, e) for e in range(fn.numEdges) if frozenset(fn.getEdgeVertices(e)) in seam]
+        if hard:
+            cmds.polySoftEdge(hard, angle=0, constructionHistory=history)
         return pairs
 
     def update(self, amount):
