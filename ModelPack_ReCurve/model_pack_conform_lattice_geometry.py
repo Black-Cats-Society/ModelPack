@@ -171,12 +171,53 @@ def weights(x, count, influence):
     return w / w.sum(1, keepdims=True)
 
 
+def trilinear(cage, s, t, u):
+    """Point and Jacobian of the piecewise-trilinear cage at lattice coordinates (s, t, u)."""
+    corner, frac = [], []
+    for x, n in zip((s, t, u), cage.shape[:3]):
+        i = np.clip(np.floor(x).astype(int), 0, n - 2); corner.append(i); frac.append(x - i)
+    (i, j, k), (a, b, c) = corner, frac
+    point = np.zeros((len(s), 3)); jac = np.zeros((len(s), 3, 3))
+    for di in (0, 1):
+        for dj in (0, 1):
+            for dk in (0, 1):
+                p = cage[i + di, j + dj, k + dk]
+                wa, wb, wc = (a if di else 1 - a), (b if dj else 1 - b), (c if dk else 1 - c)
+                sa, sb, sc = (1 if di else -1), (1 if dj else -1), (1 if dk else -1)
+                point += (wa * wb * wc)[:, None] * p
+                jac[:, :, 0] += (sa * wb * wc)[:, None] * p
+                jac[:, :, 1] += (wa * sb * wc)[:, None] * p
+                jac[:, :, 2] += (wa * wb * sc)[:, None] * p
+    return point, jac
+
+
+def invert(cage, points, guess, iterations=20):
+    """Lattice coordinates of points inside an arbitrary (hand-edited) cage, by Newton from a guess."""
+    limits = np.array(cage.shape[:3]) - 1.
+    x = np.clip(np.stack(guess, 1).astype(float), 0, limits)
+    for _ in range(iterations):
+        point, jac = trilinear(cage, *x.T)
+        try:
+            step = np.linalg.solve(jac, (points - point)[..., None])[..., 0]
+        except np.linalg.LinAlgError:
+            step = np.einsum('nij,nj->ni', np.linalg.pinv(jac), points - point)
+        x = np.clip(x + np.clip(step, -.5, .5), 0, limits)
+    return tuple(x.T)
+
+
 class Binding:
     """Rest points + rest cage; deformed points follow the cage's displacement."""
     def __init__(self, points, cage, influence=1.5):
-        self.rest = np.asarray(points, float); self.cage = cage
+        self.rest = np.asarray(points, float); self.cage = cage; self.cage_rest = cage.points.copy()
         self.params = cage.parameters(self.rest)
         self.set_influence(influence)
+
+    def reshape(self, points, cage_points):
+        """Adopt a hand-edited cage as the new rest shape without moving the points."""
+        self.rest = np.asarray(points, float)
+        self.params = invert(np.asarray(cage_points, float), self.rest, self.params)
+        self.cage_rest = np.asarray(cage_points, float).copy()
+        self.set_influence(self.influence)
 
     def set_influence(self, influence):
         ns, nt, nu = self.cage.divisions
@@ -188,7 +229,7 @@ class Binding:
                       if len(self.rest) * k <= 3e7 else None)
 
     def deform(self, cage_points):
-        delta = np.asarray(cage_points, float).reshape(self.cage.points.shape) - self.cage.points
+        delta = np.asarray(cage_points, float).reshape(self.cage_rest.shape) - self.cage_rest
         if self.dense is not None:
             return self.rest + self.dense @ delta.reshape(-1, 3).astype(np.float32)
         ws, wt, wu = self.w
@@ -234,4 +275,14 @@ if __name__ == '__main__':  # self-check: identity at rest, bent arc contained, 
     mid = cage.centers[2]
     assert np.linalg.norm(mid - arc.mean(0)) > .3  # centreline follows the bend, not the chord
     assert abs(tightest(bar, np.eye(3), (4, 2, 2))[0] @ [1, 0, 0]) > .99  # Auto S runs along the bent bar
+    # Hand-edited cage: inversion recovers coordinates, and the new rest is an identity.
+    edited = cage.points + np.random.default_rng(2).normal(0, .05, cage.points.shape)
+    st = np.stack([np.random.default_rng(3).uniform(0, n - 1, 300) for n in (5, 3, 2)], 1)
+    inside, _ = trilinear(edited, *st.T)
+    found = np.stack(invert(edited, inside, (st + .2).clip(0).T), 1)
+    assert np.allclose(trilinear(edited, *found.T)[0], inside, atol=1e-6)
+    b.reshape(arc, edited)
+    assert np.allclose(b.deform(edited), arc)
+    shifted = edited.copy(); shifted[2] += [0, 1, 0]
+    assert np.abs(b.deform(shifted) - arc).max() > .3
     print('conform lattice geometry ok')

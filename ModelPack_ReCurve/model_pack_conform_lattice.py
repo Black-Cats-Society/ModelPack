@@ -65,7 +65,7 @@ class Session:
         self.remove_lattice()
         points = self.current[self.indices]
         self.cage = Cage(points, divisions, padding, self.axes(points, orientation, s_axis, divisions, padding, follow), follow)
-        self.binding = Binding(points, self.cage, influence); self.last = None
+        self.binding = Binding(points, self.cage, influence); self.last = None; self.editing = False
         self.base = self.current.copy()
         self.frozen_cage = np.zeros(self.cage.points.shape[:3], bool)  # lattice indices change on rebuild
         with transient():
@@ -105,6 +105,13 @@ class Session:
         self.last = None
         return len(cage), len(parts)
 
+    def edit_cage(self, on):
+        """While on, lattice moves reshape the cage itself; turning off makes that shape the new rest."""
+        if not on and self.editing:
+            self.binding.reshape(self.current[self.indices], self.cage_points())
+            self.base = self.current.copy(); self.last = None
+        self.editing = on
+
     def unfreeze_all(self):
         self.frozen_cage[:] = False; self.frozen_verts[:] = False; self.last = None
 
@@ -116,14 +123,16 @@ class Session:
     def update(self):
         if self.closed or not self.shape or not cmds.objExists(self.shape):
             return
-        cage = self.cage_points()
-        drift = self.frozen_cage & np.any(np.abs(cage - self.cage.points) > 1e-9, axis=3)
+        if self.editing:
+            return False
+        cage = self.cage_points(); rest = self.binding.cage_rest
+        drift = self.frozen_cage & np.any(np.abs(cage - rest) > 1e-9, axis=3)
         if drift.any():  # frozen lattice points snap back to their rest place
-            cage[drift] = self.cage.points[drift]
+            cage[drift] = rest[drift]
             with transient():
                 for i, j, k in zip(*np.nonzero(drift)):
                     cmds.xform('%s.pt[%d][%d][%d]' % (self.shape, i, j, k), worldSpace=True,
-                               translation=tuple(self.cage.points[i, j, k]))
+                               translation=tuple(rest[i, j, k]))
         if self.last is not None and np.array_equal(cage, self.last):
             return False
         self.last = cage
@@ -253,6 +262,11 @@ class Host(QtCore.QObject):
             button.setAutoDefault(False); row.addWidget(button)
             button.clicked.connect(lambda _=False, on=on: self.freeze(on))
         layout.addLayout(row)
+        self.edit_button = QtWidgets.QPushButton('Edit Cage', self.panel); self.edit_button.setCheckable(True)
+        self.edit_button.setAutoDefault(False)
+        self.edit_button.setToolTip('Подправить форму решётки вручную: точки двигаются без деформации объекта. '
+                                    'Отожмите кнопку — новая форма станет исходной.')
+        self.edit_button.toggled.connect(self.edit_cage); layout.addWidget(self.edit_button)
         self.frozen_label = QtWidgets.QLabel(self.panel); self.frozen_label.setAlignment(QtCore.Qt.AlignCenter)
         self.frozen_label.setStyleSheet('color:#a4adb7;font-size:10px;'); layout.addWidget(self.frozen_label)
         hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter в поле — подтвердить значение\n'
@@ -293,6 +307,7 @@ class Host(QtCore.QObject):
                                self.orientation.currentText(), self.s_axis.currentText(), self.follow.isChecked())
         except Exception as exc:
             cmds.warning(str(exc)); return
+        self.edit_button.blockSignals(True); self.edit_button.setChecked(False); self.edit_button.blockSignals(False)
         self.show_frozen()
         for name in (self.session.lattice, self.session.shape):
             node = om.MSelectionList().add(name).getDependNode(0)
@@ -301,6 +316,14 @@ class Host(QtCore.QObject):
     def lost(self):
         if not self.stopped and self.session.lattice and not cmds.objExists(self.session.lattice):
             shutdown()
+
+    def edit_cage(self, on):
+        if self.stopped:
+            return
+        try:
+            self.session.edit_cage(on)
+        except Exception as exc:
+            cmds.warning(str(exc))
 
     def freeze(self, on):
         if self.stopped:
