@@ -46,6 +46,7 @@ class Session:
         self.original = np.array(fn.getPoints(om.MSpace.kWorld))[:, :3]
         self.indices = np.arange(len(self.original)) if verts is None else np.array(verts)
         self.current = self.original.copy()
+        self.frozen_verts = np.zeros(len(self.indices), bool)  # over self.indices; survives rebuilds
         self.lattice = self.shape = None; self.closed = False
 
     def axes(self, points, orientation='Object', s_axis='Auto', divisions=(4, 3, 2), padding=.05, follow=True):
@@ -66,6 +67,7 @@ class Session:
         self.cage = Cage(points, divisions, padding, self.axes(points, orientation, s_axis, divisions, padding, follow), follow)
         self.binding = Binding(points, self.cage, influence); self.last = None
         self.base = self.current.copy()
+        self.frozen_cage = np.zeros(self.cage.points.shape[:3], bool)  # lattice indices change on rebuild
         with transient():
             self.lattice = cmds.createNode('transform', name='mpLattice#', skipSelect=True)
             self.shape = cmds.createNode('lattice', name=self.lattice + 'Shape', parent=self.lattice, skipSelect=True)
@@ -79,9 +81,32 @@ class Session:
                     group = cmds.isolateSelect(panel, q=True, viewObjects=True)
                     if group:
                         cmds.sets(self.lattice, add=group)
+        self.select_lattice()
+
+    def select_lattice(self):
+        with transient():
             cmds.select(self.lattice, replace=True); cmds.hilite(self.lattice, replace=True)
             cmds.selectType(latticePoint=True)
             cmds.setToolTo('moveSuperContext')
+
+    def freeze(self, on=True):
+        """Freeze (or release) the selected lattice points and object vertices."""
+        selection = cmds.ls(selection=True, flatten=True, long=True) or []
+        cage = [n for n in selection if '.pt[' in n and n.split('.')[0].rsplit('|', 1)[-1] in (self.lattice, self.shape)]
+        for name in cage:
+            i, j, k = (int(x) for x in name.split('.pt[', 1)[1].rstrip(']').split(']['))
+            self.frozen_cage[i, j, k] = on
+        mine = cmds.listRelatives(self.mesh, parent=True, fullPath=True)[0]
+        parts = [n for n in selection if '.' in n and '.pt[' not in n and n.split('.')[0] in (mine, self.mesh)]
+        if parts:
+            verts = {int(v.rsplit('[', 1)[1][:-1])
+                     for v in cmds.ls(cmds.polyListComponentConversion(parts, toVertex=True), flatten=True)}
+            self.frozen_verts[np.isin(self.indices, list(verts))] = on
+        self.last = None
+        return len(cage), len(parts)
+
+    def unfreeze_all(self):
+        self.frozen_cage[:] = False; self.frozen_verts[:] = False; self.last = None
 
     def cage_points(self):
         flat = cmds.xform(self.shape + '.pt[*][*][*]', q=True, worldSpace=True, translation=True)
@@ -92,11 +117,20 @@ class Session:
         if self.closed or not self.shape or not cmds.objExists(self.shape):
             return
         cage = self.cage_points()
+        drift = self.frozen_cage & np.any(np.abs(cage - self.cage.points) > 1e-9, axis=3)
+        if drift.any():  # frozen lattice points snap back to their rest place
+            cage[drift] = self.cage.points[drift]
+            with transient():
+                for i, j, k in zip(*np.nonzero(drift)):
+                    cmds.xform('%s.pt[%d][%d][%d]' % (self.shape, i, j, k), worldSpace=True,
+                               translation=tuple(self.cage.points[i, j, k]))
         if self.last is not None and np.array_equal(cage, self.last):
             return False
         self.last = cage
         self.current = self.base.copy()
-        self.current[self.indices] = self.binding.deform(cage)
+        moved = self.binding.deform(cage)
+        moved[self.frozen_verts] = self.base[self.indices][self.frozen_verts]
+        self.current[self.indices] = moved
         self.write(self.current)
         return True
 
@@ -211,7 +245,18 @@ class Host(QtCore.QObject):
         self.follow = QtWidgets.QCheckBox('Follow Bend', self.panel); self.follow.setChecked(True)
         self.follow.setToolTip('Сечения идут по изгибу формы. Выключено — прямая решётка по выбранным осям.')
         self.row(layout, 'Orientation', self.orientation); self.row(layout, 'S Axis', self.s_axis); layout.addWidget(self.follow)
-        hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter в поле — подтвердить значение\nEnter — Apply · Esc — Cancel\n'
+        row = QtWidgets.QHBoxLayout()
+        self.freeze_button = QtWidgets.QPushButton('Freeze', self.panel); self.unfreeze_button = QtWidgets.QPushButton('Unfreeze', self.panel)
+        self.freeze_button.setToolTip('Заморозить выбранное: точки решётки остаются на месте, вершины объекта не двигаются.')
+        self.unfreeze_button.setToolTip('Снять заморозку с выбранного; без выделения — со всего.')
+        for button, on in ((self.freeze_button, True), (self.unfreeze_button, False)):
+            button.setAutoDefault(False); row.addWidget(button)
+            button.clicked.connect(lambda _=False, on=on: self.freeze(on))
+        layout.addLayout(row)
+        self.frozen_label = QtWidgets.QLabel(self.panel); self.frozen_label.setAlignment(QtCore.Qt.AlignCenter)
+        self.frozen_label.setStyleSheet('color:#a4adb7;font-size:10px;'); layout.addWidget(self.frozen_label)
+        hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter в поле — подтвердить значение\n'
+                                'Freeze — выделите точки решётки или вершины объекта\nEnter — Apply · Esc — Cancel\n'
                                 'Смена делений сохраняет текущую деформацию', self.panel)
         hint.setWordWrap(True); hint.setAlignment(QtCore.Qt.AlignCenter); hint.setStyleSheet('color:#a4adb7;font-size:10px;')
         layout.addWidget(hint)
@@ -248,6 +293,7 @@ class Host(QtCore.QObject):
                                self.orientation.currentText(), self.s_axis.currentText(), self.follow.isChecked())
         except Exception as exc:
             cmds.warning(str(exc)); return
+        self.show_frozen()
         for name in (self.session.lattice, self.session.shape):
             node = om.MSelectionList().add(name).getDependNode(0)
             self.node_callbacks.append(om.MNodeMessage.addNodePreRemovalCallback(node, lambda *_: QtCore.QTimer.singleShot(0, self.lost)))
@@ -255,6 +301,24 @@ class Host(QtCore.QObject):
     def lost(self):
         if not self.stopped and self.session.lattice and not cmds.objExists(self.session.lattice):
             shutdown()
+
+    def freeze(self, on):
+        if self.stopped:
+            return
+        try:
+            cage, parts = self.session.freeze(on)
+            if not on and not cage and not parts:
+                self.session.unfreeze_all()
+            elif not cage and not parts:
+                cmds.warning('Lattice: выделите точки решётки или вершины объекта для заморозки.')
+            self.session.select_lattice()
+            self.show_frozen(); self.refresh()
+        except Exception as exc:
+            cmds.warning(str(exc))
+
+    def show_frozen(self):
+        cage, verts = int(self.session.frozen_cage.sum()), int(self.session.frozen_verts.sum())
+        self.frozen_label.setText('Frozen: %d lattice pts · %d verts' % (cage, verts) if cage or verts else '')
 
     def set_influence(self, value):
         if not self.stopped:
