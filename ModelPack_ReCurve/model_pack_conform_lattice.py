@@ -8,7 +8,10 @@ from PySide6 import QtCore, QtWidgets
 from shiboken6 import isValid, wrapInstance
 from model_pack_offset import transient
 from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
-from model_pack_conform_lattice_geometry import Cage, Binding, to_maya_order
+from model_pack_conform_lattice_geometry import Cage, Binding, to_maya_order, principal_axes, order_axes
+
+ORIENTATIONS = ("Object", "World", "Auto")
+S_AXES = ("Auto", "X", "Y", "Z")
 
 KIND = 'conform_lattice'
 _HOST = None
@@ -45,11 +48,21 @@ class Session:
         self.current = self.original.copy()
         self.lattice = self.shape = None; self.closed = False
 
-    def build(self, divisions, padding, influence):
+    def axes(self, points, orientation='Object', s_axis='Auto'):
+        if orientation == 'World':
+            base = np.eye(3)
+        elif orientation == 'Object':
+            base = np.array(list(self.matrix)).reshape(4, 4)[:3, :3]
+        else:
+            base = principal_axes(points)
+        return order_axes(points, base, None if s_axis == 'Auto' or orientation == 'Auto' else 'XYZ'.index(s_axis))
+
+    def build(self, divisions, padding, influence, orientation='Object', s_axis='Auto', follow=True):
         """(Re)conform the cage around the current shape; earlier cage edits stay baked in."""
         self.remove_lattice()
-        self.cage = Cage(self.current[self.indices], divisions, padding)
-        self.binding = Binding(self.current[self.indices], self.cage, influence)
+        points = self.current[self.indices]
+        self.cage = Cage(points, divisions, padding, self.axes(points, orientation, s_axis), follow)
+        self.binding = Binding(points, self.cage, influence); self.last = None
         self.base = self.current.copy()
         with transient():
             self.lattice = cmds.createNode('transform', name='mpLattice#', skipSelect=True)
@@ -76,17 +89,23 @@ class Session:
     def update(self):
         if self.closed or not self.shape or not cmds.objExists(self.shape):
             return
+        cage = self.cage_points()
+        if self.last is not None and np.array_equal(cage, self.last):
+            return
+        self.last = cage
         self.current = self.base.copy()
-        self.current[self.indices] = self.binding.deform(self.cage_points())
+        self.current[self.indices] = self.binding.deform(cage)
         self.write(self.current)
 
     def write(self, world):
         with transient():
-            self.fn.setPoints([om.MPoint(*p) for p in world], om.MSpace.kWorld)
+            self.fn.setPoints(om.MPointArray(world.tolist()), om.MSpace.kWorld)
 
     def remove_lattice(self):
         with transient():
             if self.lattice and cmds.objExists(self.lattice):
+                # Drop the Move manipulator off the lattice points before the node goes away.
+                cmds.select(clear=True); cmds.hilite(self.lattice, unHilite=True)
                 cmds.delete(self.lattice)
         self.lattice = self.shape = None
 
@@ -159,6 +178,9 @@ class Host(QtCore.QObject):
         super().__init__(window); self.window_ref = weakref.ref(window); self.panel = None; self.session = None
         self.compact_size = QtCore.QSize(window.size()); self.stopped = False; self.callbacks = []; self.node_callbacks = []
         self.timer = QtCore.QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.refresh)
+        # Spin-box arrows auto-repeat while Maya is busy: rebuild once after the value settles.
+        self.rebuild_timer = QtCore.QTimer(self); self.rebuild_timer.setSingleShot(True); self.rebuild_timer.setInterval(250)
+        self.rebuild_timer.timeout.connect(self.rebuild)
 
     def window(self):
         w = self.window_ref(); return w if w is not None and isValid(w) else None
@@ -178,6 +200,13 @@ class Host(QtCore.QObject):
         self.padding.setValue(.05); self.padding.setKeyboardTracking(False)
         self.padding.setToolTip('Зазор между решёткой и поверхностью (доля размера объекта).')
         self.row(layout, 'Influence', self.influence); self.row(layout, 'Padding', self.padding)
+        self.orientation = QtWidgets.QComboBox(self.panel); self.orientation.addItems(ORIENTATIONS)
+        self.orientation.setToolTip('Оси решётки: Object — оси объекта, World — мировые, Auto — главные оси формы.')
+        self.s_axis = QtWidgets.QComboBox(self.panel); self.s_axis.addItems(S_AXES)
+        self.s_axis.setToolTip('Ось S (вдоль формы). Auto — самая длинная сторона.')
+        self.follow = QtWidgets.QCheckBox('Follow Bend', self.panel); self.follow.setChecked(True)
+        self.follow.setToolTip('Сечения идут по изгибу формы. Выключено — прямая решётка по выбранным осям.')
+        self.row(layout, 'Orientation', self.orientation); self.row(layout, 'S Axis', self.s_axis); layout.addWidget(self.follow)
         hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter — Apply · Esc — Cancel\n'
                                 'Смена делений сохраняет текущую деформацию', self.panel)
         hint.setWordWrap(True); hint.setAlignment(QtCore.Qt.AlignCenter); hint.setStyleSheet('color:#a4adb7;font-size:10px;')
@@ -189,7 +218,10 @@ class Host(QtCore.QObject):
         self.apply_button.setProperty('primary', True); self.apply_button.clicked.connect(lambda: shutdown(apply=True))
         self.cancel_button.clicked.connect(lambda: shutdown()); layout.addLayout(row)
         for field in self.divisions + [self.padding]:
-            field.valueChanged.connect(self.rebuild)
+            field.valueChanged.connect(lambda *_: self.rebuild_timer.start())
+        for field in (self.orientation, self.s_axis):
+            field.currentIndexChanged.connect(lambda *_: self.rebuild_timer.start())
+        self.follow.toggled.connect(lambda *_: self.rebuild_timer.start())
         self.influence.valueChanged.connect(self.set_influence)
         self.rebuild()
         show_cursor_panel(window, self.panel, 'Lattice')
@@ -208,7 +240,8 @@ class Host(QtCore.QObject):
             om.MMessage.removeCallback(callback)
         self.node_callbacks = []
         try:
-            self.session.build([f.value() for f in self.divisions], self.padding.value(), self.influence.value())
+            self.session.build([f.value() for f in self.divisions], self.padding.value(), self.influence.value(),
+                               self.orientation.currentText(), self.s_axis.currentText(), self.follow.isChecked())
         except Exception as exc:
             cmds.warning(str(exc)); return
         for name in (self.session.lattice, self.session.shape):
@@ -222,7 +255,7 @@ class Host(QtCore.QObject):
 
     def set_influence(self, value):
         if not self.stopped:
-            self.session.binding.set_influence(value); self.refresh()
+            self.session.binding.set_influence(value); self.session.last = None; self.refresh()
 
     def refresh(self):
         if self.stopped:
@@ -266,7 +299,7 @@ class Host(QtCore.QObject):
     def stop(self, apply=False):
         if self.stopped:
             return
-        self.stopped = True; self.timer.stop()
+        self.stopped = True; self.timer.stop(); self.rebuild_timer.stop()
         app = QtWidgets.QApplication.instance()
         if app:
             app.removeEventFilter(self)

@@ -28,15 +28,31 @@ def _project(points, centers):
     return best + f[np.arange(len(points)), best]
 
 
+def principal_axes(points):
+    p = np.asarray(points, float)
+    _, vectors = np.linalg.eigh(np.cov((p - p.mean(0)).T) if len(p) > 1 else np.eye(3))
+    return vectors[:, ::-1].T
+
+
+def order_axes(points, axes, s_axis=None):
+    """Rows (S, T, U): S is the given axis index or the longest extent, T the longer of the rest."""
+    axes = np.asarray(axes, float)
+    axes = axes / np.maximum(np.linalg.norm(axes, axis=1, keepdims=True), 1e-12)
+    extent = np.ptp(np.asarray(points, float) @ axes.T, 0)
+    s = int(np.argmax(extent)) if s_axis is None else int(s_axis)
+    t, u = sorted((i for i in range(3) if i != s), key=lambda i: -extent[i])
+    return np.array([axes[s], axes[t], np.cross(axes[s], axes[t])])
+
+
 class Cage:
-    def __init__(self, points, divisions=(4, 3, 2), padding=.05):
+    def __init__(self, points, divisions=(4, 3, 2), padding=.05, axes=None, follow=True):
         p = np.asarray(points, float)
         ns, nt, nu = (int(d) for d in divisions)
         if len(p) < 1 or min(ns, nt, nu) < 2:
             raise ValueError('Lattice: нужно минимум 2 деления по каждой оси и непустая геометрия.')
-        center = p.mean(0)
-        _, vectors = np.linalg.eigh(np.cov((p - center).T) if len(p) > 1 else np.eye(3))
-        axes = vectors[:, ::-1].T  # longest first
+        axes = order_axes(p, principal_axes(p)) if axes is None else np.asarray(axes, float)  # rows S, T, U
+        lo3, hi3 = (p @ axes.T).min(0), (p @ axes.T).max(0)
+        center = ((lo3 + hi3) / 2) @ axes  # bounding-box centre: dense details do not pull the cage
         size = np.ptp(p, 0).max() or 1.
         along = (p - center) @ axes[0]
         # First pass: section centroids along the principal axis give the bend.
@@ -44,10 +60,11 @@ class Cage:
         step = max(stations[1] - stations[0], size * 1e-6)
         centers = center + stations[:, None] * axes[0]
         bins = np.clip(np.rint((along - along.min()) / step).astype(int), 0, ns - 1)
-        for i in range(ns):
+        for i in range(ns if follow else 0):
             if np.any(bins == i):
-                local = p[bins == i] - center
-                centers[i] = center + stations[i] * axes[0] + local.mean(0) - (local.mean(0) @ axes[0]) * axes[0]
+                local = (p[bins == i] - center) @ axes[1:].T
+                mid = (local.min(0) + local.max(0)) / 2
+                centers[i] = center + stations[i] * axes[0] + mid @ axes[1:]
         # Second pass: resample stations evenly over the points' extent on that curve.
         s = _project(p, centers)
         knots = np.linspace(s.min(), s.max(), ns)
@@ -108,9 +125,15 @@ class Binding:
         ns, nt, nu = self.cage.divisions
         self.influence = influence
         self.w = [weights(x, n, influence) for x, n in zip(self.params, (ns, nt, nu))]
+        k = ns * nt * nu
+        # Dense weights make each drag a single matrix product; skip when it would not fit in ~120 MB.
+        self.dense = (np.einsum('ni,nj,nk->nijk', *self.w).reshape(len(self.rest), k).astype(np.float32)
+                      if len(self.rest) * k <= 3e7 else None)
 
     def deform(self, cage_points):
         delta = np.asarray(cage_points, float).reshape(self.cage.points.shape) - self.cage.points
+        if self.dense is not None:
+            return self.rest + self.dense @ delta.reshape(-1, 3).astype(np.float32)
         ws, wt, wu = self.w
         return self.rest + np.einsum('ni,nj,nk,ijkc->nc', ws, wt, wu, delta, optimize=True)
 
@@ -132,7 +155,10 @@ if __name__ == '__main__':  # self-check: identity at rest, bent arc contained, 
     b = Binding(arc, cage)
     assert np.allclose(b.deform(cage.points), arc)
     moved = cage.points + [1, 2, 3]
-    assert np.allclose(b.deform(moved), arc + [1, 2, 3])
+    assert np.allclose(b.deform(moved), arc + [1, 2, 3], atol=1e-4)
+    world = Cage(arc, (5, 3, 2), axes=np.eye(3), follow=False)
+    assert np.allclose(np.abs(world.sides[0]), [0, 1, 0]) and np.allclose(world.centers[:, 1], world.centers[0, 1])
+    assert np.allclose(order_axes(arc, np.eye(3), 2)[0], [0, 0, 1])
     assert np.allclose(from_maya_order(to_maya_order(cage.points), (5, 3, 2)), cage.points)
     mid = cage.centers[2]
     assert np.linalg.norm(mid - arc.mean(0)) > .3  # centreline follows the bend, not the chord
