@@ -33,6 +33,8 @@ def launch():
     if old_pencil is not None:old_pencil.shutdown()
     old_dome=sys.modules.get('model_pack_quad_dome')
     if old_dome is not None:old_dome.shutdown()
+    old_lattice=sys.modules.get('model_pack_conform_lattice')
+    if old_lattice is not None:old_lattice.shutdown()
     old_floater=sys.modules.get('model_pack_floater')
     if old_floater is not None:old_floater.shutdown()
     old_extrudex=sys.modules.get('model_pack_extrudex')
@@ -89,7 +91,7 @@ def launch():
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","model_pack_linear_shift","recurve_faces","recurve_colors","recurve_saved_curves","model_pack_recurve",
                  "model_pack_events","model_pack_tool_icons","model_pack_pie","model_pack_customize","model_pack_nonplanar_hp","model_pack_retop_strokes","model_pack_retop_smart","model_pack_retop","model_pack_lp_profile","model_pack_lp_radial","model_pack_lp_shading","model_pack_lp_join","model_pack_lp_loops","model_pack_lp_features","model_pack_lp_quads","model_pack_lp_simplify","model_pack_lp_core","model_pack_lp_maker","model_pack_selection.repeat","recurve_controls","model_pack_control_editor","model_pack_curve_mesh",
                  "model_pack_draft.core","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
-                 "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):
+                 "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_conform_lattice_geometry","model_pack_conform_lattice","model_pack_floater_geometry","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):
         if name in sys.modules:
             _reload_module(name)
     bevel_session = sys.modules.get("model_pack_bevel.session")

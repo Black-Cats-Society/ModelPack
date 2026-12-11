@@ -60,6 +60,7 @@ import model_pack_curve_editor
 import model_pack_floater_pattern
 import model_pack_offset
 import model_pack_quad_dome
+import model_pack_conform_lattice
 import model_pack_floater
 import model_pack_crease
 import model_pack_auto_merge
@@ -1409,6 +1410,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Pencil Curve", "pencil_curve.svg", self.tool_pencil_curve, None),
             ("Offset", "offset.svg", self.tool_offset, None),
             ("Quad Dome", "quad_dome.svg", self.tool_quad_dome, None),
+            ("Lattice", None, lambda: model_pack_conform_lattice.toggle(self), None),
             ("Floater", "floater.svg", self.tool_floater, None),
             ("Floater Fit", "surface_fit.svg", self.tool_surface_fit, None),
             ("Curve Mesh", "", lambda: model_pack_curve_mesh.toggle(self), None),
@@ -1461,6 +1463,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if label == 'Offset':
                 self.offset_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setToolTip('Offset выбранного полигона с сохранением исходного радиуса скруглений; на открытых краях — выдавливание постоянной ширины. ЛКМ — отступ; Enter — применить; Esc — отменить.')
+            if label == 'Lattice':
+                self.conform_lattice_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
+                btn.setToolTip('Решётка, подогнанная под форму объекта или выделенных компонентов. Точки двигаются Move-тулом (W); Influence — чувствительность. Enter — применить, Esc — отменить.')
             if label == 'Quad Dome':
                 self.quad_dome_button=btn;btn.setCheckable(True);btn.setFocusPolicy(QtCore.Qt.NoFocus)
                 btn.setToolTip('Квадовая скруглённая крышка выбранной плоской поверхности. Height — высота; Rings — плотность. Нечётный контур дополняется одной вершиной.')
@@ -1682,7 +1687,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def _run_tool(self, name, command):
         if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
-        if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease'):
+        if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease', 'Lattice'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
                 "UnBevel":"unbevel","Plane Deform":"linear_shift",
@@ -1714,6 +1719,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 ('pencil_curve', model_pack_pencil_curve.shutdown),
                 ('offset', lambda: model_pack_offset.shutdown(apply=not interrupted)),
                 ('quad_dome', lambda: model_pack_quad_dome.shutdown(apply=not interrupted)),
+                (model_pack_conform_lattice.KIND, lambda: model_pack_conform_lattice.shutdown(apply=not interrupted)),
                 ('floater', lambda: model_pack_floater.shutdown(apply=not interrupted)),
                 ('surface_fit', lambda: model_pack_surface_fit_ui.close(self)),
                 ('recurve', lambda: model_pack_recurve.close_panel(self)),
@@ -1989,6 +1995,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         model_pack_floater_pattern.sync(self)
         model_pack_offset.sync(self)
         model_pack_quad_dome.sync(self)
+        model_pack_conform_lattice.sync(self)
         model_pack_floater.sync(self)
         model_pack_recurve.sync_buttons(self)
         context = cmds.currentCtx()
@@ -2687,6 +2694,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         model_pack_floater_pattern.shutdown()
         model_pack_offset.shutdown()
         model_pack_quad_dome.shutdown()
+        model_pack_conform_lattice.shutdown()
         model_pack_floater.shutdown()
         model_pack_recurve.detach(self)
         self._clear_hard_edges()
@@ -3056,6 +3064,7 @@ def launch_toolbox():
     model_pack_floater_pattern.shutdown()
     model_pack_offset.shutdown()
     model_pack_quad_dome.shutdown()
+    model_pack_conform_lattice.shutdown()
     model_pack_floater.shutdown()
     # Old windows call this helper too. Upgrade teardown before closing them.
     import model_pack_mirror_session
@@ -3080,7 +3089,7 @@ def launch_toolbox():
                  "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop","model_pack_lp_profile","model_pack_lp_radial","model_pack_lp_shading","model_pack_lp_join","model_pack_lp_core","model_pack_lp_maker","model_pack_tool_icons","model_pack_pie","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
-                 "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):
+                 "model_pack_draft.boolean_cleanup","model_pack_draft.snapping","model_pack_draft.hotkey_snaps","model_pack_draft.preview","model_pack_draft.patterns","model_pack_draft.tool","model_pack_fast_draft","model_pack_pencil_fit","model_pack_pencil_curve","model_pack_offset_geometry","model_pack_offset","model_pack_quad_dome_geometry","model_pack_quad_dome_mesh","model_pack_quad_dome","model_pack_conform_lattice_geometry","model_pack_conform_lattice","model_pack_floater_geometry","model_pack_mesh_safety","model_pack_floater_node","model_pack_floater_surface","model_pack_floater_surface_node","model_pack_floater","model_pack_surface_fit","model_pack_surface_fit_ui"):
         if name in sys.modules:
             importlib.reload(sys.modules[name])
     global model_pack_ui

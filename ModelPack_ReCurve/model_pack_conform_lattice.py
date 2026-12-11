@@ -1,0 +1,299 @@
+"""Model Pack Lattice: a cage conformed to the object's shape, edited with Maya's own Move tool."""
+import weakref
+import numpy as np
+from pathlib import Path
+from maya import cmds
+from maya.api import OpenMaya as om, OpenMayaUI as omui
+from PySide6 import QtCore, QtWidgets
+from shiboken6 import isValid, wrapInstance
+from model_pack_offset import transient
+from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
+from model_pack_conform_lattice_geometry import Cage, Binding, to_maya_order
+
+KIND = 'conform_lattice'
+_HOST = None
+
+
+def selected_vertices():
+    selection = cmds.ls(selection=True, long=True) or []
+    meshes = {cmds.listRelatives(n.split('.')[0], parent=True, fullPath=True)[0]
+              if cmds.nodeType(n.split('.')[0]) == 'mesh' else n.split('.')[0] for n in selection}
+    meshes = {m for m in meshes if cmds.listRelatives(m, shapes=True, type='mesh', noIntermediate=True)}
+    if len(meshes) != 1:
+        raise ValueError('Lattice: выберите один меш или его компоненты.')
+    shape = cmds.listRelatives(meshes.pop(), shapes=True, type='mesh', noIntermediate=True, fullPath=True)[0]
+    components = [n for n in selection if '.' in n]
+    if not components:
+        return shape, None
+    verts = cmds.ls(cmds.polyListComponentConversion(components, toVertex=True), flatten=True)
+    return shape, sorted({int(v.rsplit('[', 1)[1][:-1]) for v in verts})
+
+
+class Session:
+    def __init__(self):
+        from recurve import mesh, snapshot
+        shape, verts = selected_vertices()
+        fn = mesh(shape); path = fn.dagPath(); self.mesh = path.fullPathName()
+        if path.isInstanced() or cmds.referenceQuery(self.mesh, isNodeReferenced=True):
+            raise ValueError('Lattice: нужен локальный меш без instances.')
+        if om.MFnDependencyNode(path.node()).findPlug('inMesh', False).isLocked:
+            raise ValueError('Lattice: меш заблокирован.')
+        self.fn = fn; self.before = snapshot(fn); self.matrix = path.inclusiveMatrix()
+        self.selection = om.MGlobal.getActiveSelectionList(); self.hilite = om.MGlobal.getHiliteList()
+        self.original = np.array(fn.getPoints(om.MSpace.kWorld))[:, :3]
+        self.indices = np.arange(len(self.original)) if verts is None else np.array(verts)
+        self.current = self.original.copy()
+        self.lattice = self.shape = None; self.closed = False
+
+    def build(self, divisions, padding, influence):
+        """(Re)conform the cage around the current shape; earlier cage edits stay baked in."""
+        self.remove_lattice()
+        self.cage = Cage(self.current[self.indices], divisions, padding)
+        self.binding = Binding(self.current[self.indices], self.cage, influence)
+        self.base = self.current.copy()
+        with transient():
+            self.lattice = cmds.createNode('transform', name='mpLattice#', skipSelect=True)
+            self.shape = cmds.createNode('lattice', name=self.lattice + 'Shape', parent=self.lattice, skipSelect=True)
+            for axis, count in zip('stu', divisions):
+                cmds.setAttr('%s.%sDivisions' % (self.shape, axis), count)
+            flat = to_maya_order(self.cage.points)
+            for i, p in enumerate(flat):
+                cmds.setAttr('%s.controlPoints[%d]' % (self.shape, i), *p, type='double3')
+            for panel in cmds.getPanel(type='modelPanel') or []:
+                if cmds.isolateSelect(panel, q=True, state=True):
+                    group = cmds.isolateSelect(panel, q=True, viewObjects=True)
+                    if group:
+                        cmds.sets(self.lattice, add=group)
+            cmds.select(self.lattice, replace=True); cmds.hilite(self.lattice, replace=True)
+            cmds.selectType(latticePoint=True)
+            cmds.setToolTo('moveSuperContext')
+
+    def cage_points(self):
+        flat = cmds.xform(self.shape + '.pt[*][*][*]', q=True, worldSpace=True, translation=True)
+        ns, nt, nu = self.cage.divisions
+        return np.asarray(flat, float).reshape(nu, nt, ns, 3).transpose(2, 1, 0, 3)
+
+    def update(self):
+        if self.closed or not self.shape or not cmds.objExists(self.shape):
+            return
+        self.current = self.base.copy()
+        self.current[self.indices] = self.binding.deform(self.cage_points())
+        self.write(self.current)
+
+    def write(self, world):
+        with transient():
+            self.fn.setPoints([om.MPoint(*p) for p in world], om.MSpace.kWorld)
+
+    def remove_lattice(self):
+        with transient():
+            if self.lattice and cmds.objExists(self.lattice):
+                cmds.delete(self.lattice)
+        self.lattice = self.shape = None
+
+    def restore(self):
+        self.remove_lattice(); self.write(self.original)
+        with transient():
+            om.MGlobal.setHiliteList(self.hilite); om.MGlobal.setActiveSelectionList(self.selection)
+
+    def cancel(self):
+        if not self.closed:
+            self.restore(); self.closed = True
+
+    def commit(self):
+        if self.closed:
+            return
+        final = self.current.copy(); self.restore(); self.closed = True
+        if np.abs(final - self.original).max() <= 1e-9:
+            return
+        if not cmds.undoInfo(q=True, state=True):
+            raise ValueError('Lattice: включите Undo для применения.')
+        import recurve
+        from recurve import copy_mesh_data
+        if recurve.SESSION is not None:
+            raise ValueError('Завершите текущий Control Curve.')
+        if not cmds.pluginInfo('recurve', q=True, loaded=True):
+            cmds.loadPlugin(str(Path(__file__).with_name('recurve.py')))
+        inverse = self.matrix.inverse()
+        after = copy_mesh_data(self.before)
+        om.MFnMesh(after).setPoints([om.MPoint(*p) * inverse for p in final], om.MSpace.kObject)
+        recurve.PENDING = (self.mesh, self.before, after, self.selection, self.selection)
+        cmds.undoInfo(openChunk=True, chunkName='Lattice')
+        try:
+            cmds.recurveApply()
+        finally:
+            recurve.PENDING = None; cmds.undoInfo(closeChunk=True)
+
+
+def active():
+    return _HOST is not None and not _HOST.stopped
+
+
+def shutdown(apply=False):
+    global _HOST
+    host, _HOST = _HOST, None
+    if host is not None and isValid(host):
+        host.stop(apply)
+
+
+def toggle(window):
+    global _HOST
+    if active() and _HOST.window() is window:
+        shutdown(apply=True); return
+    shutdown(); window._prepare_tool(KIND)
+    _HOST = Host(window)
+    try:
+        _HOST.start()
+    except Exception as exc:
+        shutdown(); cmds.warning(str(exc))
+
+
+def sync(window):
+    button = getattr(window, 'conform_lattice_button', None)
+    checked = active() and _HOST.window() is window
+    if button is not None and button.isChecked() != checked:
+        button.setChecked(checked)
+
+
+class Host(QtCore.QObject):
+    def __init__(self, window):
+        super().__init__(window); self.window_ref = weakref.ref(window); self.panel = None; self.session = None
+        self.compact_size = QtCore.QSize(window.size()); self.stopped = False; self.callbacks = []; self.node_callbacks = []
+        self.timer = QtCore.QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.refresh)
+
+    def window(self):
+        w = self.window_ref(); return w if w is not None and isValid(w) else None
+
+    def start(self):
+        self.session = Session(); window = self.window()
+        self.panel = QtWidgets.QWidget(window); self.panel.setObjectName('modelPackLatticeSettings')
+        layout = QtWidgets.QVBoxLayout(self.panel); layout.setContentsMargins(0, 5, 0, 0); layout.setSpacing(6)
+        self.divisions = []
+        for title, value in (('S Divisions', 4), ('T Divisions', 3), ('U Divisions', 2)):
+            field = QtWidgets.QSpinBox(self.panel); field.setRange(2, 16); field.setValue(value); field.setKeyboardTracking(False)
+            self.divisions.append(field); self.row(layout, title, field)
+        self.influence = QtWidgets.QDoubleSpinBox(self.panel); self.influence.setRange(.6, 8.); self.influence.setSingleStep(.25)
+        self.influence.setValue(1.5); self.influence.setKeyboardTracking(False)
+        self.influence.setToolTip('Чувствительность: радиус влияния точки решётки в ячейках (как Local Influence у Maya lattice).')
+        self.padding = QtWidgets.QDoubleSpinBox(self.panel); self.padding.setRange(0., .5); self.padding.setSingleStep(.01)
+        self.padding.setValue(.05); self.padding.setKeyboardTracking(False)
+        self.padding.setToolTip('Зазор между решёткой и поверхностью (доля размера объекта).')
+        self.row(layout, 'Influence', self.influence); self.row(layout, 'Padding', self.padding)
+        hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter — Apply · Esc — Cancel\n'
+                                'Смена делений сохраняет текущую деформацию', self.panel)
+        hint.setWordWrap(True); hint.setAlignment(QtCore.Qt.AlignCenter); hint.setStyleSheet('color:#a4adb7;font-size:10px;')
+        layout.addWidget(hint)
+        row = QtWidgets.QHBoxLayout()
+        self.apply_button = QtWidgets.QPushButton('Apply', self.panel); self.cancel_button = QtWidgets.QPushButton('Cancel', self.panel)
+        for button in (self.apply_button, self.cancel_button):
+            button.setAutoDefault(False); button.setMinimumHeight(30); row.addWidget(button)
+        self.apply_button.setProperty('primary', True); self.apply_button.clicked.connect(lambda: shutdown(apply=True))
+        self.cancel_button.clicked.connect(lambda: shutdown()); layout.addLayout(row)
+        for field in self.divisions + [self.padding]:
+            field.valueChanged.connect(self.rebuild)
+        self.influence.valueChanged.connect(self.set_influence)
+        self.rebuild()
+        show_cursor_panel(window, self.panel, 'Lattice')
+        self.callbacks = [om.MSceneMessage.addCallback(kind, lambda *_: shutdown())
+                          for kind in (om.MSceneMessage.kBeforeNew, om.MSceneMessage.kBeforeOpen)]
+        QtWidgets.QApplication.instance().installEventFilter(self); sync(window)
+        window.layout().activate(); window.resize(window.width(), window.sizeHint().height())
+
+    def row(self, layout, title, field):
+        row = QtWidgets.QHBoxLayout(); row.addWidget(QtWidgets.QLabel(title, self.panel)); row.addWidget(field); layout.addLayout(row)
+
+    def rebuild(self, *_):
+        if self.stopped:
+            return
+        for callback in self.node_callbacks:
+            om.MMessage.removeCallback(callback)
+        self.node_callbacks = []
+        try:
+            self.session.build([f.value() for f in self.divisions], self.padding.value(), self.influence.value())
+        except Exception as exc:
+            cmds.warning(str(exc)); return
+        for name in (self.session.lattice, self.session.shape):
+            node = om.MSelectionList().add(name).getDependNode(0)
+            self.node_callbacks.append(om.MNodeMessage.addAttributeChangedCallback(node, lambda *_: self.timer.start(0)))
+            self.node_callbacks.append(om.MNodeMessage.addNodePreRemovalCallback(node, lambda *_: QtCore.QTimer.singleShot(0, self.lost)))
+
+    def lost(self):
+        if not self.stopped and self.session.lattice and not cmds.objExists(self.session.lattice):
+            shutdown()
+
+    def set_influence(self, value):
+        if not self.stopped:
+            self.session.binding.set_influence(value); self.refresh()
+
+    def refresh(self):
+        if self.stopped:
+            return
+        try:
+            self.session.update(); cmds.refresh(currentView=True)
+        except Exception as exc:
+            cmds.warning(str(exc))
+
+    def owns_input(self, target):
+        window = self.window()
+        if window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window)):
+            return True
+        for panel in cmds.getPanel(type='modelPanel') or []:
+            try:
+                widget = wrapInstance(int(omui.M3dView.getM3dViewFromModelPanel(panel).widget()), QtWidgets.QWidget)
+                if target is widget or widget.isAncestorOf(target):
+                    return True
+            except (RuntimeError, ValueError):
+                pass
+        return False
+
+    def eventFilter(self, target, event):
+        if self.stopped or not active() or event.type() not in (QtCore.QEvent.KeyPress, QtCore.QEvent.ShortcutOverride):
+            return False
+        inputs = (QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox, QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit)
+        if isinstance(target, inputs) or isinstance(QtWidgets.QApplication.instance().focusWidget(), inputs) or foreign_popup_open():
+            return False
+        key = event.key()
+        if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            if not _confirm_modifiers(event):
+                return False
+        elif key != QtCore.Qt.Key_Escape or event.modifiers() != QtCore.Qt.NoModifier:
+            return False
+        if not self.owns_input(target):
+            return False
+        if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+            self.timer.stop(); self.refresh(); shutdown(apply=key != QtCore.Qt.Key_Escape)
+        event.accept(); return True
+
+    def stop(self, apply=False):
+        if self.stopped:
+            return
+        self.stopped = True; self.timer.stop()
+        app = QtWidgets.QApplication.instance()
+        if app:
+            app.removeEventFilter(self)
+        for callback in self.callbacks + self.node_callbacks:
+            om.MMessage.removeCallback(callback)
+        self.callbacks = self.node_callbacks = []
+        try:
+            if self.session is not None:
+                if apply:
+                    try:
+                        self.session.update(); self.session.commit()
+                    except Exception as exc:
+                        self.session.cancel(); cmds.warning(str(exc))
+                else:
+                    self.session.cancel()
+        finally:
+            window = self.window()
+            if self.panel is not None and isValid(self.panel):
+                self.panel.hide()
+                if window is not None:
+                    window.layout().removeWidget(self.panel)
+                self.panel.deleteLater()
+            if window is not None:
+                if window._active_tool == KIND:
+                    window._active_tool = None
+                button = getattr(window, 'conform_lattice_button', None)
+                if button is not None:
+                    button.setChecked(False)
+                window.layout().activate(); window.resize(self.compact_size)
+            self.deleteLater()

@@ -28,6 +28,7 @@ REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.
           'model_pack_auto_merge.py','icons/auto_merge.svg','icons/auto_merge_active.svg',
           'model_pack_pencil_fit.py','model_pack_pencil_curve.py','icons/pencil_curve.svg','icons/pencil_curve_active.svg',
           'model_pack_quad_dome_geometry.py','model_pack_quad_dome_mesh.py','model_pack_quad_dome.py',
+          'model_pack_conform_lattice_geometry.py','model_pack_conform_lattice.py',
           'icons/quad_dome.svg','icons/quad_dome_active.svg',
           'model_pack_floater_geometry.py','model_pack_floater_node.py','model_pack_floater.py',
           'model_pack_floater_surface.py','model_pack_floater_surface_node.py',
