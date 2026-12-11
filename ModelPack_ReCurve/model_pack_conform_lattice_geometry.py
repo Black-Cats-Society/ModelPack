@@ -55,35 +55,53 @@ class Cage:
         center = ((lo3 + hi3) / 2) @ axes  # bounding-box centre: dense details do not pull the cage
         size = np.ptp(p, 0).max() or 1.
         along = (p - center) @ axes[0]
-        # First pass: section centroids along the principal axis give the bend.
-        stations = np.linspace(along.min(), along.max(), ns)
+        # First pass: a fine centreline from many thin slices, independent of the division count.
+        fine = max(4 * ns, 16) if follow else 2
+        stations = np.linspace(along.min(), along.max(), fine)
         step = max(stations[1] - stations[0], size * 1e-6)
         centers = center + stations[:, None] * axes[0]
-        bins = np.clip(np.rint((along - along.min()) / step).astype(int), 0, ns - 1)
-        for i in range(ns if follow else 0):
+        bins = np.clip(np.rint((along - along.min()) / step).astype(int), 0, fine - 1)
+        keep = np.ones(fine, bool)
+        for i in range(fine if follow else 0):
             if np.any(bins == i):
                 local = (p[bins == i] - center) @ axes[1:].T
-                mid = (local.min(0) + local.max(0)) / 2
-                centers[i] = center + stations[i] * axes[0] + mid @ axes[1:]
-        # Second pass: resample stations evenly over the points' extent on that curve.
+                centers[i] = center + stations[i] * axes[0] + ((local.min(0) + local.max(0)) / 2) @ axes[1:]
+            else:
+                keep[i] = False
+        centers = centers[keep] if keep.sum() >= 2 else centers[[0, -1]]
+        # Second pass: place the requested stations evenly along that curve's arc length.
         s = _project(p, centers)
-        knots = np.linspace(s.min(), s.max(), ns)
-        idx = np.clip(np.floor(knots).astype(int), 0, ns - 2)
-        centers = centers[idx] + (knots - idx)[:, None] * (centers[idx + 1] - centers[idx])
-        self.centers = centers
+        seg = np.linalg.norm(np.diff(centers, axis=0), axis=1)
+        arc = np.concatenate(([0.], np.cumsum(seg)))
+        k = np.minimum(np.floor(s).astype(int).clip(0), len(seg) - 1)  # s is in polyline-segment units
+        lengths = arc[k] + (s - k) * seg[k]  # extends linearly past both ends
+        knots = np.linspace(lengths.min(), lengths.max(), ns)
+        k = np.clip(np.searchsorted(arc, knots) - 1, 0, len(seg) - 1)
+        t = (knots - arc[k]) / np.maximum(seg[k], 1e-12)
+        self.centers = centers = centers[k] + t[:, None] * (centers[k + 1] - centers[k])
         self.sides, self.ups = _frames(centers, axes[1])
-        s = _project(p, centers)
-        # Pad each section axis by its own extent so a thin selection keeps a thin cage.
-        floor = size * 1e-3
-        self.lo, self.hi = np.zeros((ns, 2)), np.zeros((ns, 2))
-        for i in range(ns):
-            near = np.abs(s - i) <= 1.
-            local = p[near] - centers[i] if np.any(near) else p - centers[i]
-            coords = np.stack((local @ self.sides[i], local @ self.ups[i]), 1)
-            lo, hi = coords.min(0), coords.max(0)
-            pad = np.maximum((hi - lo) * padding, floor)
-            self.lo[i], self.hi[i] = lo - pad, hi + pad
         self.divisions = (ns, nt, nu)
+        # Each section starts from its own half-cell, then grows only as much as
+        # the interpolated cage needs to contain every point: no slack from neighbours.
+        s, i, f, coords = self._local(p)
+        near = np.rint(s).astype(int)
+        lo, hi = np.full((ns, 2), np.nan), np.full((ns, 2), np.nan)
+        for k in range(ns):
+            if np.any(near == k):
+                lo[k], hi[k] = coords[near == k].min(0), coords[near == k].max(0)
+        ok = ~np.isnan(lo[:, 0])
+        for a in range(2):
+            lo[:, a] = np.interp(np.arange(ns), np.flatnonzero(ok), lo[ok, a])
+            hi[:, a] = np.interp(np.arange(ns), np.flatnonzero(ok), hi[ok, a])
+        f = f[:, None]
+        for bound, sign in ((lo, 1), (hi, -1)):
+            gap = np.maximum(sign * ((bound[i] * (1 - f) + bound[i + 1] * f) - coords), 0)
+            grow = np.zeros((ns, 2))
+            np.maximum.at(grow, i, gap); np.maximum.at(grow, i + 1, gap)
+            bound -= sign * grow
+        # Pad each section axis by its own extent so a thin selection keeps a thin cage.
+        pad = np.maximum((hi - lo) * padding, size * 1e-3)
+        self.lo, self.hi = lo - pad, hi + pad
         self.points = self.evaluate()
 
     def evaluate(self):
@@ -93,19 +111,25 @@ class Cage:
         return (self.centers[:, None, None] + self.sides[:, None, None] * tj[:, :, None, None]
                 + self.ups[:, None, None] * uk[:, None, :, None])  # (ns, nt, nu, 3)
 
+    def _local(self, p):
+        """Station parameter, cell, fraction and section coordinates of each point."""
+        ns = self.divisions[0]
+        s = np.clip(_project(p, self.centers), 0, ns - 1)
+        i = np.minimum(np.floor(s).astype(int), ns - 2); f = s - i
+        lerp = lambda v: v[i] * (1 - f[:, None]) + v[i + 1] * f[:, None]
+        local = p - lerp(self.centers)
+        return s, i, f, np.stack(((local * lerp(self.sides)).sum(1), (local * lerp(self.ups)).sum(1)), 1)
+
     def parameters(self, points):
         """(s, t, u) lattice coordinates of rest points, clamped to the cage."""
-        p = np.asarray(points, float)
         ns, nt, nu = self.divisions
-        s = np.clip(_project(p, self.centers), 0, ns - 1)
-        i = np.minimum(np.floor(s).astype(int), ns - 2); f = (s - i)[:, None]
-        lerp = lambda v: v[i] * (1 - f) + v[i + 1] * f
-        side, up = lerp(self.sides), lerp(self.ups)
-        local = p - lerp(self.centers)
-        lo, hi = lerp(self.lo), lerp(self.hi)
+        s, i, f, coords = self._local(np.asarray(points, float))
+        f = f[:, None]
+        lo = self.lo[i] * (1 - f) + self.lo[i + 1] * f
+        hi = self.hi[i] * (1 - f) + self.hi[i + 1] * f
         span = np.maximum(hi - lo, 1e-12)
-        t = np.clip(((local * side).sum(1) - lo[:, 0]) / span[:, 0] * (nt - 1), 0, nt - 1)
-        u = np.clip(((local * up).sum(1) - lo[:, 1]) / span[:, 1] * (nu - 1), 0, nu - 1)
+        t = np.clip((coords[:, 0] - lo[:, 0]) / span[:, 0] * (nt - 1), 0, nt - 1)
+        u = np.clip((coords[:, 1] - lo[:, 1]) / span[:, 1] * (nu - 1), 0, nu - 1)
         return s, t, u
 
 
@@ -165,6 +189,17 @@ if __name__ == '__main__':  # self-check: identity at rest, bent arc contained, 
     strip = np.stack((np.zeros(50), np.linspace(0, 10, 50), np.tile([0., .2], 25)), 1)
     thin = Cage(strip, (3, 2, 2), .05, axes=[[0, 1, 0], [0, 0, 1], [1, 0, 0]])
     assert (thin.hi - thin.lo).max() < .3  # 0.2-wide strip, 10 long: cage stays ~0.2 wide
+    # Curved thin bar (r=8, 0.3 thick): sections hug it instead of spanning the neighbours' sag.
+    ang = np.linspace(-.6, .6, 600)
+    bar = np.concatenate([np.stack((np.sin(ang) * (8 + o), np.cos(ang) * (8 + o), np.full(600, z)), 1)
+                          for o in (0, .3) for z in (0, .3)])
+    for ns in (2, 3, 5, 8):
+        tight = Cage(bar, (ns, 2, 2), 0.)
+        _, _, _, c = tight._local(bar); s, i, f, _ = tight._local(bar); f = f[:, None]
+        lo = tight.lo[i] * (1 - f) + tight.lo[i + 1] * f; hi = tight.hi[i] * (1 - f) + tight.hi[i + 1] * f
+        assert np.all(c >= lo - 1e-6) and np.all(c <= hi + 1e-6), ns  # everything inside
+        sag = 8 * (1 - np.cos(1.2 / (ns - 1) / 2))  # chord sag of one cell
+        assert (tight.hi - tight.lo).max() < .3 + 2.5 * sag + .1, (ns, (tight.hi - tight.lo).max(), sag)
     assert np.allclose(from_maya_order(to_maya_order(cage.points), (5, 3, 2)), cage.points)
     mid = cage.centers[2]
     assert np.linalg.norm(mid - arc.mean(0)) > .3  # centreline follows the bend, not the chord
