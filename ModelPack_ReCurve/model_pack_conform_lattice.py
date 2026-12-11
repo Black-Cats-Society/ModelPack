@@ -91,11 +91,12 @@ class Session:
             return
         cage = self.cage_points()
         if self.last is not None and np.array_equal(cage, self.last):
-            return
+            return False
         self.last = cage
         self.current = self.base.copy()
         self.current[self.indices] = self.binding.deform(cage)
         self.write(self.current)
+        return True
 
     def write(self, world):
         with transient():
@@ -177,7 +178,8 @@ class Host(QtCore.QObject):
     def __init__(self, window):
         super().__init__(window); self.window_ref = weakref.ref(window); self.panel = None; self.session = None
         self.compact_size = QtCore.QSize(window.size()); self.stopped = False; self.callbacks = []; self.node_callbacks = []
-        self.timer = QtCore.QTimer(self); self.timer.setSingleShot(True); self.timer.timeout.connect(self.refresh)
+        # Poll the cage: Move-manipulator drags on lattice points do not reliably send attribute callbacks.
+        self.timer = QtCore.QTimer(self); self.timer.setInterval(40); self.timer.timeout.connect(self.refresh)
         # Spin-box arrows auto-repeat while Maya is busy: rebuild once after the value settles.
         self.rebuild_timer = QtCore.QTimer(self); self.rebuild_timer.setSingleShot(True); self.rebuild_timer.setInterval(250)
         self.rebuild_timer.timeout.connect(self.rebuild)
@@ -223,7 +225,7 @@ class Host(QtCore.QObject):
             field.currentIndexChanged.connect(lambda *_: self.rebuild_timer.start())
         self.follow.toggled.connect(lambda *_: self.rebuild_timer.start())
         self.influence.valueChanged.connect(self.set_influence)
-        self.rebuild()
+        self.rebuild(); self.timer.start()
         show_cursor_panel(window, self.panel, 'Lattice')
         self.callbacks = [om.MSceneMessage.addCallback(kind, lambda *_: shutdown())
                           for kind in (om.MSceneMessage.kBeforeNew, om.MSceneMessage.kBeforeOpen)]
@@ -246,7 +248,6 @@ class Host(QtCore.QObject):
             cmds.warning(str(exc)); return
         for name in (self.session.lattice, self.session.shape):
             node = om.MSelectionList().add(name).getDependNode(0)
-            self.node_callbacks.append(om.MNodeMessage.addAttributeChangedCallback(node, lambda *_: self.timer.start(0)))
             self.node_callbacks.append(om.MNodeMessage.addNodePreRemovalCallback(node, lambda *_: QtCore.QTimer.singleShot(0, self.lost)))
 
     def lost(self):
@@ -261,7 +262,8 @@ class Host(QtCore.QObject):
         if self.stopped:
             return
         try:
-            self.session.update(); cmds.refresh(currentView=True)
+            if self.session.update():
+                cmds.refresh(currentView=True)
         except Exception as exc:
             cmds.warning(str(exc))
 
