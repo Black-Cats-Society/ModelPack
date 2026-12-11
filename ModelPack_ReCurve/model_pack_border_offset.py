@@ -1,7 +1,9 @@
 """Constant-width offset or extrude of open mesh borders (Clone Slide, Offset).
 
 Positive amounts grow the new rim in the surface, perpendicular to the border
-and to the face normals; negative amounts extrude along the normals. Corners
+and to the face normals; negative amounts extrude along the normals, or against
+them (into the object) when inward. keep_radius moves each rounded corner
+rigidly with its two straight neighbours instead of offsetting it. Corners
 keep the width with mitres; where a concave corner collapses, its vertices are
 spread evenly along the two offset lines instead of crossing.
 """
@@ -88,7 +90,7 @@ def _winding(loop, u, v):
     return 1 if j == i + 1 or (abs(i - j) > 1 and i > j) else -1
 
 
-def rim(points, normals, sides, closed, width, mode='surface', spread=SPREAD):
+def rim(points, normals, sides, closed, width, mode='surface', spread=SPREAD, keep_radius=False):
     """New rim positions for one chain.
 
     points: chain vertices (k, 3); normals/sides: face normal and _winding of each chain edge.
@@ -103,11 +105,11 @@ def rim(points, normals, sides, closed, width, mode='surface', spread=SPREAD):
     b = (a + 1) % k
     tangent = _unit(P[b] - P[a])
     N = _unit(np.asarray(normals, float))
-    if mode == 'normal':
+    if mode in ('normal', 'inward'):
         Q = P.copy()
         for i in range(k):
             adjacent = [e for e in ((i - 1) % m if closed or i else None, i if i < m else None) if e is not None]
-            Q[i] = P[i] + _unit(N[adjacent].sum(axis=0)) * width
+            Q[i] = P[i] + _unit(N[adjacent].sum(axis=0)) * width * (-1 if mode == 'inward' else 1)
         return Q
     out = _unit(np.cross(tangent, N)) * np.asarray(sides, float)[:, None]
     start, end = P[a] + out * width, P[b] + out * width  # each edge's own offset segment
@@ -145,10 +147,45 @@ def rim(points, normals, sides, closed, width, mode='surface', spread=SPREAD):
         size = np.linalg.norm(reach)
         Q[group[0]] = corner if size <= 4 * width else P[group[0]] + reach * (4 * width / size)
     Q = _even(P, Q, closed, spread * width)
+    if keep_radius:
+        for first, last in _arcs(P, closed):
+            e1, e2 = (first - 1) % m, last % m  # the straight edges either side of the arc
+            corner = _closest(P[e1], tangent[e1], P[(e2 + 1) % k], tangent[e2])
+            moved = _closest(start[e1], tangent[e1], end[e2], tangent[e2])
+            if corner is not None and moved is not None:
+                ids = [v % k for v in range(first, last + 1)]
+                Q[ids] = P[ids] + (moved - corner)
     # a rim wider than the opening overruns its opposite side
     if _nearest(P[a], P[b], Q).min() < width * .95:
         raise ValueError('Отступ шире отверстия.')
     return Q
+
+
+def _arcs(P, closed, limit=math.radians(55)):
+    """Rounded corners as vertex runs (first, last) between two straight edges; last may exceed k.
+
+    An edge is straight when it is 1.35x longer than a neighbour or continues a
+    collinear side; an arc is 2+ vertices turning gently between straight edges.
+    """
+    k = len(P)
+    m = k if closed else k - 1
+    L = np.linalg.norm(np.roll(P, -1, 0) - P, axis=1)[:m]
+    edges = _unit(np.roll(P, -1, 0) - P)
+    turn = np.full(k, math.pi)  # ends of an open chain never belong to an arc
+    for i in range(0 if closed else 1, k if closed else k - 1):
+        turn[i] = math.acos(np.clip(edges[i - 1] @ edges[i], -1., 1.))
+    flat = turn < math.radians(.5)
+    straight = np.zeros(m, bool)
+    for e in range(m):
+        near = [L[n % m] for n in (e - 1, e + 1) if closed or 0 <= n < m]
+        straight[e] = bool(near) and L[e] >= 1.35 * min(near) or flat[e] or flat[(e + 1) % k]
+    runs = []
+    ids = np.flatnonzero(straight)
+    for a, b in zip(ids, list(ids[1:]) + ([ids[0] + m] if closed and len(ids) else [])):
+        first, last = a + 1, b  # vertices between straight edge a and straight edge b
+        if last - first >= 1 and all(math.radians(.5) < turn[v % k] < limit for v in range(first, last + 1)):
+            runs.append((int(first), int(last)))
+    return runs
 
 
 def _even(P, Q, closed, spread):
@@ -235,31 +272,31 @@ class BorderSession:
         border = [om.MPoint(p) for *_, pts, _n, _c in self.chains for p in pts]
         self.scale = max((p - border[0]).length() for p in border) or 1.
         # Offset panel facade: the face-inset options do not apply to borders.
-        self.maximum, self.radius_available, self.radius = self.scale * 100, False, False
+        self.maximum, self.radius_available, self.radius, self.inward = self.scale * 100, True, False, False
         self.amount = 0.
         self.closed = False
         self.visible = cmds.getAttr(self.shape + '.visibility')
         self.selection = om.MGlobal.getActiveSelectionList()
         self.preview = None
 
-    def configure(self, *args, **kwargs):
-        pass
+    def configure(self, preserve=True, max_angle=95., variation=0., subdivisions=0, radius=False, inward=False):
+        self.radius, self.inward = bool(radius), bool(inward)
 
     @property
     def effective_amount(self):
         return self.amount
 
     def positions(self, amount):
-        mode = 'surface' if amount >= 0 else 'normal'
+        mode = 'surface' if amount >= 0 else 'inward' if self.inward else 'normal'
         return {v: q for ring, closed, pts, normals, sides in self.chains
-                for v, q in zip(ring, rim(pts, normals, sides, closed, abs(amount), mode))}
+                for v, q in zip(ring, rim(pts, normals, sides, closed, abs(amount), mode, keep_radius=self.radius))}
 
     def _extrude(self, shape, history):
         """Extrude with zero offset; return {old border vertex: new vertex}."""
         fn = _mesh(shape)
         count = fn.numVertices
         cmds.polyExtrudeEdge(['%s.e[%d]' % (shape, e) for e in self.edges], keepFacesTogether=True,
-                             offset=0., localTranslateZ=0., constructionHistory=history)
+                             offset=0., localTranslateZ=0., smoothingAngle=180., constructionHistory=history)
         fn = _mesh(shape)
         points = fn.getPoints()
         old = {}
