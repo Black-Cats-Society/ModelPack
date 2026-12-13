@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.230-recurve-fastdraft",
+  "tag_name": "v0.1.235-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-10T11:21:49Z",
-  "body": "- Adds Check Normals to Mesh as a floating panel for finding locked normals and converting normal breaks to hard edges.\n- Fixes Angle label dragging in Reset Tube and adds OK and Cancel.\n- ReSegments uses the same sampling for closed polygon belts and edge rings.\n- Includes LP Maker point and region editing and Border Offset from 0.1.229.\n\nValidated the extracted ZIP and tested Check Normals edge detection and a closed ReSegments belt in Maya 2027 on Windows. The installer GUI was not exercised.\r\n",
+  "published_at": "2026-12-13T17:03:36Z",
+  "body": "Mirror Cut rolls back failed panel activation. Retop refreshes edit helpers on reload. ReCurve saves mesh diagnostics only on explicit export and stores logs in the Maya user profile. Drag-and-drop installation uses the selected package even after a previous import.\n\nTested on Windows with Maya 2027 standalone and offscreen Qt. 40 targeted tests passed, plus clean extraction, installer with simulated shelf and reload checks. Fast Draft integration harness unavailable. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.230-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.230-recurve-fastdraft/ModelPack_0.1.230-recurve-fastdraft.zip",
-      "size": 3210999,
-      "digest": "sha256:1cbeda9faa84891a409267d381a513fe358db0dc84e0dae375af3f5005554a37"
+      "name": "ModelPack_0.1.235-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.235-recurve-fastdraft/ModelPack_0.1.235-recurve-fastdraft.zip",
+      "size": 3212409,
+      "digest": "sha256:e805cff0ba75022f000f9067e39414370999272aee64268a3577362531c11ee4"
     }
   ]
 }
