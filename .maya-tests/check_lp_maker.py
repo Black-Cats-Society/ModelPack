@@ -17,7 +17,7 @@ standalone.initialize()
 from maya import cmds
 import maya.api.OpenMaya as om
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ModelPack_ReCurve"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ModelPack"))
 import model_pack_lp_core as core
 import model_pack_lp_profile as profile
 import model_pack_lp_radial as radial

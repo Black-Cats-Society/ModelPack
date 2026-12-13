@@ -2,7 +2,7 @@
 import os, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'ModelPack_ReCurve'))
+sys.path.insert(0, str(ROOT / 'ModelPack'))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6 import QtWidgets, QtCore, QtGui
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])

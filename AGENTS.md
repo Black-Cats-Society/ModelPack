@@ -2,7 +2,7 @@
 
 The user explicitly requested that future Model Pack changes be installed by the
 agent without manual archive extraction or drag-and-drop. The configured live
-source is `ModelPack_ReCurve/` in this workspace. Do not replace it with a newly
+source is `ModelPack/` in this workspace. Do not replace it with a newly
 numbered ZIP directory.
 
 After implementing a requested change:

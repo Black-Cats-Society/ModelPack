@@ -1,7 +1,7 @@
-Model Pack + ReCurve + Fast Draft 0.1.152-beta
+Model Pack + ReCurve + Fast Draft 0.1.237
 
 1. Распакуйте весь архив в постоянную папку с латинским путём,
-   например C:/MayaTools/ModelPack_ReCurve.
+   например C:/MayaTools/ModelPack.
 2. В Maya выберите вкладку Shelf.
 3. Перетащите install_model_pack.py из распакованной папки в 3D-окно Maya.
 4. Сохраните Shelf: Shelf > Save All Shelves.

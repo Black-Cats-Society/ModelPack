@@ -1,7 +1,7 @@
 """Edge Flow Relax/Space on selected faces: interior grid evens out; Space also evens border sides along themselves."""
 import sys, unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack_ReCurve'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack'))
 import maya.standalone
 maya.standalone.initialize(name='python')
 from maya import cmds

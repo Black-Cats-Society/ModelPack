@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ModelPack_ReCurve"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ModelPack"))
 from model_pack_release_install import _GITHUB_REPO, plan_release
 
 

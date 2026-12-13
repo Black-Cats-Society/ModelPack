@@ -1,20 +1,9 @@
 # Model Pack + ReCurve + Fast Draft
 
-**0.1.211-recurve-fastdraft** · обновление Retop — заполнение, Узлы, выделение и Smart Retopo
+[Скачать ModelPack.zip](https://github.com/Black-Cats-Society/ModelPack/releases/latest/download/ModelPack.zip)
 
-В этом рабочем пространстве Maya загружает сборку из `ModelPack_ReCurve/`
-через существующий мост обновлений; ручная переустановка не требуется. Меню
-настроек в заголовке переключает **Docked** и **Floating**. Кнопка
-**Check for Update** предлагает последний релиз GitHub и показывает **What’s New**.
-Открытие релиза не устанавливает его поверх локальной сборки.
+Распакуйте архив в C:/MayaTools. Перетащите ModelPack/install_model_pack.py в окно Maya и сохраните полку. Если старый обновлятор отклоняет имя папки, установите этот выпуск вручную один раз. Перед переносом сохраните копию своей установки.
 
-Ниже — справка и ссылка на оригинальный релиз GitHub.
-
-[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.211-recurve-fastdraft)
-
-Распакуйте весь ZIP в постоянную папку с латинским путём. Выберите полку в Maya,
-перетащите `install_model_pack.py` в окно 3D-вида и сохраните полку через
-**Shelf → Save All Shelves**. [Инструкция по установке](INSTALL_RU.txt).
 
 ### Настройка панели и кругового меню
 
@@ -597,7 +586,7 @@ uses the evaluated mesh, so you do not need to delete or enable object history.
 ## Install
 
 1. Extract the entire archive to a permanent folder, such as
-   `C:/MayaTools/ModelPack_ReCurve`. Keep all scripts and the `icons` folder together.
+   `C:/MayaTools/ModelPack`. Keep all scripts and the `icons` folder together.
 2. In Maya, select the Shelf tab where you want the Model Pack button.
 3. Drag `install_model_pack.py` from the extracted folder into a Maya viewport.
 4. Save the shelf with **Shelf > Save All Shelves**.
@@ -613,7 +602,7 @@ using the path where you extracted the package:
 
 ```python
 import runpy
-runpy.run_path(r'C:/MayaTools/ModelPack_ReCurve/install_model_pack.py', run_name='__main__')
+runpy.run_path(r'C:/MayaTools/ModelPack/install_model_pack.py', run_name='__main__')
 ```
 
 ## Shared Mirror Cut / Mirror Dup plane

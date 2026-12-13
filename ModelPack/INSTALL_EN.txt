@@ -1,8 +1,8 @@
-Model Pack + ReCurve + Fast Draft 0.1.152-beta
+Model Pack + ReCurve + Fast Draft 0.1.237
 ================================
 
 1. Extract the entire ZIP to a permanent ASCII folder, for example:
-   C:/MayaTools/ModelPack_ReCurve
+   C:/MayaTools/ModelPack
 2. Open Maya and choose a Shelf tab.
 3. Drag install_model_pack.py from that folder into a Maya 3D viewport.
 4. Save the shelf: Shelf > Save All Shelves.
@@ -40,4 +40,4 @@ Settings grow vertically and keep the window width fixed while switching.
 Script Editor alternative (Python tab; replace the folder path):
 
     import runpy
-    runpy.run_path(r'C:/MayaTools/ModelPack_ReCurve/install_model_pack.py', run_name='__main__')
+    runpy.run_path(r'C:/MayaTools/ModelPack/install_model_pack.py', run_name='__main__')

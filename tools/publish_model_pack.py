@@ -9,7 +9,7 @@ import time
 import uuid
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-ROOT = WORKSPACE / 'ModelPack_ReCurve'
+ROOT = WORKSPACE / 'ModelPack'
 STATE = WORKSPACE / '.modelpack_updates'
 
 
@@ -17,6 +17,10 @@ def prepare():
     manifest = ROOT / 'package_manifest.json'
     info = json.loads(manifest.read_text(encoding='utf-8'))
     names = set(info['files']) | {'model_pack_update_bridge.py', 'model_pack_update_plugin.py'}
+    # Fail before publication if a new runtime module is missing.
+    missing = {p.name for p in ROOT.glob('*.py') if p.name.startswith('model_pack_')} - names
+    if missing:
+        raise ValueError('Missing from package manifest: ' + ', '.join(sorted(missing)))
     hashes = {}
     for name in sorted(names):
         path = (ROOT / name).resolve()

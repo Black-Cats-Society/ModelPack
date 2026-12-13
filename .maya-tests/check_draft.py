@@ -3,7 +3,7 @@ import os, sys, unittest
 from pathlib import Path
 from unittest import mock
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'ModelPack_ReCurve'))
+sys.path.insert(0,str(ROOT/'ModelPack'))
 from PySide6 import QtWidgets, QtCore, QtGui
 app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 import maya.standalone

@@ -31,7 +31,7 @@ Used next to the Maya viewport for long sessions, both docked in a Maya workspac
 - Section colours stay: Mesh green `#5cc785`, Edges red `#e2685d`, Curves blue `#5c9ef0`, Surface orange `#ea9a4c`, including the coloured header rule and the section-coloured highlight of the running tool.
 
 ## Evidence on Hand
-- Line icon set in `ModelPack_ReCurve/model_pack_tool_icons.py` (may be redrawn or recoloured; not a binding asset).
+- Line icon set in `ModelPack/model_pack_tool_icons.py` (may be redrawn or recoloured; not a binding asset).
 - Approved section-colour mockup: `docs/toolbox_colors_mockup.html`.
 
 ## Product Principles
