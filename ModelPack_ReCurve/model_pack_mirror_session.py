@@ -191,7 +191,10 @@ def start(action):
         install_undo_filter()
         return key,owner.nodes
     except Exception:
-        finish(key,freeze=False)
+        try:
+            abort_start(key)
+        except Exception as error:
+            cmds.warning('Mirror Cut cleanup: '+str(error))
         raise
     finally:
         PENDING.pop(key,None);PENDING.pop(key+'_nodes',None)
@@ -212,11 +215,27 @@ def finish(key,freeze=True):
     owner=ACTIVE.pop(key,None)
     try:
         if owner is not None and owner.active:
-            if freeze:
-                apply(owner.nodes)
-            owner.active=False
+            if freeze:apply(owner.nodes)
     finally:
-        close_chunk(key);remove_undo_filter()
+        if owner is not None:owner.active=False
+        try:close_chunk(key)
+        finally:remove_undo_filter()
+
+
+def abort_start(key):
+    """Roll back an activation before the panel accepts any user edits."""
+    owner=ACTIVE.get(key)
+    owns_chunk=key in CHUNKS
+    try:
+        finish(key,freeze=False)
+    finally:
+        if owner is not None and owns_chunk:
+            if cmds.undoInfo(q=True,state=True):
+                cmds.undo()
+            else:
+                owner.undoIt()
+            # The failed activation must not recreate its nodes on Redo.
+            owner.operations.clear()
 
 
 def finish_all():

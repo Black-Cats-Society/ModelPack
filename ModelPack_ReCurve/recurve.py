@@ -90,19 +90,18 @@ def record_error(stage,exc):
             fn=om.MFnMesh(path)
         report['mesh']={'vertices':fn.numVertices,'faces':fn.numPolygons,
                         'uv_sets':list(fn.getUVSetNames())}
-        if fn.numVertices<=25000:
-            counts,vertices=fn.getVertices()
-            report['geometry']={'points':[list(p)[:3] for p in fn.getPoints()],
-                                'face_counts':list(counts),'face_vertices':list(vertices)}
     except Exception as detail_error:
         report['capture_error']=str(detail_error)
     try:
-        target=ERROR_PATH or os.path.join(os.path.dirname(os.path.abspath(record_error.__code__.co_filename)),
-                                         'Recurve_last_error.json')
+        target = ERROR_PATH
+        if not target:
+            folder = os.path.join(cmds.internalVar(userAppDir=True), 'ModelPack', 'logs')
+            os.makedirs(folder, exist_ok=True)
+            target = os.path.join(folder, 'Recurve_last_error.json')
         with open(target,'w',encoding='utf-8') as stream:
             json.dump(report,stream,ensure_ascii=False,indent=2)
-        print('RECURVE ERROR DETAILS: '+target)
-    except OSError:
+        print('RECURVE ERROR DETAILS: '+os.fspath(target))
+    except (OSError, RuntimeError, TypeError, ValueError):
         pass
     print(report['traceback'])
 

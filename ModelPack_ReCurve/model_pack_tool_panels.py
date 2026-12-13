@@ -681,10 +681,28 @@ class ToolPanels:
             if duplicate_group is not None:duplicate_group.close()
             if kind=='reset_tube':QtWidgets.QMessageBox.warning(self,'Reset Tube',failure)
             return False
-        self._read_modifier_options(kind,nodes[0])
         token=getattr(self,'_mirror_session',None)
         self._mirror_session=None
-        self._show_edit_panel(kind);self._mirror_session=token
+        try:
+            result=self._open_modifier_controls(kind,nodes,shared_frames,duplicate_group,
+                                                reset_state if kind=='reset_tube' else None,
+                                                automatic if kind=='reset_tube' else ())
+        except Exception as error:
+            if token is None:raise
+            try:
+                self._close_edit_panel(interrupted=True)
+            finally:
+                mirror_session.abort_start(token)
+                self._active_tool=None
+                om.MGlobal.setActiveSelectionList(original)
+            cmds.warning(str(error))
+            return False
+        self._mirror_session=token
+        return result
+
+    def _open_modifier_controls(self,kind,nodes,shared_frames,duplicate_group,reset_state,automatic):
+        self._read_modifier_options(kind,nodes[0])
+        self._show_edit_panel(kind)
         if duplicate_group is not None:self._panel_undo=duplicate_group
         self._modifier_nodes=nodes;self._sync_slide_button()
         self._mirror_frames=shared_frames
