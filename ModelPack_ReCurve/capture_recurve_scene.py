@@ -12,10 +12,23 @@ def geometry(fn):
             'face_counts':list(counts),'face_vertices':list(vertices)}
 
 
-def capture():
+def capture(target=None):
+    """Export a mesh diagnostic to an explicit path or a path chosen in Maya."""
     selection=om.MGlobal.getActiveSelectionList()
     if not selection.length():
         raise RuntimeError('Select the affected mesh or its edges, then run this script again.')
+    if target is None:
+        if cmds.about(batch=True):
+            raise RuntimeError('Pass an output path to capture() when running Maya in batch.')
+        paths = cmds.fileDialog2(
+            caption='Export ReCurve Scene Diagnostic',
+            fileMode=0,
+            fileFilter='JSON files (*.json)',
+        )
+        if not paths:
+            return None
+        target = paths[0]
+    target = os.fspath(target)
     path=selection.getDagPath(0)
     if path.node().hasFn(om.MFn.kTransform):path.extendToShape()
     fn=om.MFnMesh(path)
@@ -66,13 +79,16 @@ def capture():
                 report['preview']['control_curves']={'points_per_curve':controls.number,
                                                     'deformed':controls.deformed,
                                                     'curve_uuids':[g['uuid'] for g in controls.guides]}
-    target=os.path.join(os.path.dirname(os.path.abspath(__file__)),'Recurve_debug_scene.json')
     with open(target,'w',encoding='utf-8') as stream:
         json.dump(report,stream,ensure_ascii=False,indent=2)
     print('RECURVE DIAGNOSTICS SAVED: '+target)
     print('Mesh: %s; vertices: %d; faces: %d; selected edges: %d' %
           (name,fn.numVertices,fn.numPolygons,len(report['selected_edges'])))
     return target
+
+
+def onMayaDroppedPythonFile(*args):
+    return capture()
 
 
 if __name__=='__main__':

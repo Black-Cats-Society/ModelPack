@@ -6,6 +6,19 @@ import traceback
 import maya.cmds as cmds
 
 
+def _write_install_state(state):
+    try:
+        folder = os.path.join(cmds.internalVar(userAppDir=True), 'ModelPack', 'logs')
+        os.makedirs(folder, exist_ok=True)
+        target = os.path.join(folder, 'Recurve_install_state.json')
+        with open(target, 'w', encoding='utf-8') as stream:
+            json.dump(state, stream, ensure_ascii=False, indent=2)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        print('Recurve installation log unavailable: ' + str(exc))
+        return
+    print('RECURVE INSTALL DETAILS: ' + target)
+
+
 def _install():
     folder = os.path.dirname(os.path.abspath(__file__))
     canonical = lambda path: os.path.normcase(os.path.realpath(path))
@@ -46,30 +59,14 @@ def _install():
                'batch':cmds.about(batch=True),'process_id':os.getpid(),
                'modules':{name:sys.modules[name].__file__ for name in
                           ('recurve','recurve_strip','recurve_bulk','recurve_uv','recurve_colors','recurve_normals','recurve_controls','recurve_faces','recurve_panel','recurve_saved_curves')}}
-        target=os.path.join(folder,'Recurve_install_state.json')
-        with open(target,'w',encoding='utf-8') as stream:
-            json.dump(state,stream,ensure_ascii=False,indent=2)
-        print('RECURVE INSTALL DETAILS: '+target)
-        if not cmds.about(batch=True) and cmds.ls(selection=True):
-            try:
-                import runpy
-                capture=runpy.run_path(os.path.join(folder,'capture_recurve_scene.py'),run_name='_recurve_capture')
-                capture['capture']()
-            except Exception as exc:
-                print('Recurve selection capture: '+str(exc))
+        _write_install_state(state)
 
 
 def onMayaDroppedPythonFile(*args):
     try:
         _install()
     except Exception as exc:
-        target=os.path.join(os.path.dirname(os.path.abspath(__file__)),'Recurve_install_state.json')
-        try:
-            with open(target,'w',encoding='utf-8') as stream:
-                json.dump({'error':str(exc),'traceback':traceback.format_exc()},stream,ensure_ascii=False,indent=2)
-            print('RECURVE INSTALL DETAILS: '+target)
-        except OSError:
-            pass
+        _write_install_state({'error': str(exc), 'traceback': traceback.format_exc()})
         raise
 
 

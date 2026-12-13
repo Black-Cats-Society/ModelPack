@@ -4,7 +4,7 @@ import hashlib
 import json
 import sys
 
-VERSION='0.1.234-recurve-fastdraft'
+VERSION='0.1.236-recurve-fastdraft'
 ANNOTATION='Model Pack by Black Cats Society'
 REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.py',
           'model_pack_fast_mirror_node.py','model_pack_paths.py','slide_for_maya/core.py',
@@ -112,6 +112,15 @@ def install(folder=None,open_panel=True):
 
 
 def onMayaDroppedPythonFile(*args):
+    # Maya imports dropped files by basename and reuses sys.modules. The cached
+    # module's __file__ can still refer to an earlier extraction directory.
+    caller=sys._getframe(1)
+    dropped=caller.f_locals.get('droppedFile') if caller.f_code.co_name=='executeDroppedPythonFile' else None
+    if dropped:
+        import runpy
+        path=Path(dropped).resolve()
+        fresh=runpy.run_path(str(path),run_name='model_pack_installer_from_drop')
+        return fresh['install'](folder=path.parent)
     return install()
 
 
