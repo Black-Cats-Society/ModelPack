@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.238-recurve-fastdraft",
+  "tag_name": "v0.1.239-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T05:04:11Z",
-  "body": "Mesh > Symmetry Edit mirrors edits to existing paired components using Maya symmetry. Choose X/Y/Z and Object or World, adjust Tolerance and Preserve Seam. Click again to restore previous settings. No mesh cutting or duplication. Tested on Maya 2027 Windows standalone with offscreen Qt, including vertex motion, component pairing and Undo/Redo.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
+  "published_at": "2026-12-14T05:08:37Z",
+  "body": "A gold ring and translucent plane show the symmetry origin, axis and coordinate space. The guide passes mouse input through to Maya. Its position follows the native Object or World origin. Tested on Windows with Maya 2027 standalone and offscreen Qt, including rotated meshes and shifted pivots. Live GPU viewport not verified.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.238-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.238-recurve-fastdraft/ModelPack_0.1.238-recurve-fastdraft.zip",
-      "size": 3228073,
-      "digest": "sha256:0305cc74f5408c3dd97243fd8e501d2b2f75af8ef6857ec89af9e57332486b0b"
+      "name": "ModelPack_0.1.239-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.239-recurve-fastdraft/ModelPack_0.1.239-recurve-fastdraft.zip",
+      "size": 3229637,
+      "digest": "sha256:dfa7a69bfeb0a29dca9d7d092449f20f98eb85ab87fb03c3fb8c7ad2c88a1934"
     }
   ]
 }
