@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.237-recurve-fastdraft",
+  "tag_name": "v0.1.238-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-13T18:39:55Z",
-  "body": "**Manual installation — [ModelPack.zip](https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.237-recurve-fastdraft/ModelPack.zip)**\n\nРаспакуйте ModelPack.zip в C:/MayaTools. Путь к установщику — C:/MayaTools/ModelPack/install_model_pack.py. Перетащите его в окно Maya и сохраните полку. Если старый обновлятор отклоняет имя ModelPack, выполните эту установку один раз вручную. Перед заменой файлов закройте Maya и сохраните резервную копию.\n\nThe default folder is now ModelPack. Existing installations update in place to preserve shelf paths. To switch a legacy path, install ModelPack.zip manually and update the shelf. The versioned ZIP is for older automatic updaters. Both packages contain the same files, including both Lattice modules with verified hashes. ExtrudeX is not included.\n\nWindows / Maya 2027 standalone with offscreen Qt. Verified clean launch, temporary upgrades from 0.1.236 and rejection of mixed archive roots. Other-session detection was mocked only for isolated upgrade tests.",
+  "published_at": "2026-12-14T05:04:11Z",
+  "body": "Mesh > Symmetry Edit mirrors edits to existing paired components using Maya symmetry. Choose X/Y/Z and Object or World, adjust Tolerance and Preserve Seam. Click again to restore previous settings. No mesh cutting or duplication. Tested on Maya 2027 Windows standalone with offscreen Qt, including vertex motion, component pairing and Undo/Redo.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.237-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.237-recurve-fastdraft/ModelPack_0.1.237-recurve-fastdraft.zip",
-      "size": 3226266,
-      "digest": "sha256:040bc86fd88d12518f764be3a79a49ec14c2ce8d590fea7009039f157e980634"
+      "name": "ModelPack_0.1.238-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.238-recurve-fastdraft/ModelPack_0.1.238-recurve-fastdraft.zip",
+      "size": 3228073,
+      "digest": "sha256:0305cc74f5408c3dd97243fd8e501d2b2f75af8ef6857ec89af9e57332486b0b"
     }
   ]
 }
