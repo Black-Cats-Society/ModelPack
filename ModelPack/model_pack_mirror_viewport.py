@@ -225,7 +225,7 @@ class AngleInput(QtWidgets.QFrame):
 
 class Viewport(overlay.Overlay):
     canvas_class=Canvas
-    def __init__(self,owner,nodes,temporary=False):
+    def __init__(self,owner,nodes,temporary=False, *, defer_start=False):
         self.owner=owner;self.nodes=list(nodes);self.layouts=[];self.hover=None;self.dragging=None;self.closed=False
         self.context=cmds.currentCtx()
         self.callbacks=[]
@@ -234,6 +234,20 @@ class Viewport(overlay.Overlay):
         self.gizmo_size=global_scale()
         self.temporary = temporary
         super().__init__()
+        self.timer.stop()
+        if not defer_start:
+            self.start()
+
+    def start(self):
+        try:
+            self._listen()
+            self.tick()
+            self.timer.start()
+        except Exception:
+            self.close()
+            raise
+
+    def _listen(self):
         app=QtWidgets.QApplication.instance()
         if app is not None:app.installEventFilter(self)
         for event in ('Undo','Redo'):
@@ -241,7 +255,6 @@ class Viewport(overlay.Overlay):
         self.callbacks.append(om.MEventMessage.addEventCallback('ToolChanged',self.tool_changed))
         for event in (om.MSceneMessage.kBeforeNew,om.MSceneMessage.kBeforeOpen,om.MSceneMessage.kMayaExiting):
             self.callbacks.append(om.MSceneMessage.addCallback(event,self.scene_changed))
-        self.tick()
 
     def layout(self,projection):
         nodes=[node for node in self.nodes if cmds.objExists(node) and cmds.objExists(node+'.'+plane.POSE)]
@@ -600,7 +613,20 @@ class SymmetryGuide(Viewport):
         self.custom = False
         self.matrix = None
         self.pending = False
-        super().__init__(owner, [], temporary=True)
+        self._handling_event = False
+        super().__init__(owner, [], temporary=True, defer_start=True)
+
+    def start(self):
+        # The owner must hold the guide and the initial pose before any Qt or
+        # Maya callback can run. In particular the first GUI tick uses matrix.
+        self.recenter()
+        if self.matrix is None:
+            raise RuntimeError('Symmetry Edit: выбранный меш недоступен.')
+        self.options.destroyed.connect(self.close)
+        super().start()
+
+    def _listen(self):
+        super()._listen()
         self.callbacks.append(om.MEventMessage.addEventCallback('SelectionChanged', self.selection_changed))
 
     def scene_changed(self, *_):
@@ -730,8 +756,18 @@ class SymmetryGuide(Viewport):
         super().tick()
 
     def eventFilter(self,target,event):
-        if self.closed:
+        if self.closed or self._handling_event:
             return False
+        self._handling_event = True
+        try:
+            if not isValid(self.options) or not isValid(self.options.handles):
+                self.close()
+                return False
+            return self._handle_event(target,event)
+        finally:
+            self._handling_event = False
+
+    def _handle_event(self,target,event):
         kind = event.type()
         if self.stroke:
             if kind in (QtCore.QEvent.MouseButtonRelease, QtCore.QEvent.ApplicationDeactivate):

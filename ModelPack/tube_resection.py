@@ -1090,7 +1090,7 @@ class SymmetryEditWidget(MirrorMenuWidget):
                          for key in ('symmetry', 'axis', 'about', 'preserveSeam', 'tolerance')}
         from model_pack_mirror_viewport import SymmetryGuide
         self.guide = SymmetryGuide(self, self.parentWidget().parentWidget(), self.target_path)
-        self.guide.recenter()
+        self.guide.start()
 
     def on_axis_changed(self, idx):
         cmds.optionVar(intValue=('ModelPack_SymmetryAxis', idx))
