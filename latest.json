@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.240-recurve-fastdraft",
+  "tag_name": "v0.1.241-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T05:16:05Z",
-  "body": "Symmetry Edit now starts at the active mesh bounding-box center. Drag Mirror Cut arrows and rings to place the plane. Edit Pivot toggles handles. Center Pivot resets the frame. For custom planes, select components on one side and drag Move, Rotate or Scale. Script and Channel Box edits are not mirrored in custom mode. Tested with Windows Maya 2027 standalone and simulated Qt input, including Undo and Redo. Live viewport not verified.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
+  "published_at": "2026-12-14T05:22:13Z",
+  "body": "Symmetry Edit stays bound to one mesh across tool changes. Selecting another mesh, multiple meshes or nothing pauses it. Reselect the original to resume with the same pivot. Toggle the mode off and on to bind another mesh. Mirror handles keep their screen size during zoom. Custom planes support mouse-driven Move, Rotate and Scale.\n\nTested on Windows with Maya 2027 standalone, Qt offscreen and simulated cameras. Live viewport not verified. Manual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.240-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.240-recurve-fastdraft/ModelPack_0.1.240-recurve-fastdraft.zip",
-      "size": 3232048,
-      "digest": "sha256:c5c0f816e1b95f15039a6edb1dccdb652b908ccb0689cd0dce3a9a70d7d6e992"
+      "name": "ModelPack_0.1.241-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.241-recurve-fastdraft/ModelPack_0.1.241-recurve-fastdraft.zip",
+      "size": 3233339,
+      "digest": "sha256:47297a6df45bfc0c2963cff8542fe595f42fea1a7adce8772c0b0d0904006393"
     }
   ]
 }
