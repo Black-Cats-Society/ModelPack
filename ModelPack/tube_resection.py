@@ -1104,7 +1104,7 @@ class SymmetryEditWidget(MirrorMenuWidget):
         if self.previous is not None:
             if self.guide and self.guide.paused:
                 return
-            self._set(dict(symmetry=not (self.guide and self.guide.needs_custom()), axis='xyz'[self.bg_axis.checkedId()],
+            self._set(dict(symmetry=not (self.guide and (self.guide.in_retop or self.guide.needs_custom())), axis='xyz'[self.bg_axis.checkedId()],
                            about=('world', 'object')[self.bg_space.checkedId()],
                            preserveSeam=self.lock.isChecked(), tolerance=self.tolerance.value()))
             if self.guide is not None:
@@ -2021,8 +2021,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             cmds.warning('Symmetry Edit: сначала отключите Topology Symmetry в Maya.')
             return False
         from model_pack_symmetry import selected_mesh, only_selected
-        target = selected_mesh()
-        if target is None or not only_selected(target):
+        retop = getattr(self, '_retop_panel', None)
+        editing_lp = retop is not None and retop.viewport.mode is not None
+        target = retop.session.target if editing_lp else selected_mesh()
+        if target is None or not target.isValid() or (not editing_lp and not only_selected(target)):
             cmds.warning('Symmetry Edit: выберите один меш или его компоненты.')
             self._sync_slide_button()
             return False
@@ -2038,6 +2040,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         panel._model_pack_close = self._stop_symmetry
         try:
             panel.options.activate()
+            if editing_lp:
+                panel.options.handles.setChecked(False)
             show_cursor_panel(self, panel, 'Symmetry Edit')
             self._sync_slide_button()
             return True

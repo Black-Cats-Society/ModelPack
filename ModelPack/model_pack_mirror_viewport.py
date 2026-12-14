@@ -609,6 +609,7 @@ class SymmetryGuide(Viewport):
         self.options = options
         self.path = om.MDagPath(path)
         self.paused = False
+        self.in_retop = self._retop_panel(owner) is not None
         self.pose = self.stroke = None
         self.custom = False
         self.matrix = None
@@ -623,6 +624,7 @@ class SymmetryGuide(Viewport):
         if self.matrix is None:
             raise RuntimeError('Symmetry Edit: выбранный меш недоступен.')
         self.options.destroyed.connect(self.close)
+        self.options.handles.toggled.connect(self.handle_priority)
         super().start()
 
     def _listen(self):
@@ -638,6 +640,11 @@ class SymmetryGuide(Viewport):
             self.options.handles.setChecked(False)
         super().tool_changed()
 
+    def handle_priority(self, enabled):
+        # A newly activated Retop tool installs its own input filter last.
+        if enabled and not self.closed and self.in_retop:
+            QtWidgets.QApplication.instance().installEventFilter(self)
+
     def selection_changed(self, *_):
         if not self.closed and not self.pending:
             self.pending = True
@@ -651,8 +658,11 @@ class SymmetryGuide(Viewport):
         if not self.path.isValid():
             self.owner._stop_symmetry()
             return
-        paused = not only_selected(self.path)
-        if paused == self.paused:
+        retop = self._retop_panel(self.owner)
+        paused = retop.session.target != self.path if retop is not None else not only_selected(self.path)
+        changed = self.in_retop != (retop is not None)
+        self.in_retop = retop is not None
+        if not changed and paused == self.paused:
             return
         self.paused = paused
         self.show_target()
@@ -663,6 +673,12 @@ class SymmetryGuide(Viewport):
             self.refresh()
         else:
             self.options.update_symmetry()
+
+    @staticmethod
+    def _retop_panel(owner):
+        panel = getattr(owner, '_retop_panel', None)
+        if panel is not None and panel.viewport.mode is not None:
+            return panel
 
     def show_target(self):
         path = om.MDagPath(self.path)
@@ -720,7 +736,7 @@ class SymmetryGuide(Viewport):
 
     def begin_stroke(self):
         from model_pack_symmetry import Stroke, component_ids
-        if self.paused or self.stroke or not self.custom or self.path is None or not self.path.isValid():
+        if self.in_retop or self.paused or self.stroke or not self.custom or self.path is None or not self.path.isValid():
             return
         ids = component_ids(self.path)
         if ids:

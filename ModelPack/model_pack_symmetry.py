@@ -161,3 +161,78 @@ class Stroke:
             self.sample(final=True)
         finally:
             cmds.undoInfo(closeChunk=True)
+
+
+class RetopPairs:
+    """Freeze the LP coordinates and the symmetry frame for one gesture."""
+    def __init__(self, guide, points, allowed):
+        self.points = points
+        self.allowed = allowed
+        axis = guide.options.bg_axis.checkedId()
+        self.normal = basis(guide.pose)[axis].normal()
+        self.center = origin(guide.pose)
+        self.matrix = reflection(guide.pose, axis)
+        self.radius = max(guide.options.tolerance.value(), 1e-7)
+        self.seam = cmds.symmetricModelling(q=True, seamTolerance=True) if guide.options.lock.isChecked() else -1
+        self.cells = {}
+        self.partners = {}
+        for i,p in enumerate(points):
+            if allowed is None or i in allowed:
+                self.cells.setdefault(self.cell(p), []).append(i)
+
+    def cell(self, p):
+        return tuple(math.floor(p[i]/self.radius) for i in range(3))
+
+    def partner(self, index):
+        if index in self.partners:
+            return self.partners[index]
+        import itertools
+        p = self.points[index]
+        side = (om.MVector(p)-self.center)*self.normal
+        if abs(side) <= self.seam:
+            self.partners[index] = index
+            return index
+        q = p*self.matrix
+        x,y,z = self.cell(q)
+        best = None
+        for dx,dy,dz in itertools.product((-1,0,1), repeat=3):
+            for j in self.cells.get((x+dx,y+dy,z+dz), ()):
+                if j in self.partners:
+                    continue
+                other = self.points[j]
+                distance = q.distanceTo(other)
+                if distance > self.radius or (best and distance >= best[0]):
+                    continue
+                offset = (om.MVector(other)-self.center)*self.normal
+                if side*offset < 0 and abs(offset) > self.seam:
+                    best = distance,j
+        result = best[1] if best else None
+        self.partners[index] = result
+        if result is not None:
+            self.partners[result] = index
+        return result
+
+    def expand(self, positions, project=None):
+        # Keep the brush's raw samples separate from the mirrored preview.
+        # When a wide stamp covers both sides use the stronger sample only.
+        out = {}
+        for i,p in positions.items():
+            if i in out or (self.allowed is not None and i not in self.allowed):
+                continue
+            j = self.partner(i)
+            delta = p-self.points[i]
+            if j == i:
+                out[i] = p-self.normal*(delta*self.normal)
+                continue
+            if j in positions and (positions[j]-self.points[j]).length() > delta.length():
+                i,j = j,i
+                p = positions[i]
+                delta = p-self.points[i]
+            out[i] = p
+            if j is not None:
+                mirrored = self.points[j]+delta*self.matrix
+                if project is not None:
+                    mirrored = project(j,mirrored)
+                if mirrored is not None:
+                    out[j] = mirrored
+        return out
