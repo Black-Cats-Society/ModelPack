@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.246-recurve-fastdraft",
+  "tag_name": "v0.1.247-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T13:35:07Z",
-  "body": "With Model Pack open, normal left clicks on the Maya Multi-Cut shelf and Modeling Toolkit buttons finish Offset and switch to Select before requesting Multi-Cut on idle. Stale requests expire after two seconds. Menus and hotkeys are unchanged. Tested with Maya 2027 on Windows. This is a precaution against UI stalls, not a fix for an already blocked queue. Restart Maya after updating. Manual install via ModelPack.zip. ExtrudeX excluded.",
+  "published_at": "2026-12-14T18:05:19Z",
+  "body": "Adds Loop First, enabled by default for eligible whole mesh reductions. Preserves continuous quad rows and protects feature edges. The previous reduction path is available by clearing the checkbox and remains the fallback for unsuitable meshes. Tested in Maya 2027 on Windows, including all ten strictness levels and Undo/Redo. 34 automated checks passed, 6 external fixtures skipped. Manual installation via ModelPack.zip. ExtrudeX excluded.",
   "assets": [
     {
-      "name": "ModelPack_0.1.246-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.246-recurve-fastdraft/ModelPack_0.1.246-recurve-fastdraft.zip",
-      "size": 3237324,
-      "digest": "sha256:38c8e1c56baa0fe7bfebb2861c7a817400abe6d0dfe39e5e014d52f5d5524f97"
+      "name": "ModelPack_0.1.247-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.247-recurve-fastdraft/ModelPack_0.1.247-recurve-fastdraft.zip",
+      "size": 3239207,
+      "digest": "sha256:7f8b00996f9d6c64dd0de324ed3b02c281e3193eb39c8e2075f23b3315ec001f"
     }
   ]
 }
