@@ -73,6 +73,16 @@ def component_ids(path):
     return ids
 
 
+def _opposite_pair(side, other, error, seam):
+    if side * other >= 0:
+        return False
+    # A vertex in the seam band can still have a real counterpart. Only
+    # accept it if both reflected points are closer to each other's original
+    # than to their own original. This also protects a slightly noisy seam.
+    nearest = min(abs(side), abs(other))
+    return nearest > seam or error < 2.0 * nearest
+
+
 def matches(points, ids, pose, axis, tolerance, seam):
     # Search only cells around reflected source positions. Never match a
     # vertex to a neighbour on the same side of the plane.
@@ -93,20 +103,20 @@ def matches(points, ids, pose, axis, tolerance, seam):
         side = (om.MVector(p)-center)*normal
         if abs(side) <= seam:
             locked.add(i)
-            continue
         q = p*transform
         x,y,z = cell(q)
         for dx,dy,dz in itertools.product((-1,0,1), repeat=3):
             for j in cells.get((x+dx,y+dy,z+dz), ()):
                 distance = q.distanceTo(points[j])
-                if distance <= radius and (om.MVector(points[j])-center)*normal*side < 0:
+                if distance <= radius and _opposite_pair(
+                        side, (om.MVector(points[j])-center)*normal, distance, seam):
                     candidates.append((distance,i,j))
     used, pairs = set(), {}
     for _,i,j in sorted(candidates):
         if i not in used and j not in pairs:
             pairs[j] = i
             used.add(i)
-    return pairs, locked
+    return pairs, locked - used
 
 
 class Stroke:
@@ -189,9 +199,6 @@ class RetopPairs:
         import itertools
         p = self.points[index]
         side = (om.MVector(p)-self.center)*self.normal
-        if abs(side) <= self.seam:
-            self.partners[index] = index
-            return index
         q = p*self.matrix
         x,y,z = self.cell(q)
         best = None
@@ -204,9 +211,9 @@ class RetopPairs:
                 if distance > self.radius or (best and distance >= best[0]):
                     continue
                 offset = (om.MVector(other)-self.center)*self.normal
-                if side*offset < 0 and abs(offset) > self.seam:
+                if _opposite_pair(side, offset, distance, self.seam):
                     best = distance,j
-        result = best[1] if best else None
+        result = best[1] if best else (index if abs(side) <= self.seam else None)
         self.partners[index] = result
         if result is not None:
             self.partners[result] = index
