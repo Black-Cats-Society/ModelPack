@@ -4,7 +4,7 @@ import numpy as np
 from pathlib import Path
 from maya import cmds
 from maya.api import OpenMaya as om, OpenMayaUI as omui
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid, wrapInstance
 from model_pack_offset import transient
 from model_pack_theme import owns_widget, show_cursor_panel, _confirm_modifiers, foreign_popup_open
@@ -100,7 +100,32 @@ class Session:
                     group = cmds.isolateSelect(panel, q=True, viewObjects=True)
                     if group:
                         cmds.sets(self.lattice, add=group)
+        self.reset_history()
         self.select_lattice()
+
+    def reset_history(self):
+        """Z/Shift+Z inside the tool step through settled cage states; cleared when indices or rest change."""
+        self.undo_stack, self.redo_stack, self.mark = [], [], None
+
+    def settle(self):
+        cage = self.cage_points()
+        if self.mark is not None and not np.array_equal(cage, self.mark):
+            self.undo_stack.append(self.mark); self.redo_stack = []
+        self.mark = cage
+
+    def step(self, redo=False):
+        self.settle()
+        source, target = (self.redo_stack, self.undo_stack) if redo else (self.undo_stack, self.redo_stack)
+        if not source:
+            return False
+        target.append(self.mark); self.mark = source.pop()
+        changed = np.any(np.abs(self.cage_points() - self.mark) > 1e-12, axis=3)
+        with transient():
+            for i, j, k in zip(*np.nonzero(changed)):
+                cmds.xform('%s.pt[%d][%d][%d]' % (self.shape, i, j, k), worldSpace=True,
+                           translation=tuple(self.mark[i, j, k]))
+        self.update()
+        return True
 
     def select_lattice(self):
         with transient():
@@ -130,6 +155,8 @@ class Session:
         if not on and self.editing:
             self.binding.reshape(self.current[self.indices], self.cage_points())
             self.base = self.current.copy(); self.last = None
+        if on != self.editing:  # states from the other mode would deform (or reshape) by mistake
+            self.reset_history()
         self.editing = on
 
     def unfreeze_all(self):
@@ -248,6 +275,7 @@ class Host(QtCore.QObject):
     def __init__(self, window):
         super().__init__(window); self.window_ref = weakref.ref(window); self.panel = None; self.session = None
         self.compact_size = QtCore.QSize(window.size()); self.stopped = False; self.callbacks = []; self.node_callbacks = []
+        self.undo_was_on = False
         # Poll the cage: Move-manipulator drags on lattice points do not reliably send attribute callbacks.
         self.timer = QtCore.QTimer(self); self.timer.setInterval(40); self.timer.timeout.connect(self.refresh)
         # Spin-box arrows auto-repeat while Maya is busy: rebuild once after the value settles.
@@ -259,6 +287,11 @@ class Host(QtCore.QObject):
 
     def start(self):
         self.session = Session(); window = self.window()
+        # Cage drags and lattice-point picks stay out of Maya's queue: Z there would reach scene edits
+        # made before the session, or later hit the deleted lattice. Apply adds one 'Lattice' step.
+        self.undo_was_on = cmds.undoInfo(q=True, state=True)
+        if self.undo_was_on:
+            cmds.undoInfo(stateWithoutFlush=False)
         self.panel = QtWidgets.QWidget(window); self.panel.setObjectName('modelPackLatticeSettings')
         layout = QtWidgets.QVBoxLayout(self.panel); layout.setContentsMargins(0, 5, 0, 0); layout.setSpacing(6)
         self.divisions = []
@@ -295,7 +328,8 @@ class Host(QtCore.QObject):
         self.frozen_label = QtWidgets.QLabel(self.panel); self.frozen_label.setAlignment(QtCore.Qt.AlignCenter)
         self.frozen_label.setStyleSheet('color:#a4adb7;font-size:10px;'); layout.addWidget(self.frozen_label)
         hint = QtWidgets.QLabel('S — вдоль формы, T/U — сечение\nW — двигать точки · Enter в поле — подтвердить значение\n'
-                                'Freeze — выделите точки решётки или вершины объекта\nEnter — Apply · Esc — Cancel\n'
+                                'Freeze — выделите точки решётки или вершины объекта\n'
+                                'Z / Shift+Z — отмена/повтор движений решётки\nEnter — Apply · Esc — Cancel\n'
                                 'Смена делений сохраняет текущую деформацию', self.panel)
         hint.setWordWrap(True); hint.setAlignment(QtCore.Qt.AlignCenter); hint.setStyleSheet('color:#a4adb7;font-size:10px;')
         layout.addWidget(hint)
@@ -314,7 +348,7 @@ class Host(QtCore.QObject):
         self.rebuild(); self.timer.start()
         show_cursor_panel(window, self.panel, 'Lattice')
         self.callbacks = [om.MSceneMessage.addCallback(kind, lambda *_: shutdown())
-                          for kind in (om.MSceneMessage.kBeforeNew, om.MSceneMessage.kBeforeOpen)]
+                          for kind in (om.MSceneMessage.kBeforeNew, om.MSceneMessage.kBeforeOpen, om.MSceneMessage.kMayaExiting)]
         QtWidgets.QApplication.instance().installEventFilter(self); sync(window)
         window.layout().activate(); window.resize(window.width(), window.sizeHint().height())
 
@@ -378,6 +412,8 @@ class Host(QtCore.QObject):
         try:
             if self.session.update():
                 cmds.refresh(currentView=True)
+            if QtWidgets.QApplication.mouseButtons() == QtCore.Qt.NoButton:
+                self.session.settle()
         except Exception as exc:
             cmds.warning(str(exc))
 
@@ -401,6 +437,18 @@ class Host(QtCore.QObject):
         if isinstance(target, inputs) or isinstance(QtWidgets.QApplication.instance().focusWidget(), inputs) or foreign_popup_open():
             return False
         key = event.key()
+        undo = event.matches(QtGui.QKeySequence.Undo) or (key == QtCore.Qt.Key_Z and event.modifiers() == QtCore.Qt.NoModifier)
+        redo = event.matches(QtGui.QKeySequence.Redo) or (key == QtCore.Qt.Key_Z and event.modifiers() == QtCore.Qt.ShiftModifier)
+        if undo or redo:
+            if not self.owns_input(target):
+                return False
+            if event.type() == QtCore.QEvent.KeyPress:
+                try:
+                    if self.session.step(redo):
+                        cmds.refresh(currentView=True)
+                except Exception as exc:
+                    cmds.warning(str(exc))
+            event.accept(); return True
         if key in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
             if not _confirm_modifiers(event):
                 return False
@@ -423,6 +471,8 @@ class Host(QtCore.QObject):
             om.MMessage.removeCallback(callback)
         self.callbacks = self.node_callbacks = []
         try:
+            if self.undo_was_on:
+                self.undo_was_on = False; cmds.undoInfo(stateWithoutFlush=True)
             if self.session is not None:
                 if apply:
                     try:
