@@ -1273,6 +1273,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._exit_callback = om.MSceneMessage.addCallback(
             om.MSceneMessage.kMayaExiting, self._close_for_maya_exit)
 
+        self._multicut_guard = model_pack_offset.MultiCutGuard(self)
         self._scene_reset_timer = QtCore.QTimer(self)
         self._scene_reset_timer.setSingleShot(True)
         self._scene_reset_timer.timeout.connect(self._reset_after_scene_edit)
@@ -1347,6 +1348,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._sync_slide_button()
 
     def _reset_before_scene_change(self, *_):
+        self._multicut_guard.pending = self._multicut_guard.armed = None
         self._scene_reset_timer.stop()
         if self._active_tool is not None and not getattr(self, '_model_pack_closed', False):
             self._prepare_tool(None, interrupted=True)
@@ -2821,6 +2823,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             event.accept()
             return
         self._model_pack_closed = True
+        self._multicut_guard.close()
 
         for cleanup in (self._stop_symmetry, lambda: model_pack_retop.close(self),
                         lambda: self._set_selection_panel_visible(False)):
