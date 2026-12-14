@@ -19,7 +19,7 @@ cube=c.polyCube(ch=False)[0]
 c.move(5,2,0,cube+'.vtx[*]',r=True)
 c.select(cube+'.vtx[0]')
 assert box.tool_symmetry_edit()
-w=box._edit_panel.options
+w=box._symmetry_panel.options
 g=w.guide
 assert g.owner is box
 print(plane.origin(g.pose),g.custom)
@@ -81,7 +81,20 @@ c.move(-8,0,0,other)
 c.select(other)
 app.processEvents()
 g.sync_selection()
-assert plane.origin(g.pose).isEquivalent(om.MVector(-8,0,0))
+assert g.paused and not g.closed
+assert not g.layout(overlay.Projection(g.view,400,360))
+g.begin_stroke()
+assert g.stroke is None
+c.select(cube+'.vtx[0]')
+app.processEvents()
+g.sync_selection()
+assert not g.paused and g.custom
+assert plane.origin(g.pose).isEquivalent(om.MVector(5,2,0))
+assert plane.basis(g.pose)[0].isEquivalent(om.MVector(0,1,0),1e-5)
+g.begin_stroke()
+c.move(.1,-.3,0,r=True)
+g.finish_stroke()
+assert om.MPoint(c.pointPosition(cube+'.vtx[2]')).isEquivalent(om.MPoint(4.6,2.8,.5),1e-5)
 box.close()
 assert g.closed
 print('OK')

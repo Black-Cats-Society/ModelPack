@@ -6,6 +6,23 @@ from model_pack_retop_edit import commit, update_points
 from model_pack_mirror_plane import basis, origin, reflection
 
 
+def only_selected(path):
+    """Match the bound DAG instance, including component selections."""
+    selection = om.MGlobal.getActiveSelectionList()
+    if not selection.length() or not path.isValid():
+        return False
+    transform = om.MDagPath(path)
+    transform.pop()
+    for i in range(selection.length()):
+        try:
+            item = selection.getDagPath(i)
+            if item != path and item != transform:
+                return False
+        except (RuntimeError, TypeError):
+            return False
+    return True
+
+
 def selected_mesh():
     selection = om.MGlobal.getActiveSelectionList()
     for i in reversed(range(selection.length())):

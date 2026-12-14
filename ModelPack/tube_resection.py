@@ -1044,6 +1044,10 @@ class SymmetryEditWidget(MirrorMenuWidget):
         super().__init__(parent=parent, is_duplicate=True)
         self.previous = None
         self.guide = None
+        self.target_label = QtWidgets.QLabel(self)
+        self.target_label.setTextFormat(QtCore.Qt.PlainText)
+        self.target_label.setMaximumWidth(195)
+        self.layout().insertWidget(0, self.target_label)
         self.handles = QtWidgets.QPushButton('Edit Pivot', self)
         self.handles.setCheckable(True)
         self.handles.setChecked(True)
@@ -1085,7 +1089,7 @@ class SymmetryEditWidget(MirrorMenuWidget):
         self.previous = {key: cmds.symmetricModelling(q=True, **{key: True})
                          for key in ('symmetry', 'axis', 'about', 'preserveSeam', 'tolerance')}
         from model_pack_mirror_viewport import SymmetryGuide
-        self.guide = SymmetryGuide(self, self.parentWidget().parentWidget())
+        self.guide = SymmetryGuide(self, self.parentWidget().parentWidget(), self.target_path)
         self.guide.recenter()
 
     def on_axis_changed(self, idx):
@@ -1098,6 +1102,8 @@ class SymmetryEditWidget(MirrorMenuWidget):
 
     def update_symmetry(self, *_):
         if self.previous is not None:
+            if self.guide and self.guide.paused:
+                return
             self._set(dict(symmetry=not (self.guide and self.guide.needs_custom()), axis='xyz'[self.bg_axis.checkedId()],
                            about=('world', 'object')[self.bg_space.checkedId()],
                            preserveSeam=self.lock.isChecked(), tolerance=self.tolerance.value()))
@@ -1245,6 +1251,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self._hard_edge_session = None
         self._angle_follow_kind = None
         self._hard_edge_chunk = False
+        self._symmetry_panel = None
         self._edit_panel=None;self._edit_kind=None;self._modifier_nodes=[]
         self.build_ui()
         self._auto_merge=model_pack_auto_merge.Service(self)
@@ -1790,6 +1797,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return None
 
     def _run_tool(self, name, command):
+        if self._symmetry_panel is not None and name != 'Symmetry Edit':
+            self._symmetry_panel.options.handles.setChecked(False)
         if name in ('Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease', 'Lattice'):
             return command()
@@ -1990,22 +1999,50 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         finally:
             cmds.undoInfo(closeChunk=True)
 
+    def _stop_symmetry(self):
+        panel = self._symmetry_panel
+        if panel is None:
+            return
+        self._symmetry_panel = None
+        try:
+            panel.options.restore()
+        finally:
+            panel.hide()
+            panel.deleteLater()
+            if not getattr(self, '_model_pack_closed', False):
+                self._sync_slide_button()
+
     def tool_symmetry_edit(self):
-        if self._edit_kind == 'symmetry_edit':
-            self._close_edit_panel()
-            self._sync_slide_button()
+        from model_pack_theme import show_cursor_panel
+        if self._symmetry_panel is not None:
+            self._stop_symmetry()
             return False
         if cmds.symmetricModelling(q=True, topoSymmetry=True):
             cmds.warning('Symmetry Edit: сначала отключите Topology Symmetry в Maya.')
             return False
-        self._prepare_tool('symmetry_edit')
+        from model_pack_symmetry import selected_mesh, only_selected
+        target = selected_mesh()
+        if target is None or not only_selected(target):
+            cmds.warning('Symmetry Edit: выберите один меш или его компоненты.')
+            self._sync_slide_button()
+            return False
+        # A persistent setting can coexist with the current tool and its panel.
+        panel = QtWidgets.QWidget(self)
+        panel.setObjectName('modelPackSettingssymmetry_edit')
+        layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(0, 5, 0, 0)
+        panel.options = SymmetryEditWidget(panel)
+        panel.options.target_path = target
+        layout.addWidget(panel.options)
+        self._symmetry_panel = panel
+        panel._model_pack_close = self._stop_symmetry
         try:
-            self._show_edit_panel('symmetry_edit')
+            panel.options.activate()
+            show_cursor_panel(self, panel, 'Symmetry Edit')
             self._sync_slide_button()
             return True
         except Exception:
-            self._close_edit_panel(interrupted=True)
-            self._sync_slide_button()
+            self._stop_symmetry()
             raise
 
     def tool_mirror(self):
@@ -2179,7 +2216,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         bevel_icon = "slide_bevel_on.png" if bevel_active else "slide_bevel_off.png"
         self.bevel_button.setIcon(QtGui.QIcon(os.path.join(self.icon_path, bevel_icon)))
         for button in self.findChildren(ModelPackButton):
-            kind={'Symmetry Edit':'symmetry_edit','Mirror Cut':'mirror_cut','Mirror Dup':'mirror_dup','Reset Tube':'reset_tube','Edge Flow':'edge_flow',
+            if button.text() == 'Symmetry Edit':
+                button.setChecked(self._symmetry_panel is not None)
+                continue
+            kind={'Mirror Cut':'mirror_cut','Mirror Dup':'mirror_dup','Reset Tube':'reset_tube','Edge Flow':'edge_flow',
                   'Make Planar':'make_planar'}.get(button.text())
             if kind is not None:button.setChecked(self._edit_kind==kind)
 
@@ -2778,7 +2818,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             return
         self._model_pack_closed = True
 
-        for cleanup in (lambda: model_pack_retop.close(self),
+        for cleanup in (self._stop_symmetry, lambda: model_pack_retop.close(self),
                         lambda: self._set_selection_panel_visible(False)):
             try:
                 cleanup()

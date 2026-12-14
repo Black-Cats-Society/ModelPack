@@ -28,11 +28,32 @@ def global_scale():
     return float(value[0] if isinstance(value,(list,tuple)) else value)
 
 
+def gizmo_scale(projection, center, axes, size):
+    """World length of the requested screen radius at the pivot's depth."""
+    matrix = getattr(projection, 'matrix', None)
+    if matrix is not None:
+        # Projecting a unit step along a handle can cross the camera. Instead
+        # measure the camera's vertical scale parallel to its image plane.
+        vertical = om.MVector(matrix[1], matrix[5], matrix[9])
+        depth = om.MVector(matrix[3], matrix[7], matrix[11])
+        if depth.length() > 1e-12:
+            normal = depth.normal()
+            vertical -= normal * (vertical * normal)
+        pixels = projection.height * .5 * vertical.length()
+        w = projection.clip_point(center)[3]
+        if pixels > 1e-12:
+            return GIZMO_PIXELS * size * max(w, 1e-10) / pixels
+    # Older view adapters expose only worldToView.
+    x,y,_ = projection.point(center)
+    lengths = [math.hypot(px-x, py-y) for px,py,_ in
+               (projection.point(center+v) for v in axes)]
+    return GIZMO_PIXELS * size / max(max(lengths), 1e-6)
+
+
 def project_geometry(node,pose,projection,size=1.,nodes=None,guide_axis=None):
     center=plane.origin(pose);axes=[v.normal() for v in plane.basis(pose)]
     start=projection.point(center)
-    lengths=[math.hypot(projection.point(center+v)[0]-start[0],projection.point(center+v)[1]-start[1]) for v in axes]
-    scale=GIZMO_PIXELS*size/max(max(lengths),1e-6)
+    scale=gizmo_scale(projection,center,axes,size)
     controls=[]
     for index,axis in enumerate(axes):
         segment=projection.line(center+axis*scale*.15,center+axis*scale)
@@ -571,14 +592,25 @@ class SymmetryGuide(Viewport):
     """Reuse the Mirror Cut controls with an in-memory pose and no DG nodes."""
     symmetry = True
 
-    def __init__(self, options, owner):
+    def __init__(self, options, owner, path):
         self.options = options
-        self.path = self.pose = self.stroke = None
+        self.path = om.MDagPath(path)
+        self.paused = False
+        self.pose = self.stroke = None
         self.custom = False
         self.matrix = None
         self.pending = False
         super().__init__(owner, [], temporary=True)
         self.callbacks.append(om.MEventMessage.addEventCallback('SelectionChanged', self.selection_changed))
+
+    def scene_changed(self, *_):
+        if not self.closed:
+            self.owner._stop_symmetry()
+
+    def tool_changed(self, *_):
+        if not self.closed and cmds.currentCtx() != self.context:
+            self.options.handles.setChecked(False)
+        super().tool_changed()
 
     def selection_changed(self, *_):
         if not self.closed and not self.pending:
@@ -586,24 +618,45 @@ class SymmetryGuide(Viewport):
             QtCore.QTimer.singleShot(0, self.sync_selection)
 
     def sync_selection(self):
-        from model_pack_symmetry import selected_mesh
+        from model_pack_symmetry import only_selected
         self.pending = False
-        if self.closed or self.dragging or self.stroke:
+        if self.closed or self.stroke:
             return
-        path = selected_mesh()
-        if path is not None and (self.path is None or path != self.path):
-            self.recenter()
+        if not self.path.isValid():
+            self.owner._stop_symmetry()
+            return
+        paused = not only_selected(self.path)
+        if paused == self.paused:
+            return
+        self.paused = paused
+        self.show_target()
+        if paused:
+            self.release(cancel=True)
+            self.hide_angle()
+            self.options._set(dict(symmetry=False))
+            self.refresh()
+        else:
+            self.options.update_symmetry()
+
+    def show_target(self):
+        path = om.MDagPath(self.path)
+        path.pop()
+        label = self.options.target_label
+        name = path.partialPathName()
+        text = ('Пауза · ' if self.paused else 'Меш · ') + name
+        label.setText(label.fontMetrics().elidedText(text,QtCore.Qt.ElideMiddle,190))
+        label.setToolTip(path.fullPathName())
+        self.options.setEnabled(not self.paused)
 
     def recenter(self):
-        from model_pack_symmetry import selected_mesh, centered
+        from model_pack_symmetry import centered
+        if self.paused or not self.path.isValid():
+            return
         self.release(cancel=True)
         self.hide_angle()
-        self.path = selected_mesh()
-        if self.path is None:
-            self.pose = None
-        else:
-            self.pose = centered(self.path, self.options.bg_space.checkedId()==1)
-            self.matrix = self.path.inclusiveMatrix()
+        self.show_target()
+        self.pose = centered(self.path, self.options.bg_space.checkedId()==1)
+        self.matrix = self.path.inclusiveMatrix()
         self.options.update_symmetry()
         self.refresh()
 
@@ -622,7 +675,7 @@ class SymmetryGuide(Viewport):
             self.canvas.update()
 
     def layout(self, projection):
-        if self.pose is None or not self.path.isValid():
+        if self.paused or self.pose is None or not self.path.isValid():
             return []
         layout = project_geometry('symmetry', self.pose, projection, self.gizmo_size,
                                   guide_axis=self.options.bg_axis.checkedId())
@@ -641,7 +694,7 @@ class SymmetryGuide(Viewport):
 
     def begin_stroke(self):
         from model_pack_symmetry import Stroke, component_ids
-        if self.stroke or not self.custom or self.path is None or not self.path.isValid():
+        if self.paused or self.stroke or not self.custom or self.path is None or not self.path.isValid():
             return
         ids = component_ids(self.path)
         if ids:
@@ -685,7 +738,11 @@ class SymmetryGuide(Viewport):
                 # Native Maya records its own manipulation on mouse release.
                 QtCore.QTimer.singleShot(0,self.finish_stroke)
             return False
-        if super().eventFilter(target,event):
+        if kind == QtCore.QEvent.MouseButtonPress and self.pending:
+            self.sync_selection()
+        if self.closed or self.paused:
+            return False
+        if (self.options.handles.isChecked() or self.dragging or self.angle_editor is not None) and super().eventFilter(target,event):
             return True
         if (kind==QtCore.QEvent.MouseButtonPress and self.canvas is not None
                 and event.button() in (QtCore.Qt.LeftButton, QtCore.Qt.MiddleButton)
