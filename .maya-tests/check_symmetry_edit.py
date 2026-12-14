@@ -43,7 +43,10 @@ for comp in ['vtx[0]', 'e[4]', 'f[4]']:
  print(comp,c.ls(sl=True,fl=True))
  assert len(c.ls(sl=True,fl=True))==2
  w.bg_space.button(0).click()
+ # World now rotates the axes around the mesh center, not world zero.
  assert len(c.ls(sl=True,fl=True))==1
+ assert w.guide.custom
+ assert abs(w.guide.pose[12]-5)<1e-6
  box._prepare_tool(None)
  assert not c.symmetricModelling(q=True,symmetry=True)
 c.select(cube)

@@ -1044,9 +1044,21 @@ class SymmetryEditWidget(MirrorMenuWidget):
         super().__init__(parent=parent, is_duplicate=True)
         self.previous = None
         self.guide = None
+        self.handles = QtWidgets.QPushButton('Edit Pivot', self)
+        self.handles.setCheckable(True)
+        self.handles.setChecked(True)
+        self.handles.setToolTip('Стрелки и центр перемещают плоскость, кольца вращают. Выключите для доступа к манипулятору Maya.')
+        reset = QtWidgets.QPushButton('Center Pivot', self)
+        reset.setToolTip('Вернуть плоскость в центр выбранного меша и сбросить вращение.')
+        reset.clicked.connect(lambda: self.guide.recenter())
+        self.handles.toggled.connect(lambda *_: self.guide.refresh() if self.guide else None)
+        tools = QtWidgets.QHBoxLayout()
+        tools.addWidget(self.handles)
+        tools.addWidget(reset)
+        self.layout().addLayout(tools)
         self.bg_space.button(1).setText('Object')
         self.bg_space.button(1).setToolTip('Симметрия в локальных координатах объекта.')
-        self.bg_space.button(0).setToolTip('Симметрия относительно мирового начала координат.')
+        self.bg_space.button(0).setToolTip('Ориентировать оси по миру в центре меша.')
         for group, key, fallback in ((self.bg_axis, 'Axis', self._axis), (self.bg_space, 'Space', 1)):
             name = 'ModelPack_Symmetry' + key
             value = cmds.optionVar(q=name) if cmds.optionVar(exists=name) else fallback
@@ -1072,11 +1084,9 @@ class SymmetryEditWidget(MirrorMenuWidget):
     def activate(self):
         self.previous = {key: cmds.symmetricModelling(q=True, **{key: True})
                          for key in ('symmetry', 'axis', 'about', 'preserveSeam', 'tolerance')}
-        self.update_symmetry()
-        if not cmds.about(batch=True):
-            from model_pack_mirror_viewport import SymmetryGuide
-            self.guide = SymmetryGuide(self)
-            self.guide.tick()
+        from model_pack_mirror_viewport import SymmetryGuide
+        self.guide = SymmetryGuide(self, self.parentWidget().parentWidget())
+        self.guide.recenter()
 
     def on_axis_changed(self, idx):
         cmds.optionVar(intValue=('ModelPack_SymmetryAxis', idx))
@@ -1084,11 +1094,11 @@ class SymmetryEditWidget(MirrorMenuWidget):
 
     def on_space_changed(self, idx):
         cmds.optionVar(intValue=('ModelPack_SymmetrySpace', idx))
-        self.update_symmetry()
+        self.guide.recenter()
 
     def update_symmetry(self, *_):
         if self.previous is not None:
-            self._set(dict(symmetry=True, axis='xyz'[self.bg_axis.checkedId()],
+            self._set(dict(symmetry=not (self.guide and self.guide.needs_custom()), axis='xyz'[self.bg_axis.checkedId()],
                            about=('world', 'object')[self.bg_space.checkedId()],
                            preserveSeam=self.lock.isChecked(), tolerance=self.tolerance.value()))
             if self.guide is not None:
