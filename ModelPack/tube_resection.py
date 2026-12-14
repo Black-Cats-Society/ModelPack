@@ -1043,6 +1043,7 @@ class SymmetryEditWidget(MirrorMenuWidget):
     def __init__(self, parent):
         super().__init__(parent=parent, is_duplicate=True)
         self.previous = None
+        self.guide = None
         self.bg_space.button(1).setText('Object')
         self.bg_space.button(1).setToolTip('Симметрия в локальных координатах объекта.')
         self.bg_space.button(0).setToolTip('Симметрия относительно мирового начала координат.')
@@ -1072,6 +1073,10 @@ class SymmetryEditWidget(MirrorMenuWidget):
         self.previous = {key: cmds.symmetricModelling(q=True, **{key: True})
                          for key in ('symmetry', 'axis', 'about', 'preserveSeam', 'tolerance')}
         self.update_symmetry()
+        if not cmds.about(batch=True):
+            from model_pack_mirror_viewport import SymmetryGuide
+            self.guide = SymmetryGuide(self)
+            self.guide.tick()
 
     def on_axis_changed(self, idx):
         cmds.optionVar(intValue=('ModelPack_SymmetryAxis', idx))
@@ -1086,8 +1091,13 @@ class SymmetryEditWidget(MirrorMenuWidget):
             self._set(dict(symmetry=True, axis='xyz'[self.bg_axis.checkedId()],
                            about=('world', 'object')[self.bg_space.checkedId()],
                            preserveSeam=self.lock.isChecked(), tolerance=self.tolerance.value()))
+            if self.guide is not None:
+                self.guide.refresh()
 
     def restore(self):
+        if self.guide is not None:
+            self.guide.close()
+            self.guide = None
         if self.previous is not None:
             self._set(self.previous)
             self.previous = None

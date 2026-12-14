@@ -173,6 +173,140 @@ class Canvas(overlay.Canvas):
                         p=point(b);letter(p+QtCore.QPointF(10,-10),control['axis'])
 
 
+class SymmetryCanvas(Canvas):
+    """Read-only guide. All mouse events pass through to Maya."""
+    def draw_layout(self, painter, layout):
+        polygon, lines, pivot, label = layout
+        def screen(p):
+            return QtCore.QPointF(p[0], self.height()-1-p[1])
+        painter.setPen(QtGui.QPen(GOLD, 1.6))
+        painter.setBrush(QtGui.QColor(245, 174, 48, 24))
+        if polygon:
+            painter.drawPolygon(QtGui.QPolygonF([screen(p) for p in polygon]))
+        painter.setPen(QtGui.QPen(HOT, 1.2, QtCore.Qt.DashLine))
+        for line in lines:
+            if line:
+                painter.drawLine(screen(line[0]), screen(line[1]))
+        center = screen(pivot)
+        if not pivot[2]:
+            if self.rect().contains(center.toPoint()):
+                return
+            delta = center - QtCore.QPointF(self.width()/2, self.height()/2)
+            scale = min(max(1, self.width()/2-55)/max(abs(delta.x()), .001),
+                        max(1, self.height()/2-26)/max(abs(delta.y()), .001))
+            pos = QtCore.QPointF(self.width()/2, self.height()/2) + delta*scale
+            painter.setPen(QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(27, 26, 24, 224))
+            rect = QtCore.QRectF(pos.x()-40, pos.y()-10, 80, 20)
+            painter.drawRoundedRect(rect, 5, 5)
+            painter.setPen(HOT)
+            painter.drawText(rect, QtCore.Qt.AlignCenter, label)
+            painter.save()
+            painter.translate(pos)
+            painter.rotate(math.degrees(math.atan2(delta.y(), delta.x())))
+            painter.setBrush(HOT)
+            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(52,0), QtCore.QPointF(44,-4),
+                                                 QtCore.QPointF(44,4)]))
+            painter.restore()
+            return
+        painter.setPen(QtGui.QPen(QtGui.QColor(32, 27, 21), 4))
+        painter.setBrush(QtCore.Qt.NoBrush)
+        painter.drawEllipse(center, 8, 8)
+        painter.setPen(QtGui.QPen(HOT, 2))
+        painter.drawEllipse(center, 8, 8)
+        painter.setBrush(HOT)
+        painter.drawEllipse(center, 2, 2)
+        box = QtCore.QRectF(center.x()+12, center.y()-31, 74, 20)
+        painter.setPen(QtCore.Qt.NoPen)
+        painter.setBrush(QtGui.QColor(27, 26, 24, 224))
+        painter.drawRoundedRect(box, 5, 5)
+        painter.setPen(HOT)
+        painter.drawText(box, QtCore.Qt.AlignCenter, label)
+
+
+class SymmetryGuide(overlay.Overlay):
+    canvas_class = SymmetryCanvas
+    snap_target = None
+
+    def __init__(self, options):
+        super().__init__()
+        self.options = options
+        self.frames = []
+        self.paths = []
+        self.refresh()
+
+    def refresh(self):
+        if not isValid(self.options):
+            return
+        selected = om.MGlobal.getActiveSelectionList()
+        if selected.length():
+            paths = {}
+            for i in range(selected.length()):
+                try:
+                    path = selected.getDagPath(i)
+                    if path.hasFn(om.MFn.kTransform):
+                        path.extendToShape()
+                    if path.hasFn(om.MFn.kMesh):
+                        paths[path.fullPathName()] = path
+                except (TypeError, RuntimeError):
+                    continue
+            self.paths = list(paths.values())
+        axis = self.options.bg_axis.checkedId()
+        local = self.options.bg_space.checkedId() == 1
+        matrices = []
+        if local:
+            for path in self.paths:
+                try:
+                    if path.isValid():
+                        matrices.append(path.inclusiveMatrix())
+                except RuntimeError:
+                    continue
+        else:
+            matrices.append(om.MMatrix())
+        signature = (axis, local, tuple(tuple(matrix) for matrix in matrices))
+        if signature == getattr(self, '_signature', None):
+            return
+        self._signature = signature
+        self.frames = []
+        for matrix in matrices:
+            # Native object symmetry uses local zero, not the Move manipulator.
+            center = om.MPoint() * matrix
+            axes = [om.MVector(v) * matrix for v in ((1,0,0),(0,1,0),(0,0,1))]
+            u, v = axes[(axis+1)%3].normal(), axes[(axis+2)%3].normal()
+            label = 'XYZ'[axis] + (' · Object' if local else ' · World')
+            self.frames.append((center, u, v, label))
+        if self.canvas is not None and isValid(self.canvas):
+            self.canvas.update()
+
+    def layout(self, projection):
+        result = []
+        for center, u, v, label in self.frames:
+            if getattr(projection, 'matrix', None) is not None and projection.clip_point(center)[3] <= 0:
+                continue
+            pivot = projection.point(center)
+            def pixels(direction):
+                p = projection.point(center + direction * .01)
+                return math.hypot(p[0]-pivot[0], p[1]-pivot[1]) * 100
+            size = 78.0 / max(pixels(u), pixels(v), 1e-6)
+            a, b = u * size, v * size
+            polygon = projection.polygon([center-a-b, center+a-b, center+a+b, center-a+b])
+            lines = [projection.line(center-d, center+d) for d in (a,b)]
+            result.append((polygon, lines, pivot, label))
+        return result
+
+    def tick(self):
+        if not isValid(self.options):
+            self.close()
+            return
+        self.refresh()
+        super().tick()
+
+    def close(self):
+        self.timer.stop()
+        self.clear_canvas()
+        self.deleteLater()
+
+
 class AngleInput(QtWidgets.QFrame):
     """Focusable numeric input beside the input-transparent viewport overlay."""
     def __init__(self,manager,axis):
