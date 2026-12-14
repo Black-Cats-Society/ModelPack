@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.239-recurve-fastdraft",
+  "tag_name": "v0.1.240-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T05:08:37Z",
-  "body": "A gold ring and translucent plane show the symmetry origin, axis and coordinate space. The guide passes mouse input through to Maya. Its position follows the native Object or World origin. Tested on Windows with Maya 2027 standalone and offscreen Qt, including rotated meshes and shifted pivots. Live GPU viewport not verified.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
+  "published_at": "2026-12-14T05:16:05Z",
+  "body": "Symmetry Edit now starts at the active mesh bounding-box center. Drag Mirror Cut arrows and rings to place the plane. Edit Pivot toggles handles. Center Pivot resets the frame. For custom planes, select components on one side and drag Move, Rotate or Scale. Script and Channel Box edits are not mirrored in custom mode. Tested with Windows Maya 2027 standalone and simulated Qt input, including Undo and Redo. Live viewport not verified.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.239-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.239-recurve-fastdraft/ModelPack_0.1.239-recurve-fastdraft.zip",
-      "size": 3229637,
-      "digest": "sha256:dfa7a69bfeb0a29dca9d7d092449f20f98eb85ab87fb03c3fb8c7ad2c88a1934"
+      "name": "ModelPack_0.1.240-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.240-recurve-fastdraft/ModelPack_0.1.240-recurve-fastdraft.zip",
+      "size": 3232048,
+      "digest": "sha256:c5c0f816e1b95f15039a6edb1dccdb652b908ccb0689cd0dce3a9a70d7d6e992"
     }
   ]
 }
