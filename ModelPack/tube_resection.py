@@ -1038,6 +1038,89 @@ class MirrorMenuWidget(QtWidgets.QWidget):
             self.parent_tool.set_threshold_dialog()
 
 
+class SymmetryEditWidget(MirrorMenuWidget):
+    """Use Maya's rich selection and native manipulators, without a mesh modifier."""
+    def __init__(self, parent):
+        super().__init__(parent=parent, is_duplicate=True)
+        self.previous = None
+        self.bg_space.button(1).setText('Object')
+        self.bg_space.button(1).setToolTip('Симметрия в локальных координатах объекта.')
+        self.bg_space.button(0).setToolTip('Симметрия относительно мирового начала координат.')
+        for group, key, fallback in ((self.bg_axis, 'Axis', self._axis), (self.bg_space, 'Space', 1)):
+            name = 'ModelPack_Symmetry' + key
+            value = cmds.optionVar(q=name) if cmds.optionVar(exists=name) else fallback
+            (group.button(value) or group.button(fallback)).setChecked(True)
+        row = QtWidgets.QHBoxLayout()
+        self.lock = QtWidgets.QCheckBox('Preserve Seam', self)
+        self.lock.setChecked(bool(cmds.symmetricModelling(q=True, preserveSeam=True)))
+        self.lock.setToolTip('Удерживать вершины шва на плоскости симметрии.')
+        self.layout().addWidget(self.lock)
+        self.tolerance = QtWidgets.QDoubleSpinBox(self)
+        self.tolerance.setDecimals(6)
+        self.tolerance.setRange(0.0, 1000000.0)
+        self.tolerance.setSingleStep(0.001)
+        self.tolerance.setKeyboardTracking(False)
+        self.tolerance.setValue(cmds.symmetricModelling(q=True, tolerance=True))
+        self.tolerance.setToolTip('Допуск поиска зеркальной пары. Уменьшите при захвате соседних вершин.')
+        row.addWidget(QtWidgets.QLabel('Tolerance', self))
+        row.addWidget(self.tolerance)
+        self.layout().addLayout(row)
+        self.lock.toggled.connect(self.update_symmetry)
+        self.tolerance.valueChanged.connect(self.update_symmetry)
+
+    def activate(self):
+        self.previous = {key: cmds.symmetricModelling(q=True, **{key: True})
+                         for key in ('symmetry', 'axis', 'about', 'preserveSeam', 'tolerance')}
+        self.update_symmetry()
+
+    def on_axis_changed(self, idx):
+        cmds.optionVar(intValue=('ModelPack_SymmetryAxis', idx))
+        self.update_symmetry()
+
+    def on_space_changed(self, idx):
+        cmds.optionVar(intValue=('ModelPack_SymmetrySpace', idx))
+        self.update_symmetry()
+
+    def update_symmetry(self, *_):
+        if self.previous is not None:
+            self._set(dict(symmetry=True, axis='xyz'[self.bg_axis.checkedId()],
+                           about=('world', 'object')[self.bg_space.checkedId()],
+                           preserveSeam=self.lock.isChecked(), tolerance=self.tolerance.value()))
+
+    def restore(self):
+        if self.previous is not None:
+            self._set(self.previous)
+            self.previous = None
+
+    def _set(self, settings):
+        from model_pack_bevel.session import without_undo
+        # Rebuild the mirrored half from only the primary components, so switching
+        # axes never accumulates copies of a previous symmetric selection.
+        active = om.MGlobal.getActiveSelectionList()
+        try:
+            components = active.length() and all(
+                active.getComponent(i)[1].apiType() in (om.MFn.kMeshVertComponent,
+                    om.MFn.kMeshEdgeComponent, om.MFn.kMeshPolygonComponent)
+                for i in range(active.length()))
+        except (TypeError, RuntimeError):
+            components = False
+        primary = None
+        if components:
+            if active.getSelectionStrings() == getattr(self, '_paired', None):
+                primary = self._primary
+            else:
+                rich = om.MGlobal.getRichSelection()
+                primary = rich.getSelection() if rich.getSymmetry().length() else active
+        self._paired = None
+        with without_undo():
+            cmds.symmetricModelling(**settings)
+            if primary is not None and primary.length():
+                cmds.select(list(primary.getSelectionStrings()), replace=True,
+                            symmetry=bool(settings['symmetry']))
+                self._primary = primary
+                self._paired = om.MGlobal.getActiveSelectionList().getSelectionStrings()
+
+
 class ResectMenuWidget(QtWidgets.QWidget):
     def __init__(self, parent=None,on_change=None):
         super(ResectMenuWidget, self).__init__(parent)
@@ -1394,6 +1477,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Detach Faces", "detach_faces.png", self.tool_detach_faces, None),
             ("Mirror Cut", "mirror.png", self.tool_mirror, None),
             ("Mirror Dup", "mirror_duplicate.png", self.tool_mirror_duplicate, None),
+            ("Symmetry Edit", None, self.tool_symmetry_edit, None),
             ("Reset Tube", "reset_tube.png", self.tool_resect_tube, None),
             ("Clone Slide", "slide_inactive.png", self.tool_slide, None),
             ("Slide Bevel", "slide_bevel_off.png", self.tool_slide_bevel,
@@ -1443,7 +1527,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             if label == "Boolean":
                 self.boolean_button = btn
                 btn.setToolTip("Выбрать Union или Difference. Для Difference выделите сначала базу, затем резаки.")
-            if label in ('Mirror Cut','Mirror Dup','Reset Tube'):btn.setCheckable(True)
+            if label in ('Mirror Cut','Mirror Dup','Symmetry Edit','Reset Tube'):btn.setCheckable(True)
             if label == 'Fast Draft':
                 self.fast_draft_button = btn;btn.setCheckable(True)
                 btn.setFocusPolicy(QtCore.Qt.NoFocus)
@@ -1686,7 +1770,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return None
 
     def _run_tool(self, name, command):
-        if name in ('Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
+        if name in ('Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease', 'Lattice'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -1886,6 +1970,24 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         finally:
             cmds.undoInfo(closeChunk=True)
 
+    def tool_symmetry_edit(self):
+        if self._edit_kind == 'symmetry_edit':
+            self._close_edit_panel()
+            self._sync_slide_button()
+            return False
+        if cmds.symmetricModelling(q=True, topoSymmetry=True):
+            cmds.warning('Symmetry Edit: сначала отключите Topology Symmetry в Maya.')
+            return False
+        self._prepare_tool('symmetry_edit')
+        try:
+            self._show_edit_panel('symmetry_edit')
+            self._sync_slide_button()
+            return True
+        except Exception:
+            self._close_edit_panel(interrupted=True)
+            self._sync_slide_button()
+            raise
+
     def tool_mirror(self):
         return self._activate_modifier('mirror_cut')
     def _mirror_cut(self, obj, direction, is_world, pivot, threshold):
@@ -2057,7 +2159,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         bevel_icon = "slide_bevel_on.png" if bevel_active else "slide_bevel_off.png"
         self.bevel_button.setIcon(QtGui.QIcon(os.path.join(self.icon_path, bevel_icon)))
         for button in self.findChildren(ModelPackButton):
-            kind={'Mirror Cut':'mirror_cut','Mirror Dup':'mirror_dup','Reset Tube':'reset_tube','Edge Flow':'edge_flow',
+            kind={'Symmetry Edit':'symmetry_edit','Mirror Cut':'mirror_cut','Mirror Dup':'mirror_dup','Reset Tube':'reset_tube','Edge Flow':'edge_flow',
                   'Make Planar':'make_planar'}.get(button.text())
             if kind is not None:button.setChecked(self._edit_kind==kind)
 

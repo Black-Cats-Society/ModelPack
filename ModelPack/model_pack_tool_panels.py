@@ -10,7 +10,7 @@ import model_pack_mirror_session as mirror_session
 from model_pack_theme import show_cursor_panel
 
 
-EDITABLE={'mirror_cut','mirror_dup','reset_tube','clone','slide_bevel','linear_shift','edge_flow','make_planar'}
+EDITABLE={'symmetry_edit','mirror_cut','mirror_dup','reset_tube','clone','slide_bevel','linear_shift','edge_flow','make_planar'}
 
 
 class SlideBevelWidth(QtWidgets.QWidget):
@@ -299,6 +299,8 @@ class ToolPanels:
                 if interrupted:
                     linear_shift.cancel_gesture()
                 linear_shift.shutdown()
+            if kind=='symmetry_edit' and panel is not None and hasattr(panel,'options'):
+                panel.options.restore()
             if retop_mirror:
                 self._finish_retop_mirror(nodes, apply=not interrupted)
             if token is not None:mirror_session.finish(token, freeze=not interrupted)
@@ -357,6 +359,11 @@ class ToolPanels:
         if kind in ('mirror_cut','mirror_dup'):
             widget=MirrorMenuWidget(self,panel,is_duplicate=kind=='mirror_dup')
             layout.addWidget(widget);panel.options=widget
+        elif kind=='symmetry_edit':
+            from tube_resection import SymmetryEditWidget
+            panel.options=SymmetryEditWidget(panel)
+            layout.addWidget(panel.options)
+            panel.options.activate()
         elif kind=='crease':
             import model_pack_crease
             layout.addWidget(model_pack_crease.panel(self,panel))
@@ -458,7 +465,7 @@ class ToolPanels:
             actions.addWidget(ok)
             actions.addWidget(cancel)
             layout.addLayout(actions)
-        titles = {'mirror_cut': 'Mirror Cut', 'mirror_dup': 'Mirror Dup', 'reset_tube': 'Reset Tube',
+        titles = {'symmetry_edit':'Symmetry Edit', 'mirror_cut': 'Mirror Cut', 'mirror_dup': 'Mirror Dup', 'reset_tube': 'Reset Tube',
                   'clone': 'Clone Slide', 'slide_bevel': 'Slide Bevel', 'linear_shift': 'Plane Deform',
                   'edge_flow': 'Edge Flow', 'make_planar': 'Make Planar', 'crease': 'Crease'}
         show_cursor_panel(self, panel, titles[kind])
