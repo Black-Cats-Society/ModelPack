@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.241-recurve-fastdraft",
+  "tag_name": "v0.1.242-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T05:22:13Z",
-  "body": "Symmetry Edit stays bound to one mesh across tool changes. Selecting another mesh, multiple meshes or nothing pauses it. Reselect the original to resume with the same pivot. Toggle the mode off and on to bind another mesh. Mirror handles keep their screen size during zoom. Custom planes support mouse-driven Move, Rotate and Scale.\n\nTested on Windows with Maya 2027 standalone, Qt offscreen and simulated cameras. Live viewport not verified. Manual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.",
+  "published_at": "2026-12-14T05:27:26Z",
+  "body": "Initialize the pivot before the first viewport update, clean up failed activation, and guard against nested Qt events. If an earlier version is already reporting repeated errors, save your work and restart Maya after installing.\n\nWindows Maya 2027 standalone with Qt offscreen. Simulated GUI startup, forced first-frame failure, repeated activation, zoom and symmetry tests passed. Live viewport not verified. Manual install: ModelPack.zip. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.241-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.241-recurve-fastdraft/ModelPack_0.1.241-recurve-fastdraft.zip",
-      "size": 3233339,
-      "digest": "sha256:47297a6df45bfc0c2963cff8542fe595f42fea1a7adce8772c0b0d0904006393"
+      "name": "ModelPack_0.1.242-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.242-recurve-fastdraft/ModelPack_0.1.242-recurve-fastdraft.zip",
+      "size": 3233653,
+      "digest": "sha256:a4654c02105fc60a5f2c36672c8e83605dc4bcc5da04c9ccff13482f910960b7"
     }
   ]
 }
