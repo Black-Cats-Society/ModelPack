@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.243-recurve-fastdraft",
+  "tag_name": "v0.1.244-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T06:09:35Z",
-  "body": "Retop uses the Symmetry Edit plane for brush movement, Shift smoothing, vertex movement and sliding. Assign HP and LP, activate the brush and enable Symmetry Edit. Masks protect unselected LP areas. A brush stroke includes both sides in one Undo. Topology changes such as cuts and welds remain single-sided.\n\nTested on Windows Maya 2027 standalone with Qt offscreen and simulated brush input. Live viewport not verified. Manual install: ModelPack.zip. ExtrudeX is not included.",
+  "published_at": "2026-12-14T06:28:30Z",
+  "body": "Retop and custom symmetry now check for close mirrored pairs before treating a vertex as part of the seam. Tested on Windows with Maya 2027 standalone and Qt offscreen, including brush strokes from both sides and undo/redo. Live viewport not verified. Manual install via ModelPack.zip. ExtrudeX is not included.",
   "assets": [
     {
-      "name": "ModelPack_0.1.243-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.243-recurve-fastdraft/ModelPack_0.1.243-recurve-fastdraft.zip",
-      "size": 3235701,
-      "digest": "sha256:df7b40a50ab22a4b74e8e0e20c8c5c783dd7600332ab90cbcf51c7e9bbde0d2b"
+      "name": "ModelPack_0.1.244-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.244-recurve-fastdraft/ModelPack_0.1.244-recurve-fastdraft.zip",
+      "size": 3235882,
+      "digest": "sha256:2543b725817c65689b0ecb40f33ba008be5eb18a6e06d78fd874132633671208"
     }
   ]
 }
