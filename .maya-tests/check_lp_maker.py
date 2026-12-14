@@ -845,6 +845,27 @@ class LPMaker(unittest.TestCase):
         self.assertEqual(len(core.pair_triangles([(0, 0, 0), (1, 0, 0), (1, 1, 1), (0, 1, 0)],
                                                  tris, [0, 0], set(), 8.0)[0]), 2)
 
+    def test_loop_first_keeps_complete_cross_sections_and_protected_rows(self):
+        from model_pack_lp_loops import loop_first
+        sides, rings = 12, 9
+        angles = np.arange(sides) * 2 * np.pi / sides
+        points = np.array([(np.cos(a), np.sin(a), z) for z in range(rings) for a in angles])
+        faces = [(z*sides+i, z*sides+j, (z+1)*sides+j, (z+1)*sides+i)
+                 for z in range(rings-1) for i in range(sides)
+                 for j in [(i+1) % sides]]
+        locked = {(3*sides, 3*sides+1)}
+        low = loop_first(points, faces, 1e-6, locked, {6*sides})
+        self.assertTrue(low)
+        self.assertTrue(all(len(face) == 4 for face in low))
+        self.assertEqual({i for face in low for i in face},
+                         {z*sides+i for z in (0, 3, 6, 8) for i in range(sides)})
+
+    def test_loop_first_protects_short_rows_and_corners(self):
+        from model_pack_lp_loops import loop_first
+        points = np.array([(x, y, 0.) for x in range(4) for y in range(4)])
+        faces = [(i, i+1, i+5, i+4) for i in range(12) if i % 4 != 3]
+        self.assertIsNone(loop_first(points, faces, 0.1))
+
     def test_strictness_keeps_more_of_a_rounded_edge(self):
         counts = []
         for strictness in (1, 10):

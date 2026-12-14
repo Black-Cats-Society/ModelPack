@@ -418,6 +418,105 @@ def _find_loops(faces, locked):
 
 # --------------------------------------------------------------------------- stages
 
+def _row_fits(V, v, sides, dropped, inner, tol):
+    """Test the entire original cross-section span, including previous removals."""
+    a, b = sides
+    left, right = V[a] - V[v], V[b] - V[v]
+    la, lb = left @ left, right @ right
+    # Keep a bend where a broad panel meets a much narrower bevel.
+    if max(la, lb) > 6 * min(la, lb) and (left @ right)**2 < .99 * la * lb:
+        return False
+    ids = [v]
+    visited = {v}
+    ends = []
+    for x in sides:
+        prev = v
+        while x in dropped:
+            if x in visited or len(ids) >= 128:
+                return False
+            visited.add(x)
+            ids.append(x)
+            y, z = dropped[x]
+            if prev not in (y, z):
+                return False
+            prev, x = x, z if y == prev else y
+        ends.append(x)
+    a, b = ends
+    if a == b or a in inner or b in inner:
+        return False
+    chord = V[b] - V[a]
+    delta = V[ids] - V[a]
+    t = delta @ chord / max(chord @ chord, 1e-20)
+    return (t.min() > 0 and t.max() < 1 and
+            np.linalg.norm(delta - t[:, None] * chord, axis=1).max() <= tol)
+
+
+def loop_first(V, faces, tol, locked=frozenset(), keep=frozenset(), progress=None):
+    """Dissolve continuous rows on regular quad surfaces without retriangulating."""
+    # Find the entire row before filtering constraints. Cutting the search at a
+    # locked edge would leave an artificial termination on a regular ring.
+    loops, _, neighbors = _find_loops(faces, frozenset())
+    fixed = set(keep) | {i for edge in locked for i in edge}
+    candidates = []
+    for loop in loops:
+        inner = loop['inner']
+        if len(inner) < 4 or any(e in locked for e in loop['edges']) or keep.intersection(inner):
+            continue
+        vs = list(inner)
+        a, b = np.array(list(inner.values())).T
+        u, w = V[b] - V[a], V[vs] - V[a]
+        length = np.maximum(np.linalg.norm(u, axis=1), 1e-20)
+        error = np.linalg.norm(np.cross(u, w), axis=1) / length
+        good = sum(x <= tol and i not in fixed for i, x in zip(vs, error))
+        if good >= 4:
+            # Rank by relative sag so an almost straight support row goes first.
+            candidates.append((np.percentile(error / length, 25), -good, loop))
+    dropped, edges, blocked = {}, set(), set()
+    for i, (_, _, loop) in enumerate(sorted(candidates, key=lambda x: x[:2])):
+        if progress and i % 32 == 0:
+            progress(i / len(candidates))
+        inner = loop['inner']
+        crossing = {u for e in loop['edges'] if any(i in dropped for i in e) for u in e}
+        eligible = {v for v, sides in inner.items()
+                    if v not in fixed and v not in blocked and v not in crossing
+                    and v not in dropped and _row_fits(V, v, sides, dropped, inner, tol)}
+        around = defaultdict(set)
+        for a, b in loop['edges']:
+            around[a].add(b)
+            around[b].add(a)
+        # A bend or protected feature terminates a run. Retain the endpoints
+        # on adjacent faces so the transition has no T junction.
+        while eligible:
+            part = set()
+            stack = [next(iter(eligible))]
+            while stack:
+                v = stack.pop()
+                if v not in eligible:
+                    continue
+                eligible.remove(v)
+                part.add(v)
+                stack.extend(around[v])
+            if len(part) < 4:
+                continue
+            for v in part:
+                dropped[v] = inner[v]
+                blocked.update(around[v] - part)
+                edges.update(_edge_key(v, u) for u in around[v])
+    if not edges:
+        return None
+    result = dissolve(faces, edges, keep=set(neighbors) - set(dropped))
+    if not result or len(result) >= len(faces):
+        return None
+    new_edges, new_neighbors, _ = _build(result)
+    if (set(new_neighbors) != set(neighbors) - set(dropped)
+            or not set(locked).issubset(new_edges)
+            or any(len(fs) > 2 for fs in new_edges.values())
+            or sum(len(f) == 3 for f in result) > sum(len(f) == 3 for f in faces)
+            or max(map(len, result)) > max(6, max(map(len, faces)))):
+        return None
+    return result
+
+
 def dissolve_loops(V, faces, regions, tol, hs, locked=frozenset(), keep=frozenset(),
                    max_passes=60, progress=None):
     faces = [tuple(f) for f in faces]
