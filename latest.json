@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.244-recurve-fastdraft",
+  "tag_name": "v0.1.245-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T06:28:30Z",
-  "body": "Retop and custom symmetry now check for close mirrored pairs before treating a vertex as part of the seam. Tested on Windows with Maya 2027 standalone and Qt offscreen, including brush strokes from both sides and undo/redo. Live viewport not verified. Manual install via ModelPack.zip. ExtrudeX is not included.",
+  "published_at": "2026-12-14T12:42:35Z",
+  "body": "Fixes a Maya crash when opening ASCII scenes with Slide history, mixed UV sets and downstream vertex merges. Keeps empty sets empty and leaves the merge enabled. Tested on Windows with Maya 2027 GUI and standalone, including a save/reopen topology and UV comparison. Restart Maya after updating. Manual install via ModelPack.zip. ExtrudeX excluded.",
   "assets": [
     {
-      "name": "ModelPack_0.1.244-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.244-recurve-fastdraft/ModelPack_0.1.244-recurve-fastdraft.zip",
-      "size": 3235882,
-      "digest": "sha256:2543b725817c65689b0ecb40f33ba008be5eb18a6e06d78fd874132633671208"
+      "name": "ModelPack_0.1.245-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.245-recurve-fastdraft/ModelPack_0.1.245-recurve-fastdraft.zip",
+      "size": 3236183,
+      "digest": "sha256:1ec51a532eeeb4eb2f9c5889abfb1d4e73d7638ce4d047173b093578b3a5a8c0"
     }
   ]
 }
