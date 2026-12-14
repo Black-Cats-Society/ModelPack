@@ -17,34 +17,53 @@ KIND = 'conform_lattice'
 _HOST = None
 
 
+def _transform(node):
+    return cmds.listRelatives(node, parent=True, fullPath=True)[0] if cmds.nodeType(node) == 'mesh' else node
+
+
+def _vertex_ids(components):
+    return {int(v.rsplit('[', 1)[1][:-1])
+            for v in cmds.ls(cmds.polyListComponentConversion(components, toVertex=True), flatten=True)}
+
+
 def selected_vertices():
+    """[(shape, vertex ids or None for the whole mesh)] for every selected mesh, e.g. high and low poly together."""
     selection = cmds.ls(selection=True, long=True) or []
-    meshes = {cmds.listRelatives(n.split('.')[0], parent=True, fullPath=True)[0]
-              if cmds.nodeType(n.split('.')[0]) == 'mesh' else n.split('.')[0] for n in selection}
-    meshes = {m for m in meshes if cmds.listRelatives(m, shapes=True, type='mesh', noIntermediate=True)}
-    if len(meshes) != 1:
-        raise ValueError('Lattice: выберите один меш или его компоненты.')
-    shape = cmds.listRelatives(meshes.pop(), shapes=True, type='mesh', noIntermediate=True, fullPath=True)[0]
-    components = [n for n in selection if '.' in n]
-    if not components:
-        return shape, None
-    verts = cmds.ls(cmds.polyListComponentConversion(components, toVertex=True), flatten=True)
-    return shape, sorted({int(v.rsplit('[', 1)[1][:-1]) for v in verts})
+    groups = {}
+    for n in selection:
+        groups.setdefault(_transform(n.split('.')[0]), []).append(n)
+    result = []
+    for transform, names in groups.items():
+        shapes = cmds.listRelatives(transform, shapes=True, type='mesh', noIntermediate=True, fullPath=True)
+        if not shapes:
+            continue
+        components = [n for n in names if '.' in n]
+        result.append((shapes[0], sorted(_vertex_ids(components)) if components else None))
+    if not result:
+        raise ValueError('Lattice: выберите меш(и) или их компоненты.')
+    return result
 
 
 class Session:
     def __init__(self):
         from recurve import mesh, snapshot
-        shape, verts = selected_vertices()
-        fn = mesh(shape); path = fn.dagPath(); self.mesh = path.fullPathName()
-        if path.isInstanced() or cmds.referenceQuery(self.mesh, isNodeReferenced=True):
-            raise ValueError('Lattice: нужен локальный меш без instances.')
-        if om.MFnDependencyNode(path.node()).findPlug('inMesh', False).isLocked:
-            raise ValueError('Lattice: меш заблокирован.')
-        self.fn = fn; self.before = snapshot(fn); self.matrix = path.inclusiveMatrix()
+        self.parts = []; points = []; indices = []; offset = 0  # one shared point array over every mesh
+        for shape, verts in selected_vertices():
+            fn = mesh(shape); path = fn.dagPath(); name = path.fullPathName()
+            if path.isInstanced() or cmds.referenceQuery(name, isNodeReferenced=True):
+                raise ValueError('Lattice: нужен локальный меш без instances.')
+            if om.MFnDependencyNode(path.node()).findPlug('inMesh', False).isLocked:
+                raise ValueError('Lattice: меш заблокирован.')
+            world = np.array(fn.getPoints(om.MSpace.kWorld))[:, :3]
+            self.parts.append(dict(mesh=name, transform=_transform(name), fn=fn, before=snapshot(fn),
+                                   matrix=path.inclusiveMatrix(), start=offset, stop=offset + len(world)))
+            points.append(world)
+            indices.append(np.arange(len(world)) + offset if verts is None else np.array(verts, int) + offset)
+            offset += len(world)
+        self.matrix = self.parts[0]['matrix']  # Object orientation follows the first mesh
         self.selection = om.MGlobal.getActiveSelectionList(); self.hilite = om.MGlobal.getHiliteList()
-        self.original = np.array(fn.getPoints(om.MSpace.kWorld))[:, :3]
-        self.indices = np.arange(len(self.original)) if verts is None else np.array(verts)
+        self.original = np.concatenate(points)
+        self.indices = np.concatenate(indices)
         self.current = self.original.copy()
         self.frozen_verts = np.zeros(len(self.indices), bool)  # over self.indices; survives rebuilds
         self.lattice = self.shape = None; self.closed = False
@@ -96,14 +115,15 @@ class Session:
         for name in cage:
             i, j, k = (int(x) for x in name.split('.pt[', 1)[1].rstrip(']').split(']['))
             self.frozen_cage[i, j, k] = on
-        mine = cmds.listRelatives(self.mesh, parent=True, fullPath=True)[0]
-        parts = [n for n in selection if '.' in n and '.pt[' not in n and n.split('.')[0] in (mine, self.mesh)]
-        if parts:
-            verts = {int(v.rsplit('[', 1)[1][:-1])
-                     for v in cmds.ls(cmds.polyListComponentConversion(parts, toVertex=True), flatten=True)}
-            self.frozen_verts[np.isin(self.indices, list(verts))] = on
+        count = 0
+        for part in self.parts:
+            parts = [n for n in selection if '.' in n and '.pt[' not in n
+                     and n.split('.')[0] in (part['transform'], part['mesh'])]
+            if parts:
+                verts = [v + part['start'] for v in _vertex_ids(parts)]
+                self.frozen_verts[np.isin(self.indices, verts)] = on; count += len(parts)
         self.last = None
-        return len(cage), len(parts)
+        return len(cage), count
 
     def edit_cage(self, on):
         """While on, lattice moves reshape the cage itself; turning off makes that shape the new rest."""
@@ -145,7 +165,8 @@ class Session:
 
     def write(self, world):
         with transient():
-            self.fn.setPoints(om.MPointArray(world.tolist()), om.MSpace.kWorld)
+            for part in self.parts:
+                part['fn'].setPoints(om.MPointArray(world[part['start']:part['stop']].tolist()), om.MSpace.kWorld)
 
     def remove_lattice(self):
         with transient():
@@ -178,13 +199,17 @@ class Session:
             raise ValueError('Завершите текущий Control Curve.')
         if not cmds.pluginInfo('recurve', q=True, loaded=True):
             cmds.loadPlugin(str(Path(__file__).with_name('recurve.py')))
-        inverse = self.matrix.inverse()
-        after = copy_mesh_data(self.before)
-        om.MFnMesh(after).setPoints([om.MPoint(*p) * inverse for p in final], om.MSpace.kObject)
-        recurve.PENDING = (self.mesh, self.before, after, self.selection, self.selection)
-        cmds.undoInfo(openChunk=True, chunkName='Lattice')
+        cmds.undoInfo(openChunk=True, chunkName='Lattice')  # every mesh undoes in one step
         try:
-            cmds.recurveApply()
+            for part in self.parts:
+                points = final[part['start']:part['stop']]
+                if np.abs(points - self.original[part['start']:part['stop']]).max() <= 1e-9:
+                    continue
+                inverse = part['matrix'].inverse()
+                after = copy_mesh_data(part['before'])
+                om.MFnMesh(after).setPoints([om.MPoint(*p) * inverse for p in points], om.MSpace.kObject)
+                recurve.PENDING = (part['mesh'], part['before'], after, self.selection, self.selection)
+                cmds.recurveApply()
         finally:
             recurve.PENDING = None; cmds.undoInfo(closeChunk=True)
 
