@@ -951,7 +951,7 @@ class CutterError(ValueError):
 
 def cutter_solids(md, mesh, points, owner, origins, untouched):
     """Cap an open cutter shell by shell: its shells may interpenetrate, the subtraction unites them."""
-    solids, contours = [], []
+    solids, contours, open_labels = [], [], set()
     for shell in shells(mesh.faces):
         part = Mesh(mesh.name, mesh.points, [mesh.faces[i] for i in shell],
                     None if mesh.triangles is None else [mesh.triangles[i] for i in shell])
@@ -960,7 +960,9 @@ def cutter_solids(md, mesh, points, owner, origins, untouched):
         origins[start:] = [(owner, cap, index if cap else shell[index]) for _, cap, index in origins[start:]]
         solids.append(body)
         contours.extend(edge_positions(points, boundary))
-    return solids, contours
+        if boundary:
+            open_labels.update(range(start, len(origins)))
+    return solids, contours, open_labels
 
 
 # Open sheets: each sheet becomes a temporary slab behind its normals; try thin to thick.
@@ -1009,15 +1011,18 @@ def evaluate(operation, meshes, cap_open_base, sheet):
 
     origins, solids, original_boundary, untouched = [], [], [], []
     expected_caps = {}
+    flange = set()
     for owner, (mesh, coords) in enumerate(zip(meshes, positions)):
         points = (coords - origin) / scale
         if sheet and owner and operation == "difference":
             try:
-                bodies, contours = cutter_solids(md, mesh, points, owner, origins, untouched)
+                bodies, contours, open_labels = cutter_solids(md, mesh, points, owner, origins, untouched)
             except ValueError as error:
                 raise CutterError(f"{mesh.name} — {error}") from error
             solids.extend(bodies)
             original_boundary.extend(contours)
+            if border(meshes[0].faces):
+                flange |= open_labels
             continue
         try:
             body, boundary, cap_areas = solid(md, mesh, points, owner, origins, untouched,
@@ -1067,6 +1072,9 @@ def evaluate(operation, meshes, cap_open_base, sheet):
     if not sheet:
         check_boundary(original_boundary, border(faces), points)
 
+    # An open cutter leaves a plain hole in an open sheet. Its walls were needed up to here to stitch the rim.
+    faces, face_labels = ([face for face, label in zip(faces, face_labels) if label not in flange],
+                          [label for label in face_labels if label not in flange])
     seam = seam_edges(incidence(faces), face_labels, origins)
     used = sorted({i for face in faces for i in face})
     index = {old: new for new, old in enumerate(used)}
