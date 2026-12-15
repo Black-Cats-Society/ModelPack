@@ -925,8 +925,48 @@ def edge_on_segment(x, y, c, d):
     return True
 
 
-# Union of open sheets: each sheet becomes a temporary slab behind its normals; try thin to thick.
+def shells(faces):
+    """Face indices of every connected shell."""
+    neighbors = defaultdict(set)
+    for linked in incidence(faces).values():
+        group = {index for _, _, index in linked}
+        for index in group:
+            neighbors[index] |= group
+    result, pending = [], set(range(len(faces)))
+    while pending:
+        shell, stack = [], [pending.pop()]
+        while stack:
+            index = stack.pop()
+            shell.append(index)
+            found = neighbors[index] & pending
+            pending -= found
+            stack.extend(found)
+        result.append(sorted(shell))
+    return result
+
+
+class CutterError(ValueError):
+    """The cutter itself is unusable, whatever the slab depth of the base."""
+
+
+def cutter_solids(md, mesh, points, owner, origins, untouched):
+    """Cap an open cutter shell by shell: its shells may interpenetrate, the subtraction unites them."""
+    solids, contours = [], []
+    for shell in shells(mesh.faces):
+        part = Mesh(mesh.name, mesh.points, [mesh.faces[i] for i in shell],
+                    None if mesh.triangles is None else [mesh.triangles[i] for i in shell])
+        start = len(origins)
+        body, boundary, _ = solid(md, part, points, owner, origins, untouched, True)
+        origins[start:] = [(owner, cap, index if cap else shell[index]) for _, cap, index in origins[start:]]
+        solids.append(body)
+        contours.extend(edge_positions(points, boundary))
+    return solids, contours
+
+
+# Open sheets: each sheet becomes a temporary slab behind its normals; try thin to thick.
 SHEET_DEPTHS = (0.01, 0.03, 0.08)
+# Cavity walls cut short by the slab back are refused, so deep cutters need a thicker slab.
+DIFFERENCE_DEPTHS = SHEET_DEPTHS + (0.2, 0.5)
 
 
 def boolean(operation, meshes, *, cap_open_base=False):
@@ -934,7 +974,7 @@ def boolean(operation, meshes, *, cap_open_base=False):
     if operation not in ("union", "difference") or len(meshes) < 2:
         raise ValueError("Выберите Union или Difference и минимум два объекта.")
     open_cutters = cap_open_base and any(border(mesh.faces) for mesh in meshes[1:])
-    if not (cap_open_base and operation == "union"):
+    if not cap_open_base:
         return evaluate(operation, meshes, cap_open_base, 0.0)
     if not open_cutters:
         try:
@@ -945,9 +985,11 @@ def boolean(operation, meshes, *, cap_open_base=False):
             failure = error
     else:
         failure = None
-    for depth in SHEET_DEPTHS:
+    for depth in SHEET_DEPTHS if operation == "union" else DIFFERENCE_DEPTHS:
         try:
             return evaluate(operation, meshes, False, depth)
+        except CutterError:
+            raise
         except ValueError as error:
             failure = failure or error
     raise failure
@@ -969,6 +1011,14 @@ def evaluate(operation, meshes, cap_open_base, sheet):
     expected_caps = {}
     for owner, (mesh, coords) in enumerate(zip(meshes, positions)):
         points = (coords - origin) / scale
+        if sheet and owner and operation == "difference":
+            try:
+                bodies, contours = cutter_solids(md, mesh, points, owner, origins, untouched)
+            except ValueError as error:
+                raise CutterError(f"{mesh.name} — {error}") from error
+            solids.extend(bodies)
+            original_boundary.extend(contours)
+            continue
         try:
             body, boundary, cap_areas = solid(md, mesh, points, owner, origins, untouched,
                                               cap_open_base and owner == 0, sheet=sheet)
@@ -999,6 +1049,15 @@ def evaluate(operation, meshes, cap_open_base, sheet):
         walls = {edge_key(a, b) for label, group in retained_caps.items() if origins[label][2] == -2
                  for piece in group for a, b in edges(tuple(piece))}
         check_trimmed_boundary(original_boundary, border(triangles), points, walls)
+        if operation == "difference":
+            kept = [piece for piece, label in zip(triangles, labels) if origins[label][0] == 0]
+            base = (positions[0] - origin) / scale
+            whole = [piece for i, face in enumerate(meshes[0].faces)
+                     for piece in (meshes[0].triangles[i] if meshes[0].triangles is not None
+                                   else triangulate(base, tuple(face)))]
+            if np.isclose(triangle_area(points, kept).sum(), triangle_area(base, whole).sum(),
+                          rtol=1e-9, atol=1e-14):
+                raise ValueError("Резак не пересекает поверхность базы.")
     else:
         check_boundary(original_boundary, border(triangles), points)
     faces, face_labels, protected = reconstruct(points, triangles, labels, untouched)

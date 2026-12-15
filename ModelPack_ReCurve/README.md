@@ -426,7 +426,9 @@ each action supports one native Undo/Redo; geometry, UVs and normals are unchang
 
 Click **Mesh → Boolean** to choose **Union** or **Difference**. Select objects in
 the viewport. For Difference, select the base first,
-followed by one or more closed cutters. A new mesh is selected and the source
+followed by one or more cutters. An open cutter works when its open rim lies
+fully behind the base surface: the cavity stays open there. A base that cannot be
+closed into a body is cut as an open sheet. A new mesh is selected and the source
 shapes are hidden. Ctrl+Z restores the original shapes and selection. G repeats
 the operation on the current selection.
 
