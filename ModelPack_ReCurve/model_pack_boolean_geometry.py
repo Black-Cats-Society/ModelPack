@@ -768,6 +768,33 @@ def seam_edges(links, labels, origins):
             and origins[labels[linked[0][2]]][0] != origins[labels[linked[1][2]]][0]}
 
 
+def weld_hole_specks(points, faces, labels, rim):
+    """Collapse the specks a cutter rim leaves on the hole outline where it grazes the base."""
+    boundary = set(border(faces))
+    hole = boundary - rim
+    if not hole:
+        return faces, labels
+    fixed = {vertex for pair in rim for vertex in pair}
+    limit = 0.005 * np.max(np.ptp(points[list({i for edge in hole for i in edge})], axis=0))
+    rejected = set()
+    while True:
+        short = sorted((np.linalg.norm(points[a] - points[b]), a, b) for a, b in hole - rejected)
+        if not short or short[0][0] > limit:
+            return faces, labels
+        _, a, b = short[0]
+        for gone, kept in ((a, b), (b, a)):
+            if gone in fixed:
+                continue
+            redirected = {(kept if x == gone else x, kept if y == gone else y) for x, y in boundary - {(a, b)}}
+            welded = contract_arcs(points, faces, labels, {gone: kept}, redirected)
+            if welded is not None and stitch_is_clear(points, welded[0], {kept}):
+                faces, labels = welded
+                boundary, hole = redirected, redirected - rim
+                break
+        else:
+            rejected.add((a, b))
+
+
 def support_candidates(points, faces, links, seam, allowed, connected):
     rim_lengths = defaultdict(list)
     rim_faces = defaultdict(set)
@@ -949,17 +976,70 @@ class CutterError(ValueError):
     """The cutter itself is unusable, whatever the slab depth of the base."""
 
 
-def cutter_solids(md, mesh, points, owner, origins, untouched):
+def nearest_surface(points, triangles, position):
+    """Signed distance and normal of the surface triangle closest to the position."""
+    a, b, c = (points[np.asarray(triangles)[:, i]] for i in range(3))
+    normals = np.cross(b - a, c - a)
+    length = np.linalg.norm(normals, axis=1)
+    a, b, c, normals = (item[length > 0] for item in (a, b, c, normals))
+    normals /= length[length > 0][:, None]
+    height = np.einsum("ij,ij->i", position - a, normals)
+    inside = np.ones(len(a), dtype=bool)
+    distance = np.full(len(a), np.inf)
+    for start, end in ((a, b), (b, c), (c, a)):
+        side, offset = end - start, position - start
+        inside &= np.einsum("ij,ij->i", np.cross(side, offset), normals) >= 0
+        t = np.clip(np.einsum("ij,ij->i", offset, side) / np.einsum("ij,ij->i", side, side), 0, 1)
+        distance = np.minimum(distance, np.linalg.norm(offset - t[:, None] * side, axis=1))
+    distance[inside] = np.abs(height[inside])
+    best = int(np.argmin(distance))
+    return np.copysign(distance[best], height[best]), normals[best]
+
+
+def extend_rims(points, faces, surface, depth):
+    """Extrude the rims resting on the base behind it; a cap over a bent rim would cross the base there.
+
+    Every skirt face is returned with the cutter face it continues: the seam stitching keeps one side for both."""
+    skirt, parents = [], []
+    links = incidence(faces)
+    for loop in loops(border(faces)):
+        rim = points[list(loop)]
+        distances, normals = zip(*(nearest_surface(*surface, position) for position in rim))
+        if np.mean(distances) > 0.02 * np.max(np.ptp(rim, axis=0)):
+            continue
+        direction = polygon_normal(points, loop)
+        length = np.linalg.norm(direction)
+        if not length:
+            continue
+        direction = direction / length * (-1 if direction @ np.sum(normals, axis=0) > 0 else 1)
+        # shortcut: base parts hidden behind the rim within this length are cut too, limit the slab if that ever matters.
+        height = rim @ direction
+        start = len(points)
+        points = np.vstack((points, rim + (height.max() + depth - height)[:, None] * direction))
+        far = dict(zip(loop, range(start, len(points))))
+        skirt.extend((b, a, far[a], far[b]) for a, b in edges(loop))
+        parents.extend(links[edge_key(a, b)][0][2] for a, b in edges(loop))
+    return points, skirt, parents
+
+
+def cutter_solids(md, mesh, points, owner, origins, untouched, surface, depth):
     """Cap an open cutter shell by shell: its shells may interpenetrate, the subtraction unites them."""
     solids, contours, open_labels = [], [], set()
     for shell in shells(mesh.faces):
-        part = Mesh(mesh.name, mesh.points, [mesh.faces[i] for i in shell],
+        part = Mesh(mesh.name, mesh.points, [tuple(mesh.faces[i]) for i in shell],
                     None if mesh.triangles is None else [mesh.triangles[i] for i in shell])
+        corners, skirt, parents = (extend_rims(points, part.faces, surface, depth) if surface
+                                   else (points, [], []))
+        indices = shell + [shell[i] for i in parents]
+        part.faces += skirt
+        if part.triangles is not None:
+            part.triangles += [triangulate(corners, face) for face in skirt]
         start = len(origins)
-        body, boundary, _ = solid(md, part, points, owner, origins, untouched, True)
-        origins[start:] = [(owner, cap, index if cap else shell[index]) for _, cap, index in origins[start:]]
+        body, boundary, _ = solid(md, part, corners, owner, origins, untouched, True)
+        origins[start:] = [(owner, cap, index if cap else indices[index])
+                           for _, cap, index in origins[start:]]
         solids.append(body)
-        contours.extend(edge_positions(points, boundary))
+        contours.extend(edge_positions(corners, boundary))
         if boundary:
             open_labels.update(range(start, len(origins)))
     return solids, contours, open_labels
@@ -1012,16 +1092,21 @@ def evaluate(operation, meshes, cap_open_base, sheet):
     origins, solids, original_boundary, untouched = [], [], [], []
     expected_caps = {}
     flange = set()
+    surface = None
+    if sheet and operation == "difference" and border(meshes[0].faces):
+        base = (positions[0] - origin) / scale
+        surface = base, [piece for face in meshes[0].faces for piece in triangulate(base, tuple(face))]
     for owner, (mesh, coords) in enumerate(zip(meshes, positions)):
         points = (coords - origin) / scale
         if sheet and owner and operation == "difference":
             try:
-                bodies, contours, open_labels = cutter_solids(md, mesh, points, owner, origins, untouched)
+                bodies, contours, open_labels = cutter_solids(
+                    md, mesh, points, owner, origins, untouched, surface, sheet)
             except ValueError as error:
                 raise CutterError(f"{mesh.name} — {error}") from error
             solids.extend(bodies)
             original_boundary.extend(contours)
-            if border(meshes[0].faces):
+            if surface:
                 flange |= open_labels
             continue
         try:
@@ -1053,6 +1138,9 @@ def evaluate(operation, meshes, cap_open_base, sheet):
     if sheet:
         walls = {edge_key(a, b) for label, group in retained_caps.items() if origins[label][2] == -2
                  for piece in group for a, b in edges(tuple(piece))}
+        # Open cutter walls are dropped below, so it does not matter where the slab cuts them.
+        walls |= {edge_key(a, b) for piece, label in zip(triangles, labels) if label in flange
+                  for a, b in edges(piece)}
         check_trimmed_boundary(original_boundary, border(triangles), points, walls)
         if operation == "difference":
             kept = [piece for piece, label in zip(triangles, labels) if origins[label][0] == 0]
@@ -1073,8 +1161,11 @@ def evaluate(operation, meshes, cap_open_base, sheet):
         check_boundary(original_boundary, border(faces), points)
 
     # An open cutter leaves a plain hole in an open sheet. Its walls were needed up to here to stitch the rim.
-    faces, face_labels = ([face for face, label in zip(faces, face_labels) if label not in flange],
-                          [label for label in face_labels if label not in flange])
+    if flange:
+        rim = set(border(faces))
+        faces, face_labels = ([face for face, label in zip(faces, face_labels) if label not in flange],
+                              [label for label in face_labels if label not in flange])
+        faces, face_labels = weld_hole_specks(points, faces, face_labels, rim)
     seam = seam_edges(incidence(faces), face_labels, origins)
     used = sorted({i for face in faces for i in face})
     index = {old: new for new, old in enumerate(used)}
