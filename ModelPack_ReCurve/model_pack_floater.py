@@ -556,6 +556,8 @@ class Host(QtCore.QObject):
         if key in (QtCore.Qt.Key_Return,QtCore.Qt.Key_Enter):
             if not _confirm_modifiers(event):return False
         elif event.modifiers()!=QtCore.Qt.NoModifier:return False
+        # Keys reach the QWindow first; isAncestorOf(non-widget) can abort Maya inside shiboken.
+        if not isinstance(target,QtWidgets.QWidget):return False
         window=self.window();belongs=window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window))
         if not belongs:
             from model_pack_tube_viewport import viewport_widget

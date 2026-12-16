@@ -418,6 +418,9 @@ class Host(QtCore.QObject):
             cmds.warning(str(exc))
 
     def owns_input(self, target):
+        # Keys reach the QWindow first; isAncestorOf(non-widget) can abort Maya inside shiboken.
+        if not isinstance(target, QtWidgets.QWidget):
+            return False
         window = self.window()
         if window is not None and (target is window or window.isAncestorOf(target) or owns_widget(target, window)):
             return True
