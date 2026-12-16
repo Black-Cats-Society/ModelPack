@@ -170,6 +170,9 @@ class GestureBevelNode(om.MPxNode):
         if self._template is None or key != self._key:
             points = fn_source.getPoints()
             selected = json.loads(data.inputValue(cls.selectedEdges).asString())
+            # getEdgeVertices reads past a smaller or empty (but non-null) mesh and kills Maya.
+            if max(selected) >= fn_source.numEdges:
+                return
             reference = data.inputValue(cls.referenceWidth).asDouble()
             if sharp and meta.get("clean_template"):
                 flat = clean_sharp_template(flat, matrix, reference)

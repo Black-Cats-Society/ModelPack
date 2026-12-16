@@ -135,6 +135,8 @@ class JunctionNode(mpx.MPxNode):
         src,a,b=backend.Mesh(source),backend.Mesh(flat),backend.Mesh(rounded)
         polygons = _polygons(a)
         selected=json.loads(data.inputValue(fn.attribute('selectedEdges')).asString())
+        # getEdgeVertices reads past a smaller or empty (but non-null) mesh and kills Maya.
+        if max(selected,default=-1)>=src.fn.numEdges():return
         raw=data.inputValue(fn.attribute('meshMatrix')).asMatrix()
         matrix=om.MMatrix([old.MScriptUtil.getDoubleArrayItem(raw[row],col) for row in range(4) for col in range(4)])
         reference = data.inputValue(fn.attribute('referenceWidth')).asDouble()
