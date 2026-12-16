@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack_ReCurve'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack'))
 import model_pack_boolean_geometry as g
 
 

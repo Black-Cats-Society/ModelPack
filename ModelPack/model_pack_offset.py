@@ -1,12 +1,13 @@
 """Interactive face inset retaining the original rounded-corner radii."""
 import math
+import time
 import weakref
 from pathlib import Path
 from contextlib import contextmanager
 from maya import cmds
 from maya.api import OpenMaya as om,OpenMayaUI as omui
 from PySide6 import QtCore,QtGui,QtWidgets
-from shiboken6 import isValid,wrapInstance
+from shiboken6 import isValid,wrapInstance,getCppPointer
 from slide_for_maya.core import _mesh_fn
 from model_pack_offset_geometry import Contour,CurvedRegion
 from model_pack_border_offset import BorderSession,border_selection
@@ -439,12 +440,122 @@ class Session:
                  self.variation, self.subdivisions, self.radius)
 
 
+class MultiCutGuard(QtCore.QObject):
+    """Route native Multi-Cut clicks through Select while the toolbox is open."""
+    def __init__(self, window):
+        super().__init__(window)
+        import model_pack_events
+        self.armed = None
+        self.pending = None
+        self.window_ref = weakref.ref(window)
+        event = QtCore.QEvent
+        model_pack_events.listen(self, (event.MouseButtonPress, event.MouseButtonRelease,
+                                       event.MouseButtonDblClick, event.KeyPress,
+                                       event.ApplicationDeactivate))
+
+    def close(self):
+        import model_pack_events
+        self.pending = self.armed = None
+        model_pack_events.forget(self)
+
+    @staticmethod
+    def button(widget):
+        for _ in range(5):
+            if not isinstance(widget, QtWidgets.QWidget):
+                break
+            name = widget.objectName()
+            if name == 'nexcutBtn':
+                return widget
+            if name.startswith('shelfButton'):
+                try:
+                    from maya.OpenMayaUI import MQtUtil
+                    path = MQtUtil.fullName(int(getCppPointer(widget)[0]))
+                    command = cmds.shelfButton(path, query=True, command=True)
+                    if str(command).strip().rstrip(';') in ('MultiCutTool', 'dR_multiCutTool'):
+                        return widget
+                except (RuntimeError, TypeError):
+                    pass
+                break
+            widget = widget.parentWidget()
+        return None
+
+    def eventFilter(self, target, event):
+        kind = event.type()
+        E = QtCore.QEvent
+        if kind in (E.ApplicationDeactivate, E.KeyPress):
+            self.armed = self.pending = None
+            return False
+        if kind == E.MouseButtonRelease:
+            if event.button() != QtCore.Qt.LeftButton or self.armed is None:
+                return False
+            button, self.armed = self.armed, None
+            if isValid(button) and button.isEnabled() and button.rect().contains(
+                    button.mapFromGlobal(event.globalPosition().toPoint())):
+                self.request()
+            return True
+        self.pending = self.armed = None
+        if event.button() != QtCore.Qt.LeftButton or event.modifiers() != QtCore.Qt.NoModifier:
+            return False
+        button = self.button(target)
+        if button is None or not button.isEnabled():
+            return False
+        if kind == E.MouseButtonDblClick:
+            return False
+        self.armed = button
+        return True
+
+    def request(self):
+        token = self.pending = object()
+        source = cmds.currentCtx()
+        QtCore.QTimer.singleShot(0, lambda: self.prepare(token, source))
+
+    def valid(self, token):
+        window = self.window_ref()
+        return (isValid(self) and self.pending is token and window is not None and isValid(window)
+                and not getattr(window, '_model_pack_closed', False)
+                and not window._scene_reset_timer.isActive()
+                and QtWidgets.QApplication.activeModalWidget() is None)
+
+    def prepare(self, token, source):
+        if not self.valid(token) or cmds.currentCtx() != source:
+            return
+        try:
+            if active() and not shutdown(apply=True):
+                return
+            if cmds.currentCtx() != 'selectSuperContext':
+                cmds.setToolTo('selectSuperContext')
+            # Give Maya's normal queue a turn after committing and changing tools.
+            deadline = time.monotonic() + 2.0
+            cmds.evalDeferred(lambda: self.launch(token, deadline))
+            QtCore.QTimer.singleShot(2100, lambda: self.expire(token))
+        except RuntimeError as exc:
+            self.pending = None
+            cmds.warning('Multi-Cut: ' + str(exc))
+
+    def expire(self, token):
+        if self.pending is token:
+            self.pending = None
+            cmds.warning('Multi-Cut cancelled: Maya did not finish switching tools in time.')
+
+    def launch(self, token, deadline):
+        if not self.valid(token):
+            return
+        if time.monotonic() > deadline:
+            self.expire(token)
+            return
+        self.pending = None
+        if cmds.currentCtx() == 'selectSuperContext':
+            from maya import mel
+            mel.eval('MultiCutTool;')
+
+
+
 def active():return _HOST is not None and not _HOST.stopped
 
 def shutdown(apply=False):
     global _HOST
     host,_HOST=_HOST,None
-    if host is not None and isValid(host):host.stop(apply)
+    if host is not None and isValid(host):return host.stop(apply)
 
 def toggle(window):
     global _HOST
@@ -608,7 +719,9 @@ class Host(QtCore.QObject):
             if self.session is not None:
                 if apply:
                     try:self.session.commit()
-                    except Exception as exc:self.session.cancel();cmds.warning(str(exc))
+                    except Exception as exc:
+                        self.session.cancel();cmds.warning(str(exc))
+                        return False
                 else:self.session.cancel()
         finally:
             window=self.window()
@@ -620,6 +733,7 @@ class Host(QtCore.QObject):
                 if window._active_tool=='offset':window._active_tool=None
                 set_button(window,False);window.layout().activate();window.resize(self.compact_size)
             self.deleteLater()
+        return True
 
 
 def repeat_offset(amount, preserve, max_angle, variation, subdivisions, radius):

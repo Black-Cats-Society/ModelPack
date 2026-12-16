@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import socket
 
-ROOT = Path(__file__).resolve().parents[1] / 'ModelPack_ReCurve'
+ROOT = Path(__file__).resolve().parents[1] / 'ModelPack'
 
 
 def evaluate(expression, port=5555):

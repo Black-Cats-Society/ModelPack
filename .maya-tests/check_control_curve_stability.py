@@ -13,7 +13,7 @@ import maya.standalone
 maya.standalone.initialize(name="python")
 from maya import cmds
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ModelPack_ReCurve"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ModelPack"))
 import model_pack_recurve as host
 import tube_resection
 from model_pack_control_editor import CURVE_TYPE_OPTION

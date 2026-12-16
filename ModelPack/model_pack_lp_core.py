@@ -1538,7 +1538,51 @@ def _feature_low(path, materials, name, check, progress, support, strictness=Non
             cmds.delete(target)
 
 
-def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAULT_STRICTNESS):
+def _loop_low(path, materials, name, check, progress, strictness):
+    from model_pack_lp_loops import loop_first
+
+    source = om.MFnMesh(path)
+    if source.numPolygons < 16 or len(materials[0]) > 1:
+        return None
+    faces = _faces(source)
+    if sum(len(f) == 4 for f in faces) < 0.9 * len(faces):
+        return None
+    points = _points(source)
+    # Flat panels (including holes) are better served by the planar solver.
+    spans = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
+    if spans[-1] <= spans[0] * 1e-6:
+        return None
+    locked, keep = _locked_pairs(path, materials)
+    tol = check.size * np.interp(strictness, [1, 5, 10], [.00092, .0008, .0003])
+    progress("Loop First", 0.1)
+    reduced = loop_first(points, faces, tol, locked, keep,
+                         lambda fraction: progress("Loop First", 0.1 + 0.5 * fraction))
+    if not reduced:
+        return None
+    used = sorted({v for face in reduced for v in face})
+    index = {v: i for i, v in enumerate(used)}
+    polygons = [tuple(index[v] for v in f) for f in reduced]
+    hard = {tuple(sorted((index[a], index[b]))) for a, b in locked}
+    target = None
+    accepted = False
+    try:
+        # This branch is single-material. The source assignment list has the
+        # wrong length after dissolution.
+        target, shape = _rebuild_untextured_mesh(
+            path, (materials[0], [0] * len(polygons)), name, points[used],
+            polygons, hard, _rebuilt_uv_sets(source))
+        if check.accepts(shape, check_curves=False):
+            fn = om.MFnMesh(dag_path(shape))
+            accepted = _within_tolerance(check.surface, _surface(fn, _points(fn)), tol, 3 * tol)
+        return (target, shape) if accepted else None
+    except RuntimeError:
+        return None
+    finally:
+        if target and not accepted and cmds.objExists(target):
+            cmds.delete(target)
+
+
+def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
     """Keep feature edges and delete the rest; reduce against the surface as a fallback."""
     original_triangles = cmds.polyEvaluate(path.fullPathName(), triangle=True)
     check = _ShapeCheck(path)
@@ -1546,6 +1590,10 @@ def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAUL
     profile = _closed_profile(path, materials, name, check, progress)
     if profile:
         return profile
+    if loop_first:
+        result = _loop_low(path, materials, name, check, progress, strictness)
+        if result:
+            return result
     # Every other specialised stage that passes the shape check competes; the Low
     # with the fewest vertices wins and the others are deleted.
     candidates = []
@@ -1666,12 +1714,12 @@ def _split_shells(paths):
         raise
 
 
-def _single_low(path, name, progress, keep_copy=False, strictness=lp_points.DEFAULT_STRICTNESS):
+def _single_low(path, name, progress, keep_copy=False, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
     """Low of one connected shell, with its shading restored from that shell.
 
     keep_copy: a shell that cannot be reduced is kept as it is."""
     materials = _materials(om.MFnMesh(path), path.instanceNumber())
-    result = _automatic_mesh(path, materials, name, progress, strictness)
+    result = _automatic_mesh(path, materials, name, progress, strictness, loop_first)
     if result is None:
         if not keep_copy:
             raise ValueError("Не удалось сократить сетку в пределах допуска по форме.")
@@ -1685,7 +1733,7 @@ def _single_low(path, name, progress, keep_copy=False, strictness=lp_points.DEFA
     return target, shape
 
 
-def _combined_low(paths, name, progress, strictness=lp_points.DEFAULT_STRICTNESS):
+def _combined_low(paths, name, progress, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
     """One Low for several shells: each shell is reduced on its own and the pieces
     are combined without merging. Built with undo paused; returns a temporary mesh."""
     shells, temporary = _split_shells(paths)
@@ -1695,7 +1743,7 @@ def _combined_low(paths, name, progress, strictness=lp_points.DEFAULT_STRICTNESS
             def shell_progress(label, fraction, number=number):
                 progress(f"{label} ({number + 1}/{len(shells)})", (number + fraction) / len(shells))
             lows.append(_single_low(shell, f"{name}_part{number}", shell_progress, keep_copy=True,
-                                    strictness=strictness))
+                                    strictness=strictness, loop_first=loop_first))
         united = cmds.polyUnite([low[0] for low in lows], constructionHistory=False,
                                 mergeUVSets=1, name=name + "_combined")[0]
         return cmds.ls(united, long=True)[0], len(shells)
@@ -1914,7 +1962,7 @@ def clean_region(shape, faces, strictness=lp_points.DEFAULT_STRICTNESS, triangul
             cmds.delete(leftovers)
 
 
-def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS):
+def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
     """Build an independent Low mesh and report its topology.
 
     strictness 1 (loose) .. 10 (strict): how much shape a deleted High point may take.
@@ -1950,7 +1998,7 @@ def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS):
                     topology=_topology(shape), shells=None, join_warning=None)
 
     if len(paths) == 1 and len(_shell_faces(fn)) == 1:
-        target, shape = _single_low(path, name, progress, strictness=strictness)
+        target, shape = _single_low(path, name, progress, strictness=strictness, loop_first=loop_first)
         return dict(name=target, mesh=shape, mode="automatic", hp_tris=source_tris,
                     topology=_topology(shape), shells=None, join_warning=None)
 
@@ -1961,7 +2009,7 @@ def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS):
     try:
         if recording:
             cmds.undoInfo(stateWithoutFlush=False)
-        united, count = _combined_low(paths, name, progress, strictness)
+        united, count = _combined_low(paths, name, progress, strictness, loop_first)
     finally:
         if recording:
             cmds.undoInfo(stateWithoutFlush=True)

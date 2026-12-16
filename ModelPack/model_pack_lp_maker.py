@@ -50,6 +50,9 @@ class Panel(QtWidgets.QGroupBox):
         row.addWidget(value)
         layout.addLayout(row)
 
+        self.loop_first = self._option("Loop First", "ModelPack_LPLoopFirst", True,
+            "Для целых мешей сначала упрощать ряды квадов. Если не подходит, использовать обычное упрощение.")
+        layout.addWidget(self.loop_first)
         self.triangulate = self._option("Триангулировать n-гоны", TRIANGULATE, False,
                                         "И проблемные квады: вогнутые или с углом острее 10°. "
                                         "Непланарные и хорошие квады не меняются.")
@@ -111,7 +114,7 @@ class Panel(QtWidgets.QGroupBox):
                                            progress=self.progress)
             else:
                 highs = [path.fullPathName() for path in paths]
-                result = core.make_lp(highs, progress=self.progress,
+                result = core.make_lp(highs, progress=self.progress, loop_first=self.loop_first.isChecked(),
                                       strictness=self.strictness.value())
                 result = core.finish_low(highs, result, triangulate=self.triangulate.isChecked(),
                                          in_place=not self.duplicate.isChecked())

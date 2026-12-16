@@ -79,7 +79,8 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parent
-PACKAGE_NAME = "ModelPack_ReCurve"
+PACKAGE_NAME = "ModelPack"
+PACKAGE_NAMES = (PACKAGE_NAME, "ModelPack_ReCurve")  # Legacy installs and update ZIPs
 
 _GITHUB_REPO = "Black-Cats-Society/ModelPack"
 _GITHUB_DOWNLOAD = ("https://github.com/" + _GITHUB_REPO +
@@ -511,7 +512,7 @@ def _guard_root(root):
         resolved = raw.resolve(strict=True)
     except OSError as error:
         _fail("Canonical folder does not exist: " + str(root) + " (" + str(error) + ").")
-    if resolved.name != PACKAGE_NAME:
+    if resolved.name not in PACKAGE_NAMES:
         _fail("Refusing to install into a folder not named " + PACKAGE_NAME + ".")
     if resolved.parent == resolved:
         _fail("Refusing to install into a filesystem root.")
@@ -541,7 +542,7 @@ def _guard_recovery_root(root):
         _fail("Canonical folder does not exist: " + str(root) + " (" + str(error) + ").")
     if not resolved.is_dir():
         _fail("Refusing to recover: canonical folder is not a directory.")
-    if resolved.name != PACKAGE_NAME:
+    if resolved.name not in PACKAGE_NAMES:
         _fail("Refusing to recover a folder not named " + PACKAGE_NAME + ".")
     if resolved.parent == resolved:
         _fail("Refusing to recover a filesystem root.")
@@ -1527,7 +1528,7 @@ def _safe_relative(name, *, package_prefix):
     for part in parts:
         _check_component(part)
     if package_prefix:
-        if parts[0] != PACKAGE_NAME:
+        if parts[0] not in PACKAGE_NAMES:
             _fail("Release entry is outside " + PACKAGE_NAME + ": " + repr(name) + ".")
         parts = parts[1:]
     if len("/".join(parts)) > MAX_RELATIVE_PATH:
@@ -1792,7 +1793,7 @@ def download_release(plan, directory, progress=None):
 
 
 def _extract_archive(archive, destination):
-    """Extract only regular, safe members below ModelPack_ReCurve/."""
+    """Extract only regular, safe members under one supported package root."""
     destination = Path(destination)
     destination.mkdir(parents=True, exist_ok=True)
     files = []
@@ -1803,6 +1804,7 @@ def _extract_archive(archive, destination):
             members = bundle.infolist()
             if len(members) > MAX_ENTRIES:
                 _fail("Release archive contains too many entries.")
+            prefix = None
             for member in members:
                 mode = member.external_attr >> 16
                 if stat.S_ISLNK(mode):
@@ -1810,6 +1812,10 @@ def _extract_archive(archive, destination):
                 if member.flag_bits & 0x1:
                     _fail("Release archive contains an encrypted entry.")
                 parts, is_directory = _safe_relative(member.filename, package_prefix=True)
+                folder = member.filename.split("/", 1)[0]
+                if prefix is not None and folder != prefix:
+                    _fail("Release contains multiple package roots.")
+                prefix = folder
                 if is_directory or member.is_dir():
                     if parts:
                         (destination.joinpath(*parts)).mkdir(parents=True, exist_ok=True)
@@ -2472,7 +2478,7 @@ def reload_runtime(root=ROOT):
     if cmds.about(batch=True) or QtWidgets.QApplication.instance() is None:
         return "deferred"
     root = Path(root).resolve()
-    if root.name != PACKAGE_NAME:
+    if root.name not in PACKAGE_NAMES:
         raise ReleaseValidationError("Refusing to reload from " + str(root) + ".")
     _rebase_source(root)
     launcher = importlib.import_module("launch_model_pack")

@@ -28,11 +28,32 @@ def global_scale():
     return float(value[0] if isinstance(value,(list,tuple)) else value)
 
 
-def project_geometry(node,pose,projection,size=1.,nodes=None):
+def gizmo_scale(projection, center, axes, size):
+    """World length of the requested screen radius at the pivot's depth."""
+    matrix = getattr(projection, 'matrix', None)
+    if matrix is not None:
+        # Projecting a unit step along a handle can cross the camera. Instead
+        # measure the camera's vertical scale parallel to its image plane.
+        vertical = om.MVector(matrix[1], matrix[5], matrix[9])
+        depth = om.MVector(matrix[3], matrix[7], matrix[11])
+        if depth.length() > 1e-12:
+            normal = depth.normal()
+            vertical -= normal * (vertical * normal)
+        pixels = projection.height * .5 * vertical.length()
+        w = projection.clip_point(center)[3]
+        if pixels > 1e-12:
+            return GIZMO_PIXELS * size * max(w, 1e-10) / pixels
+    # Older view adapters expose only worldToView.
+    x,y,_ = projection.point(center)
+    lengths = [math.hypot(px-x, py-y) for px,py,_ in
+               (projection.point(center+v) for v in axes)]
+    return GIZMO_PIXELS * size / max(max(lengths), 1e-6)
+
+
+def project_geometry(node,pose,projection,size=1.,nodes=None,guide_axis=None):
     center=plane.origin(pose);axes=[v.normal() for v in plane.basis(pose)]
     start=projection.point(center)
-    lengths=[math.hypot(projection.point(center+v)[0]-start[0],projection.point(center+v)[1]-start[1]) for v in axes]
-    scale=GIZMO_PIXELS*size/max(max(lengths),1e-6)
+    scale=gizmo_scale(projection,center,axes,size)
     controls=[]
     for index,axis in enumerate(axes):
         segment=projection.line(center+axis*scale*.15,center+axis*scale)
@@ -60,7 +81,14 @@ def project_geometry(node,pose,projection,size=1.,nodes=None):
                 polygon=[(middle[0]+x*half[0],middle[1]+y*half[1]) for x,y in ((-1,-1),(1,-1),(1,1),(-1,1))]
             controls.append(dict(kind='axis',axis=index,polygon=polygon,segments=list(zip(polygon,polygon[1:]+polygon[:1]))))
     if start[2]:controls.append(dict(kind='free',axis=None,point=start[:2]))
-    return dict(node=node,pose=pose,center=center,axes=axes,scale=scale,controls=controls,plane=projection.polygon(plane.bounds(nodes or node,pose)))
+    if guide_axis is None:
+        corners=plane.bounds(nodes or node,pose)
+    else:
+        controls=[item for item in controls if item['kind']!='direction']
+        u,v=[a*scale*.82 for i,a in enumerate(axes) if i!=guide_axis]
+        corners=[center-u-v,center+u-v,center+u+v,center-u+v]
+    return dict(node=node,pose=pose,center=center,axes=axes,scale=scale,controls=controls,
+                plane=projection.polygon(corners),guide_axis=guide_axis)
 
 
 def pick(layouts,point):
@@ -140,8 +168,11 @@ class Canvas(overlay.Canvas):
         polygon=layout['plane'];fill=QtGui.QColor(GOLD);fill.setAlpha(28)
         painter.setPen(QtGui.QPen(GOLD,1.4));painter.setBrush(fill)
         if polygon:painter.drawPolygon(QtGui.QPolygonF([point(p) for p in polygon]))
-        axis=cmds.getAttr(layout['node']+'.'+plane.fields(layout['node'])[0])
-        direction=plane.direction(layout['node']) if cmds.nodeType(layout['node'])=='modelPackMirrorCut' else 0
+        axis=layout.get('guide_axis')
+        direction=0
+        if axis is None:
+            axis=cmds.getAttr(layout['node']+'.'+plane.fields(layout['node'])[0])
+            if cmds.nodeType(layout['node'])=='modelPackMirrorCut':direction=plane.direction(layout['node'])
         for control in layout['controls']:
             key=(layout['node'],control['kind'],control['axis'])
             color=HOT if self.manager.hover==key else GOLD
@@ -194,7 +225,7 @@ class AngleInput(QtWidgets.QFrame):
 
 class Viewport(overlay.Overlay):
     canvas_class=Canvas
-    def __init__(self,owner,nodes,temporary=False):
+    def __init__(self,owner,nodes,temporary=False, *, defer_start=False):
         self.owner=owner;self.nodes=list(nodes);self.layouts=[];self.hover=None;self.dragging=None;self.closed=False
         self.context=cmds.currentCtx()
         self.callbacks=[]
@@ -203,6 +234,20 @@ class Viewport(overlay.Overlay):
         self.gizmo_size=global_scale()
         self.temporary = temporary
         super().__init__()
+        self.timer.stop()
+        if not defer_start:
+            self.start()
+
+    def start(self):
+        try:
+            self._listen()
+            self.tick()
+            self.timer.start()
+        except Exception:
+            self.close()
+            raise
+
+    def _listen(self):
         app=QtWidgets.QApplication.instance()
         if app is not None:app.installEventFilter(self)
         for event in ('Undo','Redo'):
@@ -210,7 +255,6 @@ class Viewport(overlay.Overlay):
         self.callbacks.append(om.MEventMessage.addEventCallback('ToolChanged',self.tool_changed))
         for event in (om.MSceneMessage.kBeforeNew,om.MSceneMessage.kBeforeOpen,om.MSceneMessage.kMayaExiting):
             self.callbacks.append(om.MSceneMessage.addCallback(event,self.scene_changed))
-        self.tick()
 
     def layout(self,projection):
         nodes=[node for node in self.nodes if cmds.objExists(node) and cmds.objExists(node+'.'+plane.POSE)]
@@ -302,6 +346,8 @@ class Viewport(overlay.Overlay):
             return
         self.release()
         nodes=[node for node in context['nodes'] if cmds.objExists(node)]
+        if getattr(self,'symmetry',False):
+            self.commit_pose([],plane.rotated(context['pose'],context['axis'],math.radians(degrees)),'Angle')
         if nodes:
             result=plane.rotated(context['pose'],context['axis'],math.radians(degrees))
             if any(not plane.frame(node).isEquivalent(result,1e-10) for node in nodes):
@@ -350,6 +396,8 @@ class Viewport(overlay.Overlay):
         layout,control=picked
         self.hide_angle()
         if control['kind'] in ('axis','direction'):
+            if getattr(self,'symmetry',False):
+                self.options.bg_axis.button(control['axis']).click();return True
             if control['kind']=='direction':
                 selected=cmds.getAttr(layout['node']+'.'+plane.fields(layout['node'])[0])
                 if cmds.nodeType(layout['node'])=='modelPackMirrorCut':
@@ -418,9 +466,12 @@ class Viewport(overlay.Overlay):
                 result=plane.moved(pose,delta)
         if result.isEquivalent(drag.get('final',pose),1e-10):return
         reset=result.isEquivalent(pose,1e-10)
-        with without_undo():
-            if reset:plane.restore_many(drag['before'])
-            else:plane.write_many(drag['nodes'],result)
+        if getattr(self,'symmetry',False):
+            self.pose=result
+        else:
+            with without_undo():
+                if reset:plane.restore_many(drag['before'])
+                else:plane.write_many(drag['nodes'],result)
         drag['final']=result;drag['changed']=not reset;self.tick()
         if not cmds.about(batch=True):cmds.refresh(currentView=True)
 
@@ -548,3 +599,216 @@ class Viewport(overlay.Overlay):
         QtWidgets.QToolTip.hideText()
         for callback in self.callbacks:om.MMessage.removeCallback(callback)
         self.callbacks=[];self.clear_canvas();self.layouts=[];self.nodes=[];self.deleteLater()
+
+
+class SymmetryGuide(Viewport):
+    """Reuse the Mirror Cut controls with an in-memory pose and no DG nodes."""
+    symmetry = True
+
+    def __init__(self, options, owner, path):
+        self.options = options
+        self.path = om.MDagPath(path)
+        self.paused = False
+        self.in_retop = self._retop_panel(owner) is not None
+        self.pose = self.stroke = None
+        self.custom = False
+        self.matrix = None
+        self.pending = False
+        self._handling_event = False
+        super().__init__(owner, [], temporary=True, defer_start=True)
+
+    def start(self):
+        # The owner must hold the guide and the initial pose before any Qt or
+        # Maya callback can run. In particular the first GUI tick uses matrix.
+        self.recenter()
+        if self.matrix is None:
+            raise RuntimeError('Symmetry Edit: выбранный меш недоступен.')
+        self.options.destroyed.connect(self.close)
+        self.options.handles.toggled.connect(self.handle_priority)
+        super().start()
+
+    def _listen(self):
+        super()._listen()
+        self.callbacks.append(om.MEventMessage.addEventCallback('SelectionChanged', self.selection_changed))
+
+    def scene_changed(self, *_):
+        if not self.closed:
+            self.owner._stop_symmetry()
+
+    def tool_changed(self, *_):
+        if not self.closed and cmds.currentCtx() != self.context:
+            self.options.handles.setChecked(False)
+        super().tool_changed()
+
+    def handle_priority(self, enabled):
+        # A newly activated Retop tool installs its own input filter last.
+        if enabled and not self.closed and self.in_retop:
+            QtWidgets.QApplication.instance().installEventFilter(self)
+
+    def selection_changed(self, *_):
+        if not self.closed and not self.pending:
+            self.pending = True
+            QtCore.QTimer.singleShot(0, self.sync_selection)
+
+    def sync_selection(self):
+        from model_pack_symmetry import only_selected
+        self.pending = False
+        if self.closed or self.stroke:
+            return
+        if not self.path.isValid():
+            self.owner._stop_symmetry()
+            return
+        retop = self._retop_panel(self.owner)
+        paused = retop.session.target != self.path if retop is not None else not only_selected(self.path)
+        changed = self.in_retop != (retop is not None)
+        self.in_retop = retop is not None
+        if not changed and paused == self.paused:
+            return
+        self.paused = paused
+        self.show_target()
+        if paused:
+            self.release(cancel=True)
+            self.hide_angle()
+            self.options._set(dict(symmetry=False))
+            self.refresh()
+        else:
+            self.options.update_symmetry()
+
+    @staticmethod
+    def _retop_panel(owner):
+        panel = getattr(owner, '_retop_panel', None)
+        if panel is not None and panel.viewport.mode is not None:
+            return panel
+
+    def show_target(self):
+        path = om.MDagPath(self.path)
+        path.pop()
+        label = self.options.target_label
+        name = path.partialPathName()
+        text = ('Пауза · ' if self.paused else 'Меш · ') + name
+        label.setText(label.fontMetrics().elidedText(text,QtCore.Qt.ElideMiddle,190))
+        label.setToolTip(path.fullPathName())
+        self.options.setEnabled(not self.paused)
+
+    def recenter(self):
+        from model_pack_symmetry import centered
+        if self.paused or not self.path.isValid():
+            return
+        self.release(cancel=True)
+        self.hide_angle()
+        self.show_target()
+        self.pose = centered(self.path, self.options.bg_space.checkedId()==1)
+        self.matrix = self.path.inclusiveMatrix()
+        self.options.update_symmetry()
+        self.refresh()
+
+    def needs_custom(self):
+        if self.pose is None or self.path is None or not self.path.isValid():
+            return False
+        # Native selection is preferable when its reflection is identical.
+        axis = self.options.bg_axis.checkedId()
+        matrix = self.path.inclusiveMatrix() if self.options.bg_space.checkedId() else om.MMatrix()
+        return not plane.reflection(matrix, axis).isEquivalent(plane.reflection(self.pose,axis),1e-6)
+
+    def refresh(self):
+        self.custom = self.needs_custom()
+        self.layouts = []
+        if self.canvas is not None and isValid(self.canvas):
+            self.canvas.update()
+
+    def layout(self, projection):
+        if self.paused or self.pose is None or not self.path.isValid():
+            return []
+        layout = project_geometry('symmetry', self.pose, projection, self.gizmo_size,
+                                  guide_axis=self.options.bg_axis.checkedId())
+        if not self.options.handles.isChecked():
+            layout['controls'] = []
+        return [layout]
+
+    def release(self, cancel=False):
+        if cancel and self.dragging:
+            self.pose = self.dragging['pose']
+        super().release(cancel)
+
+    def commit_pose(self, nodes, pose, label):
+        self.pose = pose
+        self.options.update_symmetry()
+
+    def begin_stroke(self):
+        from model_pack_symmetry import Stroke, component_ids
+        if self.in_retop or self.paused or self.stroke or not self.custom or self.path is None or not self.path.isValid():
+            return
+        ids = component_ids(self.path)
+        if ids:
+            self.stroke = Stroke(self.path,ids,self.pose,self.options.bg_axis.checkedId(),
+                                 self.options.tolerance.value(),self.options.lock.isChecked())
+
+    def finish_stroke(self):
+        stroke, self.stroke = self.stroke, None
+        if stroke is not None:
+            stroke.finish()
+            self.sync_selection()
+
+    def tick(self):
+        if self.closed or cmds.about(batch=True):
+            return
+        if self.path is not None and self.path.isValid() and not self.dragging and not self.stroke:
+            matrix = self.path.inclusiveMatrix()
+            if not matrix.isEquivalent(self.matrix,1e-8):
+                # Follow object transforms without resetting a manually placed pivot.
+                change = self.matrix.inverse()*matrix
+                center = om.MPoint(plane.origin(self.pose))*change
+                rotation = self.pose if not self.options.bg_space.checkedId() else self.pose*change
+                frame = om.MTransformationMatrix(rotation).rotation(asQuaternion=True).asMatrix()
+                self.pose = plane.moved(frame,om.MVector(center))
+                self.matrix = matrix
+                self.options.update_symmetry()
+        if self.stroke is not None:
+            try:
+                self.stroke.sample()
+            except Exception as error:
+                self.finish_stroke()
+                cmds.warning('Symmetry Edit: '+str(error))
+        super().tick()
+
+    def eventFilter(self,target,event):
+        if self.closed or self._handling_event:
+            return False
+        self._handling_event = True
+        try:
+            if not isValid(self.options) or not isValid(self.options.handles):
+                self.close()
+                return False
+            return self._handle_event(target,event)
+        finally:
+            self._handling_event = False
+
+    def _handle_event(self,target,event):
+        kind = event.type()
+        if self.stroke:
+            if kind in (QtCore.QEvent.MouseButtonRelease, QtCore.QEvent.ApplicationDeactivate):
+                # Native Maya records its own manipulation on mouse release.
+                QtCore.QTimer.singleShot(0,self.finish_stroke)
+            return False
+        if kind == QtCore.QEvent.MouseButtonPress and self.pending:
+            self.sync_selection()
+        if self.closed or self.paused:
+            return False
+        if (self.options.handles.isChecked() or self.dragging or self.angle_editor is not None) and super().eventFilter(target,event):
+            return True
+        if (kind==QtCore.QEvent.MouseButtonPress and self.canvas is not None
+                and event.button() in (QtCore.Qt.LeftButton, QtCore.Qt.MiddleButton)
+                and not event.modifiers() & QtCore.Qt.AltModifier and self.native_mesh_tool()):
+            parent = self.canvas.viewport
+            if target==parent or (isinstance(target,QtWidgets.QWidget) and parent.isAncestorOf(target)):
+                self.sync_selection()
+                self.begin_stroke()
+        return False
+
+    def close(self):
+        if not self.closed:
+            try:
+                self.finish_stroke()
+                self.release(cancel=True)
+            finally:
+                super().close()

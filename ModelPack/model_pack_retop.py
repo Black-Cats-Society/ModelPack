@@ -477,9 +477,16 @@ class Viewport(QtCore.QObject):
         self.camera_timer.setInterval(33)
         self.camera_timer.timeout.connect(self.track_camera)
 
+    def sync_symmetry(self):
+        panel = getattr(getattr(self.panel, 'toolbox', None), '_symmetry_panel', None)
+        if panel is not None and panel.options.guide is not None:
+            panel.options.handles.setChecked(False)
+            panel.options.guide.sync_selection()
+
     def enable(self, mode):
         self.close()
         self.mode = mode
+        self.sync_symmetry()
         QtWidgets.QApplication.instance().installEventFilter(self)
 
     def close(self):
@@ -515,6 +522,7 @@ class Viewport(QtCore.QObject):
         self.tracking = None
         self.canvas = self.widget = self.view = self.cursor = None
         self.mode = self.hover = self.brush = None
+        self.sync_symmetry()
         self.corners.clear()
         self.free_points.clear()
         self.point_face = None
@@ -1708,7 +1716,12 @@ class Viewport(QtCore.QObject):
             gesture["destination"] = destination
             point = points[destination]
         gesture["positions"][vertex] = point
-        gesture["segments"] = [(points[i], point) for i in gesture["neighbors"]]
+        if "destination" not in gesture:
+            gesture["positions"] = self.symmetric_detail(gesture, gesture["positions"])
+        gesture["segments"] = [(points[i], gesture["positions"][vertex]) for i in gesture["neighbors"]]
+        for index, position in gesture["positions"].items():
+            if index != vertex:
+                gesture["segments"].append((points[index], position))
 
     @staticmethod
     def finish_vertex_move(target, positions, destination):
@@ -1755,10 +1768,19 @@ class Viewport(QtCore.QObject):
                 if candidates:
                     _, neighbor, phase = max(candidates)
                     positions[index] = points[index] + (points[neighbor] - points[index]) * phase
+        positions = self.symmetric_detail(gesture, positions)
         gesture["positions"] = positions
         gesture["segments"] = ([(positions.get(a, points[a]), positions.get(b, points[b]))
                                 for a, b in gesture["edges"]] if gesture["edges"]
                                else [(points[i], point) for i, point in positions.items()])
+
+    def symmetric_detail(self, gesture, positions):
+        if 'symmetry' not in gesture:
+            gesture['symmetry'] = self.symmetry_pairs(gesture['target'], gesture['points'])
+        pairs = gesture['symmetry']
+        if pairs is None:
+            return positions
+        return pairs.expand(positions)
 
     def finish_detail(self):
         gesture, self.detail = self.detail, None
@@ -1773,7 +1795,11 @@ class Viewport(QtCore.QObject):
                         destination = gesture.get("destination")
                         self.require_edit_mask(target, vertices=set(positions) | (
                             {destination} if destination is not None else set()), adjacent=destination is not None)
-                        self.finish_vertex_move(target, positions, gesture.get("destination"))
+                        if destination is None and gesture.get("symmetry") is not None:
+                            surfaces = self.edit_snap_surfaces()
+                            mirrors = {i:p for i,p in positions.items() if i != gesture["vertex"]}
+                            positions.update(self.snap_edit_positions(mirrors, surfaces))
+                        self.finish_vertex_move(target, positions, destination)
                         if destination is not None:
                             with without_undo():
                                 self.panel.clear_lp_selection()
@@ -2133,7 +2159,14 @@ class Viewport(QtCore.QObject):
         if after is not None:
             press["moved"] = after
             if vertex is not None and lp_in_scene(target):
-                update_points(target, {vertex: after})
+                if 'points' not in press:
+                    press['points'] = om.MFnMesh(target).getPoints(om.MSpace.kWorld)
+                positions = self.symmetric_detail(press, {vertex: after})
+                if len(positions) > 1:
+                    partners = {i:p for i,p in positions.items() if i != vertex}
+                    positions.update(self.snap_edit_positions(partners, self.edit_snap_surfaces()))
+                press['positions'] = positions
+                update_points(target, positions)
                 omui.M3dView.scheduleRefreshAllViews()
             self.refresh()
 
@@ -2144,10 +2177,12 @@ class Viewport(QtCore.QObject):
         before, vertex = press["corner"]
         target, after = press["target"], press.get("moved")
         if after is not None and vertex is not None and lp_in_scene(target):
-            update_points(target, {vertex: before})
+            positions = press.get('positions', {vertex: after})
+            update_points(target, {i: press['points'][i] for i in positions}
+                          if 'points' in press else {vertex: before})
             if not cancel:
                 self.require_edit_mask(target, vertices=[vertex])
-                move_vertices(target, {vertex: after}, "Retop Move Polygon Vertex")
+                move_vertices(target, positions, "Retop Move Polygon Vertex")
                 self.polygon_chain = None
             return
         if not cancel and not press.get("drag_only"):
@@ -2200,6 +2235,27 @@ class Viewport(QtCore.QObject):
                       om.MNodeMessage.kConnectionBroken):
             self.invalidate_brush_surface()
 
+    def symmetry_pairs(self, target, points):
+        toolbox = getattr(self.panel, 'toolbox', None)
+        panel = getattr(toolbox, '_symmetry_panel', None)
+        if panel is None:
+            return None
+        guide = panel.options.guide
+        if (guide is None or guide.closed or guide.path != target or
+                self.panel.session.target != target or not target.isValid()):
+            return None
+        from model_pack_symmetry import RetopPairs
+        return RetopPairs(guide, points, self.panel.selected_vertices())
+
+    def brush_positions(self, stroke):
+        pairs = stroke.get('symmetry')
+        if pairs is None:
+            return stroke['preview']
+        project = None
+        if stroke['surface'] is not None:
+            project = lambda index, point: self.brush_project(stroke, index, point)
+        return pairs.expand(stroke['preview'], project)
+
     def brush_start(self, cursor, smooth):
         target = self.panel.session.target
         snap = self.panel.snap_enabled.isChecked()
@@ -2237,7 +2293,7 @@ class Viewport(QtCore.QObject):
             return
         projection = Projection(self.view, self.widget.width(), self.widget.height())
         if smooth:
-            self.brush = dict(target=target, smooth=True, points=points, preview={}, applied={},
+            self.brush = dict(target=target, symmetry=self.symmetry_pairs(target, points), smooth=True, points=points, preview={}, applied={},
                               normals={}, last=cursor, normal=normal, reach=reach, projection=projection,
                               radius=radius, surface=surface, projection_gaps={}, tiles={}, pixels={},
                               neighbors={}, border={}, snap=snap, anchor=hit.point)
@@ -2284,7 +2340,7 @@ class Viewport(QtCore.QObject):
             weight, depth = candidates[index]
             scale = 1. + depth / camera_depth if perspective else 1.
             weights[index] = weight * scale
-        self.brush = dict(target=target, smooth=False, points=points, preview={}, applied={},
+        self.brush = dict(target=target, symmetry=self.symmetry_pairs(target, points), smooth=False, points=points, preview={}, applied={},
                           origin=cursor, selected=weights, normal=normal, reach=reach,
                           projection=projection, radius=radius,
                           horizontal=(horizontal - origin) / radius, vertical=(vertical - origin) / radius,
@@ -2354,14 +2410,15 @@ class Viewport(QtCore.QObject):
         if mesh.numVertices != len(stroke["points"]):
             return
         changes = {}
-        for index, point in stroke["preview"].items():
+        positions = self.brush_positions(stroke)
+        for index, point in positions.items():
             if index not in stroke["applied"] or stroke["applied"][index] != point:
                 changes[index] = point
-        for index in stroke["applied"].keys() - stroke["preview"].keys():
+        for index in stroke["applied"].keys() - positions.keys():
             changes[index] = stroke["points"][index]
         if changes:
             update_points(target, changes)
-            stroke["applied"] = stroke["preview"].copy()
+            stroke["applied"] = positions.copy()
             self.refresh_brush_view()
 
     def refresh_brush_view(self):
@@ -2507,7 +2564,7 @@ class Viewport(QtCore.QObject):
             if commit:
                 self.update_brush(stroke, preview=False)
                 points = stroke["points"]
-                after = {index: point for index, point in stroke["preview"].items()
+                after = {index: om.MPoint(point) for index, point in self.brush_positions(stroke).items()
                          if (point - points[index]).length() > 1e-8}
                 if after:
                     before = {index: om.MPoint(points[index]) for index in after}
@@ -4211,6 +4268,7 @@ class Panel(QtWidgets.QGroupBox):
                 or target is not None and target != self.session.target):
             self.selection_mask = {kind: set() for kind in ("vtx", "e", "f")}
         self.session.target = target
+        self.viewport.sync_symmetry()
         self.isolation.sync()
         self.lp_identity = om.MObjectHandle(target.node()) if target is not None else None
         self.viewport.invalidate_border_geometry()
@@ -4231,6 +4289,7 @@ class Panel(QtWidgets.QGroupBox):
                 return restored
         if target is not None:
             self.session.target = None
+            self.viewport.sync_symmetry()
             self.viewport.invalidate_border_geometry()
             self.update_lp_label()
         return None

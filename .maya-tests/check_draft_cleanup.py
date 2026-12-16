@@ -1,6 +1,6 @@
 import sys,unittest
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ModelPack_ReCurve'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ModelPack'))
 from PySide6 import QtWidgets
 app=QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 import maya.standalone

@@ -1,20 +1,21 @@
 # Model Pack + ReCurve + Fast Draft
 
-**0.1.211-recurve-fastdraft** · обновление Retop — заполнение, Узлы, выделение и Smart Retopo
+[Скачать ModelPack.zip](https://github.com/Black-Cats-Society/ModelPack/releases/latest/download/ModelPack.zip)
 
-В этом рабочем пространстве Maya загружает сборку из `ModelPack_ReCurve/`
-через существующий мост обновлений; ручная переустановка не требуется. Меню
-настроек в заголовке переключает **Docked** и **Floating**. Кнопка
-**Check for Update** предлагает последний релиз GitHub и показывает **What’s New**.
-Открытие релиза не устанавливает его поверх локальной сборки.
+Распакуйте архив в C:/MayaTools. Перетащите ModelPack/install_model_pack.py в окно Maya и сохраните полку. Если старый обновлятор отклоняет имя папки, установите этот выпуск вручную один раз. Перед переносом сохраните копию своей установки.
 
-Ниже — справка и ссылка на оригинальный релиз GitHub.
 
-[Скачать установочный ZIP](https://github.com/Black-Cats-Society/ModelPack/releases/tag/v0.1.211-recurve-fastdraft)
+### Symmetry Edit
 
-Распакуйте весь ZIP в постоянную папку с латинским путём. Выберите полку в Maya,
-перетащите `install_model_pack.py` в окно 3D-вида и сохраните полку через
-**Shelf → Save All Shelves**. [Инструкция по установке](INSTALL_RU.txt).
+В разделе Mesh нажмите **Symmetry Edit**, выберите X, Y или Z и перемещайте вершины, рёбра или грани обычными манипуляторами Maya. Повторный клик завершает режим и возвращает прежние настройки симметрии. Правки отменяются обычным Undo.
+
+При включении выберите один меш или его компоненты. Режим закрепляется за этим мешем и остаётся включённым при смене инструмента. Пустое выделение, другой меш или смешанное выделение ставят симметрию на паузу. Выберите исходный меш для продолжения с тем же пивотом. Для смены привязки выключите режим и включите его на другом меше. Повторный клик по Symmetry Edit или крестик панели выключает симметрию. Если ручки скрыты, нажмите Edit Pivot.
+
+Пивот ставится в центр габаритов активного меша. Стрелки перемещают его, центр позволяет двигать в плоскости экрана, кольца вращают. Shift при вращении задаёт шаг 5°. **Center Pivot** возвращает пивот на меш. **Object** и **World** задают ориентацию при центрировании. Отключите **Edit Pivot**, чтобы скрыть ручки и оставить плоскость.
+
+**Retop.** Назначьте HP и LP, активируйте кисть и включите Symmetry Edit. Для уже включённой симметрии назначенный LP должен совпадать с закреплённым мешем. Выделение Maya при этом можно снять. На другой LP симметрия не переносится. Поддерживаются движение кистью, сглаживание с Shift, перемещение и скольжение существующих вершин. Маска Retop ограничивает обе стороны, Auto Snap проецирует парную вершину на поверхность. Создание, сварка, удаление и разрезание полигонов не дублируются.
+
+Для произвольной плоскости выделите компоненты с одной стороны активного меша и тяните манипулятор Move, Rotate или Scale мышью. Отражается смещение вершин. **Tolerance** задаёт допуск поиска существующей пары, **Preserve Seam** удерживает шов. Правки из Channel Box и скриптов для произвольной плоскости не отслеживаются.
 
 ### Настройка панели и кругового меню
 
@@ -601,7 +602,7 @@ uses the evaluated mesh, so you do not need to delete or enable object history.
 ## Install
 
 1. Extract the entire archive to a permanent folder, such as
-   `C:/MayaTools/ModelPack_ReCurve`. Keep all scripts and the `icons` folder together.
+   `C:/MayaTools/ModelPack`. Keep all scripts and the `icons` folder together.
 2. In Maya, select the Shelf tab where you want the Model Pack button.
 3. Drag `install_model_pack.py` from the extracted folder into a Maya viewport.
 4. Save the shelf with **Shelf > Save All Shelves**.
@@ -617,7 +618,7 @@ using the path where you extracted the package:
 
 ```python
 import runpy
-runpy.run_path(r'C:/MayaTools/ModelPack_ReCurve/install_model_pack.py', run_name='__main__')
+runpy.run_path(r'C:/MayaTools/ModelPack/install_model_pack.py', run_name='__main__')
 ```
 
 ## Shared Mirror Cut / Mirror Dup plane

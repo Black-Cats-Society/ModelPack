@@ -82,6 +82,27 @@ class ResetTubeNode(om.MPxNode):
             affected.append(om.MPlug(self.thisMObject(),type(self).outputMesh))
 
 
+def _slide_output(result):
+    # Maya ASCII can omit the face table for empty UV sets on stored mesh
+    # data. polyMergeVert reads that table even with texture merging off.
+    # Materialize explicit zero counts without changing the saved snapshot.
+    mesh = om.MFnMesh(result)
+    sets = mesh.getUVSetNames()
+    if len(sets) < 2 or not mesh.numPolygons:
+        return result
+    empty = [name for name in sets if not mesh.numUVs(name)]
+    if not empty:
+        return result
+    output = om.MFnMeshData().create()
+    om.MFnMesh().copy(result, output)
+    om.MFnMeshData(output).copyObjectGroups(result)
+    clone = om.MFnMesh(output)
+    counts = [0] * clone.numPolygons
+    for name in empty:
+        clone.assignUVs(counts, [], name)
+    return output
+
+
 class SlideResultNode(om.MPxNode):
     name='modelPackSlideResult';id=om.MTypeId(0x0013B2F4)
     @staticmethod
@@ -99,7 +120,10 @@ class SlideResultNode(om.MPxNode):
         cls=type(self)
         if plug!=cls.outputMesh:return None
         result=data.inputValue(cls.result).asMesh()
-        if result.isNull():result=data.inputValue(cls.inputMesh).asMesh()
+        if result.isNull():
+            result=data.inputValue(cls.inputMesh).asMesh()
+        else:
+            result=_slide_output(result)
         _finish(data,plug,cls.outputMesh,result)
 
 

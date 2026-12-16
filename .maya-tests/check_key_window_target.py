@@ -5,7 +5,7 @@ if one of them cannot be imported, so a regression kills this process instead of
 import sys, types, unittest
 from pathlib import Path
 from unittest import mock
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack_ReCurve'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ModelPack'))
 from PySide6 import QtCore, QtGui, QtWidgets
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 import maya.standalone
