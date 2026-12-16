@@ -13,12 +13,12 @@ borders are features: a point on one slides only along it, a corner stays.
 
 Pure numpy (no Maya), so it runs in mayapy and in tests."""
 import heapq
+import math
 from collections import defaultdict
 
 import numpy as np
 
-from model_pack_boolean_geometry import cross3
-from model_pack_lp_loops import HighSurface, point_tris_distance
+from model_pack_lp_loops import HighSurface, points_near_tris
 
 DEFAULT_STRICTNESS = 5
 # strictness 1 (loose) .. 5 (default) .. 10 (strict)
@@ -39,8 +39,12 @@ def _key(a, b):
     return (a, b) if a < b else (b, a)
 
 
-def _normal(P):
-    return cross3(P[1] - P[0], P[2] - P[0])
+def _normal(a, b, c):
+    """Normal of a triangle and its length, on plain floats: numpy is slower for one triangle."""
+    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+    x, y, z = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    return x, y, z, math.sqrt(x * x + y * y + z * z)
 
 
 def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), keep=frozenset(),
@@ -56,9 +60,11 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
     cap = CAP_SHARE * relative * diagonal
     cos_lean = np.cos(np.radians(lean))
     hs = HighSurface(V, faces)
-    high_n = np.array([_normal(V[list(t)]) for t in faces])
-    high_area = np.linalg.norm(high_n, axis=1) / 2
-    high_n /= np.linalg.norm(high_n, axis=1, keepdims=True) + 1e-30
+    corners = V.tolist()
+    normal_of = [_normal(*(corners[v] for v in t)) for t in faces]
+    high_n = np.array(normal_of)
+    high_area = high_n[:, 3] / 2
+    high_n = high_n[:, :3] / (high_n[:, 3:] + 1e-30)
     stands = [[i] for i in range(len(faces))]
 
     vert_faces = defaultdict(set)
@@ -77,21 +83,31 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
     def neighbours(v):
         return {x for i in vert_faces[v] for x in faces[i]} - {v}
 
-    version = defaultdict(int)
+    version = defaultdict(int)                # grows whenever the faces around a vertex change
+    refused = {}                              # (gone, stay) -> versions the refusal depends on
     heap = []
 
-    def push(v):
-        for u in neighbours(v):
-            length = float(np.linalg.norm(V[v] - V[u]))
-            heapq.heappush(heap, (length, v, u, version[v], version[u]))
-            heapq.heappush(heap, (length, u, v, version[u], version[v]))
+    def push(vertices):
+        done = set()
+        for v in vertices:
+            x, y, z = corners[v]
+            for u in neighbours(v) - done:
+                a, b, c = corners[u]
+                a, b, c = x - a, y - b, z - c
+                length = math.sqrt(a * a + b * b + c * c)
+                heapq.heappush(heap, (length, v, u, version[v], version[u]))
+                heapq.heappush(heap, (length, u, v, version[u], version[v]))
+            done.add(v)
 
-    for v in list(vert_faces):
-        push(v)
+    push(list(vert_faces))
     total = max(len(vert_faces), 1)
     removed = 0
 
-    def try_collapse(gone, stay, length):
+    def try_collapse(gone, stay, length, around):
+        fan_state = version[gone]
+        ring_state = fan_state, sum(version[x] for x in around)
+        if refused.get((gone, stay)) in (fan_state, ring_state):
+            return False                      # nothing it depends on has changed
         if gone in keep:
             return False
         lines = feature_of[gone]
@@ -100,18 +116,19 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
         fan = list(vert_faces[gone])
         shared = [i for i in fan if stay in faces[i]]
         opposite = {x for i in shared for x in faces[i]} - {gone, stay}
-        if neighbours(gone) & neighbours(stay) != opposite:
+        if around & neighbours(stay) != opposite:
             return False                      # would pinch the surface
         moved = {}
         for i in fan:
             if i in shared:
                 continue
             new = tuple(stay if x == gone else x for x in faces[i])
-            n0, n1 = _normal(V[list(faces[i])]), _normal(V[list(new)])
-            l0, l1 = np.linalg.norm(n0), np.linalg.norm(n1)
-            if l1 < 1e-14 or n0 @ n1 <= 0.2 * l0 * l1:
+            x0, y0, z0, l0 = normal_of[i]
+            x1, y1, z1, l1 = normal = _normal(*(corners[v] for v in new))
+            if l1 < 1e-14 or x0 * x1 + y0 * y1 + z0 * z1 <= 0.2 * l0 * l1:
+                refused[gone, stay] = fan_state
                 return False                  # flips or degenerates
-            moved[i] = (new, n1 / l1)
+            moved[i] = (new, normal)
         if not moved:
             return False
         # the High a vanished face stood for goes to the face across its other side
@@ -127,21 +144,23 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
             covered[host] = covered[host] + stands[i]
         for i, (_, n) in moved.items():
             ids = covered[i]
-            off = high_n[ids] @ n < cos_lean
+            off = high_n[ids] @ (n[0] / n[3], n[1] / n[3], n[2] / n[3]) < cos_lean
             if off.any() and high_area[ids][off].sum() > SHARE * high_area[ids].sum():
+                refused[gone, stay] = fan_state
                 return False
         tol = min(cap, relative * length)
         A = np.array([V[list(t)] for t, _ in moved.values()])
         mids = (A + A[:, [1, 2, 0]]) / 2
         probes = np.vstack((A.mean(axis=1), mids.reshape(-1, 3)))
-        if hs.distance(probes, tol * 1.0001).max() > tol:
+        if not hs.near(probes, tol):
+            refused[gone, stay] = fan_state
             return False
         witness = hs.owned([stands[i] for i in fan])
         if len(witness):
-            ring = {j for x in neighbours(gone) | {stay} for j in vert_faces[x]} - set(fan)
+            ring = {j for x in around for j in vert_faces[x]} - set(fan)
             tris = np.vstack((A, np.array([V[list(faces[j])] for j in ring]).reshape(-1, 3, 3)))
-            if point_tris_distance(witness, tris[:, 0], tris[:, 1], tris[:, 2],
-                                   skip=tol * 0.05).max() > tol:
+            if not points_near_tris(witness, tris[:, 0], tris[:, 1], tris[:, 2], tol):
+                refused[gone, stay] = ring_state
                 return False
         # apply
         for i in shared:
@@ -149,8 +168,9 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
             for x in faces[i]:
                 vert_faces[x].discard(i)
             faces[i] = None
-        for i, (new, _) in moved.items():
+        for i, (new, normal) in moved.items():
             faces[i] = new
+            normal_of[i] = normal
             vert_faces[stay].add(i)
         vert_faces.pop(gone, None)
         for x in lines - {stay}:
@@ -167,16 +187,14 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
                 or version[stay] != ver_s):
             continue
         around = neighbours(gone)
-        if stay not in around or not try_collapse(gone, stay, length):
+        if stay not in around or not try_collapse(gone, stay, length, around):
             continue
         removed += 1
         if progress and removed % 200 == 0:
             progress(removed / total)
         for x in around:
             version[x] += 1
-        for x in around:
-            if x in vert_faces:
-                push(x)
+        push([x for x in around if x in vert_faces])
     alive = [i for i, t in enumerate(faces) if t is not None]
     edges = {_key(a, b) for a, others in feature_of.items() for b in others}
     return [faces[i] for i in alive], [stands[i] for i in alive], edges

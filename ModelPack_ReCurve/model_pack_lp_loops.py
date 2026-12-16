@@ -36,47 +36,66 @@ def _poly_normal(P):
     return ring_normal(P)
 
 
-def point_tris_distance(P, A, B, C, chunk=4096, skip=0.0):
-    """Distance from every point in P to the nearest of the triangles A, B, C.
-    Points already within `skip` of a triangle interior skip the edge tests
-    (the result is then exact to within `skip`)."""
-    P = np.atleast_2d(P)
-    out = np.empty(len(P))
-    if not len(A):
-        out.fill(np.inf)
-        return out
-    ab, ac = B - A, C - A
-    n = cross3(ab, ac)
-    nn = (n * n).sum(-1) + 1e-30
-    d00 = (ac * ac).sum(-1)
-    d01 = (ac * ab).sum(-1)
-    d11 = (ab * ab).sum(-1)
+def _dot(a, b):
+    """Dot product over the first axis; much faster than a sum over a last axis of 3."""
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def _triangle_terms(A, B, C):
+    """Everything the distance to a triangle needs from the triangle: one column each."""
+    A, B, C = A.T, B.T, C.T
+    ab, bc, ca, ac = B - A, C - B, A - C, C - A
+    n = np.stack((ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2],
+                  ab[0] * ac[1] - ab[1] * ac[0]))
+    nn = _dot(n, n) + 1e-30
+    d00, d01, d11 = _dot(ac, ac), _dot(ac, ab), _dot(ab, ab)
     den = d00 * d11 - d01 * d01 + 1e-30
-    root = np.sqrt(nn)
-    step = max(1, chunk // max(1, len(A)))
+    scalars = np.stack((nn, np.sqrt(nn), d00, d01, d11, den,
+                        d11 + 1e-30, _dot(bc, bc) + 1e-30, _dot(ca, ca) + 1e-30))
+    return np.concatenate((A, B, C, ab, bc, ca, ac, n, scalars))
+
+
+def _chunk_distances(P, terms, chunk=4096, skip=0.0):
+    """Yield (slice of P, distances to the nearest triangle)."""
+    A, B, C, ab, bc, ca, ac, n = terms[:24].reshape(8, 3, 1, -1)
+    nn, root, d00, d01, d11, den, *squares = terms[24:]
+    step = max(1, chunk // max(1, terms.shape[1]))
     for s in range(0, len(P), step):
-        p = P[s:s + step, None, :]
-        w = ((p - A) * n).sum(-1) / nn
-        v2 = p - w[..., None] * n - A
-        d20 = (v2 * ac).sum(-1)
-        d21 = (v2 * ab).sum(-1)
+        p = P[s:s + step].T[:, :, None]
+        w = _dot(p - A, n) / nn
+        v2 = p - w * n - A
+        d20, d21 = _dot(v2, ac), _dot(v2, ab)
         u = (d11 * d20 - d01 * d21) / den
         v = (d00 * d21 - d01 * d20) / den
         inside = (u >= 0) & (v >= 0) & (u + v <= 1)
         d_in = np.where(inside, np.abs(w) * root, np.inf).min(1)
-        rows = np.flatnonzero(d_in > skip)
+        rows = (d_in > skip).nonzero()[0]
         if len(rows):
-            q = P[s:s + step][rows][:, None, :]
+            q = p[:, rows]
+            nearest = np.inf
+            for start, e, square in zip((A, B, C), (ab, bc, ca), squares):
+                t = np.minimum(np.maximum(_dot(q - start, e) / square, 0), 1)
+                gap = q - (start + t * e)
+                nearest = np.minimum(nearest, _dot(gap, gap))
+            d_in[rows] = np.minimum(d_in[rows], np.sqrt(nearest.min(1)))
+        yield slice(s, s + step), d_in
 
-            def seg(P0, P1):
-                e = P1 - P0
-                t = np.clip(((q - P0) * e).sum(-1) / ((e * e).sum(-1) + 1e-30), 0, 1)
-                return np.linalg.norm(q - (P0 + t[..., None] * e), axis=-1)
 
-            d_edge = np.minimum(np.minimum(seg(A, B), seg(B, C)), seg(C, A)).min(1)
-            d_in[rows] = np.minimum(d_in[rows], d_edge)
-        out[s:s + step] = d_in
+def point_tris_distance(P, A, B, C, skip=0.0):
+    """Distance from every point in P to the nearest of the triangles A, B, C.
+    Points already within `skip` of a triangle interior skip the edge tests
+    (the result is then exact to within `skip`)."""
+    P = np.atleast_2d(P)
+    out = np.full(len(P), np.inf)
+    if len(A):
+        for part, distances in _chunk_distances(P, _triangle_terms(A, B, C), skip=skip):
+            out[part] = distances
     return out
+
+
+def points_near_tris(P, A, B, C, tol):
+    """Whether every point lies within tol of the triangles; stops at the first that does not."""
+    return not any(d.max() > tol for _, d in _chunk_distances(P, _triangle_terms(A, B, C), skip=tol * 0.05))
 
 
 class _Grid:
@@ -214,6 +233,7 @@ class HighSurface:
         self.cell = max(edge * 2, self.diagonal / 256, 1e-9)
         self.lo = V.min(0) - self.cell
         self.tgrid = _Grid(lo, hi, self.cell)
+        self.terms = _triangle_terms(self.A, self.B, self.C)
         area = np.linalg.norm(cross3(self.B - self.A, self.C - self.A), axis=1) / 2
         rng = np.random.default_rng(seed)
         count = int(min(40000, max(2000, len(T) * 2)))
@@ -230,10 +250,8 @@ class HighSurface:
         bounds = np.searchsorted(self.witness_face[order], np.arange(len(F) + 1))
         self._by_face = [order[bounds[i]:bounds[i + 1]] for i in range(len(F))]
 
-    def distance(self, P, cap):
-        """Distance to the High, saturated at `cap` (anything farther returns cap)."""
-        P = np.atleast_2d(P)
-        out = np.full(len(P), float(cap))
+    def _by_cell(self, P, cap):
+        """Yield (ids of points sharing a cell, terms of the High triangles within cap or None)."""
         keys = np.floor((P - self.lo) / self.cell).astype(int)
         groups = defaultdict(list)
         for i, k in enumerate(map(tuple, keys)):
@@ -241,12 +259,30 @@ class HighSurface:
         for ids in groups.values():
             ids = np.array(ids)
             cand = self.tgrid.query_box(P[ids].min(0) - cap, P[ids].max(0) + cap)
-            if not cand:
-                continue
-            c = np.fromiter(cand, int)
-            d = point_tris_distance(P[ids], self.A[c], self.B[c], self.C[c], skip=cap * 0.05)
-            out[ids] = np.minimum(d, cap)
+            yield ids, self.terms[:, np.fromiter(cand, int)] if cand else None
+
+    def distance(self, P, cap):
+        """Distance to the High, saturated at `cap` (anything farther returns cap)."""
+        P = np.atleast_2d(P)
+        out = np.full(len(P), float(cap))
+        for ids, terms in self._by_cell(P, cap):
+            if terms is not None:
+                d = np.concatenate([d for _, d in _chunk_distances(P[ids], terms, skip=cap * 0.05)])
+                out[ids] = np.minimum(d, cap)
         return out
+
+    def near(self, P, tol):
+        """Same as distance(P, tol * 1.0001).max() <= tol, but stops at the first far point.
+
+        Cells stay separate on purpose: one query for all of them changed the Low of Example_09."""
+        cap = tol * 1.0001
+        if cap <= tol:
+            return True                       # saturated: tol is zero
+        for ids, terms in self._by_cell(P, cap):
+            if terms is None or any(d.max() > tol for _, d in
+                                    _chunk_distances(P[ids], terms, skip=cap * 0.05)):
+                return False
+        return True
 
     def owned(self, regions):
         """Witness points of the High polygons listed in `regions` (iterables of ids)."""

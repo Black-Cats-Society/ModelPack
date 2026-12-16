@@ -99,16 +99,17 @@ def _cut_cost_parts(q, poly, i, j):
 
 def _valid_diagonal(q, poly, i, j):
     n = len(poly)
-    a, b = q[poly[i]], q[poly[j]]
-    if np.allclose(a, b):
+    ring = [q[v].tolist() for v in poly]      # plain floats: numpy is slower one by one
+    a, b = ring[i], ring[j]
+    if all(abs(x - y) <= 1e-8 + 1e-5 * abs(y) for x, y in zip(a, b)):
         return False
     for k in range(n):
         u, v = k, (k + 1) % n
         if i in (u, v) or j in (u, v):
             continue
-        if _segments_cross(a, b, q[poly[u]], q[poly[v]]):
+        if _segments_cross(a, b, ring[u], ring[v]):
             return False
-    return _point_in(q, poly, (a + b) / 2)
+    return _point_in(ring, range(n), ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2))
 
 
 def _piece_penalty(q, piece):
