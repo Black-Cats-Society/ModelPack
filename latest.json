@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.247-recurve-fastdraft",
+  "tag_name": "v0.1.248-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-14T18:05:19Z",
-  "body": "Adds Loop First, enabled by default for eligible whole mesh reductions. Preserves continuous quad rows and protects feature edges. The previous reduction path is available by clearing the checkbox and remains the fallback for unsuitable meshes. Tested in Maya 2027 on Windows, including all ten strictness levels and Undo/Redo. 34 automated checks passed, 6 external fixtures skipped. Manual installation via ModelPack.zip. ExtrudeX excluded.",
+  "published_at": "2026-12-16T20:44:23Z",
+  "body": "**Boolean Difference**\n- Cuts open sheets, including bent ones, and accepts open cutters. An open cutter whose rim lies on the base surface or behind it leaves a plain hole without walls.\n- A flat face around a hole is tiled with short spokes, so matching outlines give a clean quad ring instead of fans and slivers.\n- 2-5 times faster on dense meshes: two 6,400-face spheres went from 20 s to about 4 s. The resulting geometry is unchanged by the speedup.\n\n**LP Maker**\n- The regular reduction is about 2.7 times faster: 57 s to 21 s over 12 test models, with identical results. Loop First from 0.1.247 is included and still on by default.\n\n**Lattice**\n- One cage can deform selected components of several meshes together, for example a high and a low poly. Apply is a single Undo step.\n- Z / Shift+Z inside the tool step through cage edits and no longer touch edits made before the tool was started.\n\n**Crash fixes**\n- Maya no longer aborts on Z, Enter or Esc in Lattice, Offset, Quad Dome and Floater.\n- Clean History no longer crashes Maya on orphaned stacked bevels.\n\nIncludes everything from 0.1.237-0.1.247: Symmetry Edit (also in Retop), the Slide UV crash fix, the Multi-Cut guard and Loop First.\n\nTested on Windows with Maya 2025 and 2027 standalone and offscreen Qt: clean launch in both, and upgrades from 0.1.236 and 0.1.247 with the Maya 2025 installer. Live viewport not verified. Restart Maya after updating.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.247-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.247-recurve-fastdraft/ModelPack_0.1.247-recurve-fastdraft.zip",
-      "size": 3239207,
-      "digest": "sha256:7f8b00996f9d6c64dd0de324ed3b02c281e3193eb39c8e2075f23b3315ec001f"
+      "name": "ModelPack_0.1.248-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.248-recurve-fastdraft/ModelPack_0.1.248-recurve-fastdraft.zip",
+      "size": 3246040,
+      "digest": "sha256:9e32df2e7323f78e4adb2a3c9ab2ca9d2cff36ec9031d21f7761dcbee280c606"
     }
   ]
 }
