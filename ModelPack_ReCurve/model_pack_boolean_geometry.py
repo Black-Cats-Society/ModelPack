@@ -93,6 +93,22 @@ def loops(directed):
     return result
 
 
+def cross3(a, b):
+    """np.cross for 3D vectors; np.cross spends most of a small call on axis handling."""
+    if a.ndim == b.ndim == 1:
+        ax, ay, az = a.tolist()
+        bx, by, bz = b.tolist()
+        return np.array((ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx))
+    ax, ay, az = a[..., 0], a[..., 1], a[..., 2]
+    bx, by, bz = b[..., 0], b[..., 1], b[..., 2]
+    return np.stack((ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx), axis=-1)
+
+
+def ring_normal(ring):
+    """Area-weighted normal (doubled) of a closed ring of points."""
+    return cross3(ring, np.concatenate((ring[1:], ring[:1]))).sum(axis=0)
+
+
 def cross2(a, b):
     return a[0] * b[1] - a[1] * b[0]
 
@@ -102,7 +118,7 @@ def triangulate(points, face):
         return [face]
     corners = points[list(face)]
     corners = corners - corners[0]
-    normal = np.cross(corners, np.roll(corners, -1, axis=0)).sum(axis=0)
+    normal = ring_normal(corners)
     dropped = int(np.argmax(np.abs(normal)))
     projected = np.delete(corners, dropped, axis=1)
     area = sum(cross2(a, b) for a, b in edges(tuple(projected)))
@@ -137,7 +153,7 @@ def triangulate(points, face):
 def planar(points, face):
     polygon = points[list(face)]
     relative = polygon - polygon[0]
-    normal = np.cross(relative, np.roll(relative, -1, axis=0)).sum(axis=0)
+    normal = ring_normal(relative)
     length = np.linalg.norm(normal)
     extent = np.max(np.ptp(polygon, axis=0))
     return bool(length and np.max(np.abs(relative @ (normal / length))) <= extent * 1e-9)
@@ -159,7 +175,7 @@ def cap_triangles(points, loop, blocked):
                 continue
             candidates = np.arange(a + 1, b)
             areas = np.linalg.norm(
-                np.cross(corners[candidates] - corners[a], corners[b] - corners[a]), axis=1
+                cross3(corners[candidates] - corners[a], corners[b] - corners[a]), axis=1
             )
             totals = cost[a, candidates] + cost[candidates, b] + areas
             totals[areas <= 1e-15] = np.inf
@@ -181,8 +197,8 @@ def cap_triangles(points, loop, blocked):
 
 def triangle_area(points, triangles):
     corners = points[np.asarray(triangles, dtype=int).reshape(-1, 3)]
-    return np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0],
-                                   corners[:, 2] - corners[:, 0]), axis=1)
+    return np.linalg.norm(cross3(corners[:, 1] - corners[:, 0],
+                                 corners[:, 2] - corners[:, 0]), axis=1)
 
 
 def crosses_triangle(points, left, right):
@@ -193,13 +209,13 @@ def crosses_triangle(points, left, right):
             continue
         x, y = points[[a, b]]
         segment = y - x
-        cross = np.cross(segment, v)
-        determinant = u @ cross
-        if abs(determinant) <= np.linalg.norm(u) * np.linalg.norm(cross) * 1e-12:
+        normal = cross3(segment, v)
+        determinant = u @ normal
+        if abs(determinant) <= np.linalg.norm(u) * np.linalg.norm(normal) * 1e-12:
             continue
         offset = x - p
-        beta = (offset @ cross) / determinant
-        cross2d = np.cross(offset, u)
+        beta = (offset @ normal) / determinant
+        cross2d = cross3(offset, u)
         gamma = (segment @ cross2d) / determinant
         distance = (v @ cross2d) / determinant
         if (1e-9 < distance < 1 - 1e-9 and min(beta, gamma) >= -1e-9
@@ -253,7 +269,7 @@ def slab(points, source, boundary, depth):
     normals = np.zeros_like(points)
     for face in source:
         relative = points[list(face)] - points[face[0]]
-        normal = np.cross(relative, np.roll(relative, -1, axis=0)).sum(axis=0)
+        normal = ring_normal(relative)
         normals[list(face)] += normal
     used = sorted({i for face in source for i in face})
     length = np.linalg.norm(normals[used], axis=1)
@@ -311,7 +327,7 @@ def solid(md, mesh, points, owner, origins, untouched, cap_open, *, cap_builder=
             triangles += pieces
             labels += [len(origins) - 1] * len(pieces)
     coords = points[np.array(triangles)]
-    normal = np.cross(coords[:, 1] - coords[:, 0], coords[:, 2] - coords[:, 0])
+    normal = cross3(coords[:, 1] - coords[:, 0], coords[:, 2] - coords[:, 0])
     if np.any(np.linalg.norm(normal, axis=1) == 0):
         raise ValueError("В сетке есть треугольник нулевой площади.")
     signed = float(np.einsum("ij,ij->", coords[:, 0], normal) / 6)
@@ -356,7 +372,7 @@ def quads(points, faces):
         merged = loops(border([faces[i], faces[j]]))[0]
         corners = points[list(merged)]
         sides = np.roll(corners, -1, axis=0) - corners
-        turns = np.cross(sides, np.roll(sides, -1, axis=0))
+        turns = cross3(sides, np.roll(sides, -1, axis=0))
         length = np.linalg.norm(sides, axis=1)
         if np.min(length) == 0 or np.any(turns @ turns.sum(axis=0) <= 0):
             continue
@@ -547,7 +563,7 @@ def dissolve_straight(points, faces, protected):
         second_vector = points[after] - points[vertex]
         product = np.linalg.norm(first_vector) * np.linalg.norm(second_vector)
         if (first_vector @ second_vector > 0
-                and np.linalg.norm(np.cross(first_vector, second_vector)) <= product * 1e-9):
+                and np.linalg.norm(cross3(first_vector, second_vector)) <= product * 1e-9):
             face.pop(k)
             second.pop(m)
     return [tuple(face) for face in mutable]
@@ -630,7 +646,7 @@ def seam_chains(directed):
 
 def polygon_normal(points, face):
     local = points[list(face)] - points[face[0]]
-    return np.cross(local, np.roll(local, -1, axis=0)).sum(axis=0)
+    return ring_normal(local)
 
 
 def vertex_fans_connected(affected, edge_links):
@@ -654,37 +670,88 @@ def vertex_fans_connected(affected, edge_links):
     return True
 
 
-def contract_arcs(points, faces, labels, redirects, original_boundary):
-    new_faces, new_labels = [], []
-    for face, label in zip(faces, labels):
-        redirected = tuple(redirects.get(i, i) for i in face)
-        if redirected != face:
-            redirected = tuple(i for j, i in enumerate(redirected) if i != redirected[j - 1])
-            if len(redirected) < 3:
-                continue
-            if len(set(redirected)) != len(redirected):
-                return None
-            old = polygon_normal(points, face)
-            new = polygon_normal(points, redirected)
-            product = np.linalg.norm(old) * np.linalg.norm(new)
-            if not product or old @ new < 0.9 * product:
-                return None
-            try:
-                triangles = triangulate(points, redirected)
-            except ValueError:
-                return None
-            if np.any(triangle_area(points, triangles) == 0):
-                return None
-        new_faces.append(redirected)
-        new_labels.append(label)
+class Surface:
+    """One face list and its points, shared by every contraction tried on it."""
+
+    def __init__(self, faces):
+        self.fits = {}
+        self.links = incidence(faces)
+        self.border, self.broken = set(), set()
+        for key, linked in self.links.items():
+            a, b, _ = linked[0]
+            if len(linked) == 1:
+                self.border.add((a, b))
+            elif len(linked) != 2 or linked[1][:2] != (b, a):
+                self.broken.add(key)
+        self.at_vertex = defaultdict(set)
+        for index, face in enumerate(faces):
+            for vertex in face:
+                self.at_vertex[vertex].add(index)
+
+    def around(self, vertices):
+        return set().union(*(self.at_vertex.get(vertex, ()) for vertex in vertices))
+
+
+def keeps_shape(points, face, redirected):
+    old = polygon_normal(points, face)
+    new = polygon_normal(points, redirected)
+    product = np.linalg.norm(old) * np.linalg.norm(new)
+    if not product or old @ new < 0.9 * product:
+        return False
     try:
-        if set(border(new_faces)) != original_boundary:
-            return None
+        triangles = triangulate(points, redirected)
+    except ValueError:
+        return False
+    return not np.any(triangle_area(points, triangles) == 0)
+
+
+def contract_arcs(points, faces, labels, redirects, original_boundary, surface=None):
+    """Move vertices onto others; None if that folds a face or breaks the surface.
+
+    Only the faces around the moved vertices are checked: the rest keep their edges.
+    """
+    try:
+        surface = surface or Surface(faces)
     except ValueError:
         return None
-    if not vertex_fans_connected(set(redirects.values()), incidence(new_faces)):
+    replaced = {}
+    for index in sorted(surface.around(redirects)):
+        face = faces[index]
+        redirected = tuple(redirects.get(i, i) for i in face)
+        redirected = tuple(i for j, i in enumerate(redirected) if i != redirected[j - 1])
+        if len(redirected) < 3:
+            replaced[index] = None
+            continue
+        if len(set(redirected)) != len(redirected):
+            return None
+        if (index, redirected) not in surface.fits:
+            surface.fits[index, redirected] = keeps_shape(points, face, redirected)
+        if not surface.fits[index, redirected]:
+            return None
+        replaced[index] = redirected
+
+    pieces = [face for face in replaced.values() if face is not None]
+    added = incidence(pieces)
+    changed = {edge_key(a, b) for index in replaced for a, b in edges(faces[index])} | added.keys()
+    if surface.broken - changed:
         return None
-    return new_faces, new_labels
+    boundary = {(a, b) for a, b in surface.border if edge_key(a, b) not in changed}
+    for key in changed:
+        linked = [item[:2] for item in surface.links.get(key, ()) if item[2] not in replaced]
+        linked += [item[:2] for item in added.get(key, ())]
+        if len(linked) == 1:
+            boundary.add(linked[0])
+        elif linked and (len(linked) != 2 or linked[1] != linked[0][::-1]):
+            return None
+    if boundary != original_boundary:
+        return None
+    corners = set(redirects.values())
+    nearby = [faces[index] for index in surface.around(corners) - replaced.keys()] + pieces
+    if not vertex_fans_connected(corners, incidence(nearby)):
+        return None
+    kept = [(replaced.get(i, face), label) for i, (face, label) in enumerate(zip(faces, labels))]
+    return ([face for face, _ in kept if face is not None],
+            [label for face, label in kept if face is not None])
 
 
 def recover_stitched_faces(points, faces, labels, origins, corners):
@@ -798,6 +865,7 @@ def stitch_is_clear(points, faces, corners):
 
 
 def stitch_seams(points, faces, labels, origins):
+    surface = Surface(faces)
     open_edges = set(border(faces))
     boundary_vertices = {vertex for pair in open_edges for vertex in pair}
     arcs = [(arc, split) for arc, split in seam_arcs(points, faces, labels, origins)
@@ -806,20 +874,20 @@ def stitch_seams(points, faces, labels, origins):
               for arc, split in arcs]
     if not pieces:
         return faces, labels
-    if contract_arcs(points, faces, labels, merged(pieces), open_edges) is None:
+    if contract_arcs(points, faces, labels, merged(pieces), open_edges, surface) is None:
         pieces, redirects = [], {}
         for arc, split in arcs:
             # Keep every split monotonic around the ring. Prefer the nearest corner.
             for cut in sorted(range(len(arc) - 1), key=lambda i: abs(i - split)):
                 piece = {i: arc[0] if j < cut else arc[-1] for j, i in enumerate(arc[1:-1])}
-                if contract_arcs(points, faces, labels, redirects | piece, open_edges) is not None:
+                if contract_arcs(points, faces, labels, redirects | piece, open_edges, surface) is not None:
                     pieces.append(piece)
                     redirects |= piece
                     break
     # One bad arc (e.g. a notch at an open sheet end) must not cancel the rest: drop the arcs it touches.
     while pieces:
         redirects = merged(pieces)
-        candidate = contract_arcs(points, faces, labels, redirects, open_edges)
+        candidate = contract_arcs(points, faces, labels, redirects, open_edges, surface)
         if candidate is None:
             return faces, labels
         corners = set(redirects.values())
@@ -835,7 +903,7 @@ def stitch_seams(points, faces, labels, origins):
             return faces, labels
         for culprit in culprits:
             rest = [piece for piece in pieces if piece is not culprit]
-            checked = contract_arcs(points, faces, labels, merged(rest), open_edges) if rest else None
+            checked = contract_arcs(points, faces, labels, merged(rest), open_edges, surface) if rest else None
             if checked is not None and stitch_is_clear(points, checked[0], set(merged(rest).values())):
                 pieces = rest
                 break
@@ -1064,7 +1132,7 @@ class CutterError(ValueError):
 def nearest_surface(points, triangles, position):
     """Signed distance and normal of the surface triangle closest to the position."""
     a, b, c = (points[np.asarray(triangles)[:, i]] for i in range(3))
-    normals = np.cross(b - a, c - a)
+    normals = cross3(b - a, c - a)
     length = np.linalg.norm(normals, axis=1)
     a, b, c, normals = (item[length > 0] for item in (a, b, c, normals))
     normals /= length[length > 0][:, None]
@@ -1073,7 +1141,7 @@ def nearest_surface(points, triangles, position):
     distance = np.full(len(a), np.inf)
     for start, end in ((a, b), (b, c), (c, a)):
         side, offset = end - start, position - start
-        inside &= np.einsum("ij,ij->i", np.cross(side, offset), normals) >= 0
+        inside &= np.einsum("ij,ij->i", cross3(side, offset), normals) >= 0
         t = np.clip(np.einsum("ij,ij->i", offset, side) / np.einsum("ij,ij->i", side, side), 0, 1)
         distance = np.minimum(distance, np.linalg.norm(offset - t[:, None] * side, axis=1))
     distance[inside] = np.abs(height[inside])

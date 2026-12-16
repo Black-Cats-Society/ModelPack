@@ -17,6 +17,7 @@ from collections import defaultdict
 
 import numpy as np
 
+from model_pack_boolean_geometry import cross3
 from model_pack_lp_loops import HighSurface, point_tris_distance
 
 DEFAULT_STRICTNESS = 5
@@ -39,7 +40,7 @@ def _key(a, b):
 
 
 def _normal(P):
-    return np.cross(P[1] - P[0], P[2] - P[0])
+    return cross3(P[1] - P[0], P[2] - P[0])
 
 
 def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), keep=frozenset(),

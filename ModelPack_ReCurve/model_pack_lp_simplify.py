@@ -13,6 +13,7 @@ from collections import defaultdict
 
 import numpy as np
 
+from model_pack_boolean_geometry import cross3, ring_normal
 from model_pack_lp_loops import _Grid, point_tris_distance
 
 
@@ -27,7 +28,7 @@ def _plane(P):
 
 
 def _area_normal(P):
-    return np.cross(P, np.roll(P, -1, axis=0)).sum(0)
+    return ring_normal(P)
 
 
 def _new_edges_simple(q_loops, ids, moved):
@@ -95,7 +96,7 @@ def smooth_high(points, triangles, iterations=10, crease=25.0):
     flattens toward the plane of its crease lines while corners stay put."""
     P = np.array(points, float)
     T = np.asarray(triangles, int)
-    n = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
+    n = cross3(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
     n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-30
     E = np.vstack((T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]))
     E.sort(axis=1)

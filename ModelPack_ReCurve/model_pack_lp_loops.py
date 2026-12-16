@@ -17,6 +17,8 @@ from collections import defaultdict
 
 import numpy as np
 
+from model_pack_boolean_geometry import cross3, ring_normal
+
 
 # --------------------------------------------------------------------------- geometry
 
@@ -31,7 +33,7 @@ def _plane_fit(P):
 
 
 def _poly_normal(P):
-    return np.cross(P, np.roll(P, -1, axis=0)).sum(0)
+    return ring_normal(P)
 
 
 def point_tris_distance(P, A, B, C, chunk=4096, skip=0.0):
@@ -44,7 +46,7 @@ def point_tris_distance(P, A, B, C, chunk=4096, skip=0.0):
         out.fill(np.inf)
         return out
     ab, ac = B - A, C - A
-    n = np.cross(ab, ac)
+    n = cross3(ab, ac)
     nn = (n * n).sum(-1) + 1e-30
     d00 = (ac * ac).sum(-1)
     d01 = (ac * ab).sum(-1)
@@ -118,7 +120,7 @@ def ear_triangulate(V, face, with_status=False):
     if np.linalg.norm(u) < 0.1:
         u = np.cross(n, (0.0, 1.0, 0.0))
     u /= np.linalg.norm(u)
-    w = np.cross(n, u)
+    w = cross3(n, u)
     q = np.c_[(P - c) @ u, (P - c) @ w]
     scale = max(float(np.ptp(q, axis=0).max()), 1e-30)
     eps = 1e-9 * scale * scale
@@ -212,7 +214,7 @@ class HighSurface:
         self.cell = max(edge * 2, self.diagonal / 256, 1e-9)
         self.lo = V.min(0) - self.cell
         self.tgrid = _Grid(lo, hi, self.cell)
-        area = np.linalg.norm(np.cross(self.B - self.A, self.C - self.A), axis=1) / 2
+        area = np.linalg.norm(cross3(self.B - self.A, self.C - self.A), axis=1) / 2
         rng = np.random.default_rng(seed)
         count = int(min(40000, max(2000, len(T) * 2)))
         idx = rng.choice(len(T), count, p=area / area.sum())
@@ -565,7 +567,7 @@ def _quadrics(V, F):
         for i in range(1, len(f) - 1):
             t = (f[0], f[i], f[i + 1])
             p = V[list(t)]
-            n = np.cross(p[1] - p[0], p[2] - p[0])
+            n = cross3(p[1] - p[0], p[2] - p[0])
             a = np.linalg.norm(n)
             if a < 1e-20:
                 continue
