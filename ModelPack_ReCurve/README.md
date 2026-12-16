@@ -440,7 +440,8 @@ needed to follow a bend or preserve a valid mesh. In narrow strips it splits
 the adjacent base edge in both incident faces and connects the new vertex to
 the seam. Very short connections are welded into the existing seam corner
 when the adjacent faces can be rebuilt safely. An open base is supported when
-its existing boundary can be preserved.
+its existing boundary can be preserved. A flat face left with one hole is tiled
+around it with the shortest spokes, so matching outlines give a clean quad ring.
 The editable result carries UV sets, face materials, hard edges and interpolated
 face-vertex normals from the operands, including authored normals.
 

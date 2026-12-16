@@ -370,6 +370,86 @@ def quads(points, faces):
     return polygons + [face for i, face in enumerate(faces) if i not in used]
 
 
+def ring_strip(outer, inner):
+    """Tile the band between two nested contours with the shortest spokes, preferring quads.
+
+    Both contours are 2D and counterclockwise. Returns index steps (i, j, next i, next j) or None."""
+    n, m = len(outer), len(inner)
+    if n * m > 40000:
+        return None
+    spokes = np.linalg.norm(outer[:, None] - inner[None], axis=2)
+    i0, j0 = (int(k) for k in np.unravel_index(np.argmin(spokes), spokes.shape))
+    a = [tuple(outer[(i0 + i) % n].tolist()) for i in range(n + 1)]
+    b = [tuple(inner[(j0 + j) % m].tolist()) for j in range(m + 1)]
+    spokes = np.roll(spokes, (-i0, -j0), axis=(0, 1)).tolist()
+    eps = float(np.max(np.ptp(outer, axis=0))) ** 2 * 1e-12
+
+    def convex(*corners):
+        return all((q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]) > eps
+                   for p, q, r in zip(corners, corners[1:] + corners[:1], corners[2:] + corners[:2]))
+
+    best = {(0, 0): (0.0, None)}
+    for i in range(n + 1):
+        for j in range(m + 1):
+            if (i, j) not in best:
+                continue
+            cost = best[i, j][0]
+            steps = []
+            if i < n and j < m and convex(a[i], a[i + 1], b[j + 1], b[j]):
+                steps.append((i + 1, j + 1))
+            if i < n and convex(a[i], a[i + 1], b[j]):
+                steps.append((i + 1, j))
+            if j < m and convex(a[i], b[j + 1], b[j]):
+                steps.append((i, j + 1))
+            for step in steps:
+                total = cost + spokes[step[0] % n][step[1] % m]
+                if step not in best or total < best[step][0]:
+                    best[step] = total, (i, j)
+    if (n, m) not in best:
+        return None
+    strip, state = [], (n, m)
+    while state != (0, 0):
+        previous = best[state][1]
+        strip.append(tuple((i0 + k) % n if axis % 2 == 0 else (j0 + k) % m
+                           for axis, k in enumerate(previous + state)))
+        state = previous
+    return strip
+
+
+def bridge_rings(points, faces, labels):
+    """Retile every flat source face with one hole; only its inner edges change."""
+    by_source = defaultdict(list)
+    for index, label in enumerate(labels):
+        by_source[label].append(index)
+    output, output_labels = [], []
+    for label, group in by_source.items():
+        for shell in shells([faces[i] for i in group]) if len(group) > 1 else [[0]]:
+            pieces = [faces[group[i]] for i in shell]
+            tiles = None
+            try:
+                contours = loops(border(pieces)) if len(pieces) > 1 else []
+            except ValueError:
+                contours = []
+            if len(contours) == 2 and {i for face in pieces for i in face} == {i for c in contours for i in c}:
+                outer, inner = sorted(contours, key=lambda c: -np.linalg.norm(polygon_normal(points, c)))
+                normal = polygon_normal(points, outer)
+                dropped = int(np.argmax(np.abs(normal)))
+                if planar(points, outer) and planar(points, inner + outer[:1]):
+                    inner = inner[::-1]
+                    flat = np.delete(points, dropped, axis=1)
+                    # Keep the projection counterclockwise.
+                    if normal[dropped] * (-1 if dropped == 1 else 1) < 0:
+                        flat = flat * (1, -1)
+                    strip = ring_strip(flat[list(outer)], flat[list(inner)])
+                    if strip is not None:
+                        tiles = [(outer[i],) + ((outer[k],) if k != i else ())
+                                 + ((inner[l],) if l != j else ()) + (inner[j],) for i, j, k, l in strip]
+            tiles = tiles or pieces
+            output.extend(tiles)
+            output_labels.extend([label] * len(tiles))
+    return output, output_labels
+
+
 def recover_untouched(points, by_source, untouched):
     # Warped polygons only come back when every original triangle is intact.
     # A clipped warped polygon keeps its triangle planes to preserve its shape.
@@ -476,6 +556,7 @@ def dissolve_straight(points, faces, protected):
 def seam_arcs(points, faces, labels, origins):
     """Find nearly straight runs between the original tool-wall corners."""
     walls = defaultdict(dict)
+    base_sides = {}
     cutter_neighbors = defaultdict(set)
     for key, linked in incidence(faces).items():
         if len(linked) != 2:
@@ -490,6 +571,7 @@ def seam_arcs(points, faces, labels, origins):
             linked = linked[::-1]
         if first[0] == 0:
             walls[second[0]][linked[0][:2]] = second[2]
+            base_sides[linked[0][:2]] = first[2]
 
     for owner, directed in walls.items():
         chains = seam_chains(directed)
@@ -500,6 +582,9 @@ def seam_arcs(points, faces, labels, origins):
                 continue
             if closed:
                 sides = [directed[edge] for edge in edges(ring)]
+                if len(set(sides)) == 1:
+                    # One flat cutter face crosses the whole base: the corners belong to the base.
+                    sides = [base_sides[edge] for edge in edges(ring)]
                 corners = [i for i, side in enumerate(sides) if side != sides[i - 1]]
                 if len(corners) < 3:
                     continue
@@ -1155,7 +1240,10 @@ def evaluate(operation, meshes, cap_open_base, sheet):
         check_boundary(original_boundary, border(triangles), points)
     faces, face_labels, protected = reconstruct(points, triangles, labels, untouched)
     faces = dissolve_straight(points, faces, protected)
+    # Before stitching to give it clean neighbors, after it because the outline loses vertices.
+    faces, face_labels = bridge_rings(points, faces, face_labels)
     faces, face_labels = stitch_seams(points, faces, face_labels, origins)
+    faces, face_labels = bridge_rings(points, faces, face_labels)
     points, faces, face_labels = support_narrow_strips(points, faces, face_labels, origins)
     if not sheet:
         check_boundary(original_boundary, border(faces), points)
