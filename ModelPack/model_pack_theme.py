@@ -991,6 +991,20 @@ class CursorPopup(QtWidgets.QWidget):
         clipped = frame.intersected(area)
         if clipped.width() < 2 or clipped.height() < 2:
             return area
+        if self._panel is not None and self._panel.property('keepAboveTimeline'):
+            from maya import mel
+            from maya import OpenMayaUI
+            from shiboken6 import wrapInstance
+
+            try:
+                pointer = OpenMayaUI.MQtUtil.findControl(mel.eval('$mpSlider = $gPlayBackSlider'))
+                if pointer:
+                    timeline = wrapInstance(int(pointer), QtWidgets.QWidget)
+                    top = timeline.mapToGlobal(QtCore.QPoint()).y()
+                    if timeline.isVisible() and clipped.top() < top <= clipped.bottom():
+                        clipped.setBottom(top-5)
+            except (RuntimeError, TypeError):
+                pass
         return clipped
 
     def _visible_tool_palettes(self):

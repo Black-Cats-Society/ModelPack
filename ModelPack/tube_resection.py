@@ -57,6 +57,7 @@ import model_pack_fast_draft
 import model_pack_pencil_curve
 from model_pack_theme import create_tool_palette, show_cursor_panel
 import model_pack_curve_editor
+import model_pack_intersection_curve as weld_tool
 import model_pack_floater_pattern
 import model_pack_offset
 import model_pack_quad_dome
@@ -1525,6 +1526,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Quad Dome", "quad_dome.svg", self.tool_quad_dome, None),
             ("Lattice", None, lambda: model_pack_conform_lattice.toggle(self), None),
             ("Floater", "floater.svg", self.tool_floater, None),
+            ("Weld Floater", None, self.tool_weld_floater, None),
             ("Floater Fit", "surface_fit.svg", self.tool_surface_fit, None),
             ("Curve Mesh", "", lambda: model_pack_curve_mesh.toggle(self), None),
             ("Crease", "crease.svg", self.tool_crease, None),
@@ -1656,6 +1658,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 btn.setIcon(QtGui.QIcon(":/clearHistory.png"))
                 btn.setIconSize(QtCore.QSize(24, 24))
                 btn.setToolTip("Запечь историю Model Pack в меши и удалить оставшиеся узлы. Ctrl+Z — отменить.")
+            if label == "Weld Floater":
+                btn.setToolTip("Создать отдельный шов по пересечению двух выделенных мешей.")
             if label == "Intersect Curve":
                 btn.setObjectName("modelPackIntersectCurve")
                 btn.setToolTip("Выделите два полигональных объекта, чтобы построить кривые по линии пересечения. Ctrl+Z — отменить.")
@@ -1801,6 +1805,8 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _run_tool(self, name, command):
         if self._symmetry_panel is not None and name != 'Symmetry Edit':
             self._symmetry_panel.options.handles.setChecked(False)
+        if name == 'Weld Floater':
+            return command()
         if name in ('Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease', 'Lattice'):
             return command()
@@ -1829,6 +1835,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         try:
             stops = (
                 ('curve_editor', lambda: model_pack_curve_editor.shutdown(apply=not interrupted)),
+                ('weld', weld_tool.shutdown),
                 ('floater_pattern', model_pack_floater_pattern.shutdown),
                 ('fast_draft', lambda: model_pack_fast_draft.shutdown(preserve=not interrupted)),
                 ('pencil_curve', model_pack_pencil_curve.shutdown),
@@ -2868,6 +2875,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         model_pack_fast_draft.shutdown()
         model_pack_pencil_curve.shutdown()
         model_pack_curve_editor.shutdown()
+        weld_tool.shutdown()
         model_pack_floater_pattern.shutdown()
         model_pack_offset.shutdown()
         model_pack_quad_dome.shutdown()
@@ -3040,6 +3048,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def tool_pencil_curve(self):
         model_pack_pencil_curve.toggle(self)
+
+    def tool_weld_floater(self):
+        weld_tool.show_weld(self)
 
     def tool_intersect_curve(self):
         from model_pack_intersection_curve import create_intersection_curves
@@ -3238,6 +3249,7 @@ def launch_toolbox():
     model_pack_fast_draft.shutdown()
     model_pack_pencil_curve.shutdown()
     model_pack_curve_editor.shutdown()
+    weld_tool.shutdown()
     model_pack_floater_pattern.shutdown()
     model_pack_offset.shutdown()
     model_pack_quad_dome.shutdown()
