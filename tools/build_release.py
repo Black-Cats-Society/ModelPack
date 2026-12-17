@@ -14,7 +14,7 @@ def build():
             raise ValueError(name)
     for filename, folder in (
         ("ModelPack.zip", "ModelPack"),
-        ("ModelPack_" + info["version"] + ".zip", "ModelPack_ReCurve"),
+        ("ModelPack_" + info["version"] + ".zip", "ModelPack"),
     ):
         archive = output / filename
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
