@@ -39,7 +39,7 @@ class SurfaceFit(om.MPxNode):
         name=plug.partialName(useLongNames=True)
         # The cache key includes geometry, topology and axis. A DAG transform
         # can dirty unchanged input plugs; do not discard a still-valid field.
-        if name in ('edgeMode','surfaceBinding','outputFrame'):
+        if name in ('edgeMode','surfaceBinding','outputFrame','fitPreviewMode','fitPreviewMesh'):
             for out in (type(self).outputMesh,type(self).valid,type(self).status):affected.append(om.MPlug(self.thisMObject(),out))
     def compute(self,plug,data):
         c=type(self)
@@ -62,6 +62,15 @@ class SurfaceFit(om.MPxNode):
                 normal=om.MVector(data.inputValue(c.normal).asFloat3());tangent=om.MVector(data.inputValue(c.tangent).asFloat3())
                 face=data.inputValue(c.face).asInt();tri=data.inputValue(c.triangle).asInt()
                 dependency=om.MFnDependencyNode(self.thisMObject())
+                if (dependency.hasAttribute('fitPreviewMode') and dependency.hasAttribute('fitPreviewMesh')
+                        and data.inputValue(dependency.findPlug('fitPreviewMode',False).attribute()).asShort()):
+                    preview=data.inputValue(dependency.findPlug('fitPreviewMesh',False).attribute()).asMesh()
+                    if not preview.isNull():
+                        raw_surface=preview
+                        world_data=om.MFnMeshData().create()
+                        target=om.MFnMesh(om.MFnMesh().copy(preview,world_data))
+                        transform=surface_handle.geometryTransformMatrix()
+                        target.setPoints([p*transform for p in target.getPoints()])
                 binding=data.inputValue(dependency.findPlug('surfaceBinding',False).attribute()).asString() if dependency.hasAttribute('surfaceBinding') else ''
                 raw_target=om.MFnMesh(raw_surface)
                 rebound=geometry.rebound_contact(raw_target,binding)

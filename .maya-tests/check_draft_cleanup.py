@@ -74,7 +74,9 @@ class CleanupChecks(unittest.TestCase):
  def test_curve_cleanup_bakes_dependent_floater_before_deleting_source(self):
   import model_pack_floater as floater
   uuid=patterns.save(self.profile());name=patterns.path(uuid)
-  cmds.select(name);session=floater.Session();result=session.commit()[0]
+  support=cmds.polyPlane(w=10,h=10,ch=False)[0]
+  cmds.move(0,2,0,support)
+  cmds.select(name,support);session=floater.Session();result=session.commit()[0]
   cmds.polyBevel3(result+'.e[0]',offset=.005,segments=1,constructionHistory=True)
   before=cmds.xform(result+'.vtx[*]',q=True,ws=True,t=True)
   self.assertEqual(cleanup.clear_curves(),1)
@@ -89,14 +91,16 @@ class CleanupChecks(unittest.TestCase):
  def test_clean_history_bakes_live_floater_and_removes_discarded_history(self):
   import model_pack_floater as floater
   uuid=patterns.save(self.profile());curve=patterns.path(uuid)
-  cmds.select(curve);result=floater.Session().commit()[0]
+  support=cmds.polyPlane(w=10,h=10,ch=False)[0]
+  cmds.move(0,2,0,support)
+  cmds.select(curve,support);result=floater.Session().commit()[0]
   live=cmds.ls(type='modelPackFloater')[0]
   orphan=cmds.createNode('modelPackFloater')
   stale=cmds.createNode('polyTweak')
   deleted_faces=cmds.createNode('deleteComponent')
   cmds.connectAttr(orphan+'.outputMesh',stale+'.inputPolymesh')
   cmds.connectAttr(stale+'.output',deleted_faces+'.inputGeometry')
-  history=(live,orphan,stale,deleted_faces)
+  history=(live,floater.surface_helper(live),orphan,stale,deleted_faces)
   before=cmds.xform(result+'.vtx[*]',q=True,ws=True,t=True)
   self.assertEqual(cleanup.clean_history(),1)
   self.assertFalse(any(cmds.objExists(node) for node in history))

@@ -86,6 +86,34 @@ def copy_materials(source,result):
             group=om.MFnDependencyNode(shader).name()
             cmds.sets(result if len(faces)==source.numPolygons else [result+f'.f[{i}]' for i in faces],e=True,forceElement=group)
 
+def _view_members(view):
+    from model_pack_mirror_snap import isolate_members
+    widget=int(view.widget())
+    for panel in cmds.getPanel(type='modelPanel') or []:
+        try:other=omui.M3dView.getM3dViewFromModelPanel(panel)
+        except RuntimeError:continue
+        if int(other.widget())==widget:
+            return isolate_members(panel)
+    return []
+
+
+def _allowed_faces(fn,members):
+    if members is None:return None
+    name=fn.fullPathName();faces=set()
+    for root,component in members:
+        if name!=root and not name.startswith(root+'|'):continue
+        if component.isNull():return None
+        kind=component.apiType()
+        if kind==om.MFn.kMeshPolygonComponent:
+            faces.update(om.MFnSingleIndexedComponent(component).getElements())
+        elif kind in (om.MFn.kMeshVertComponent,om.MFn.kMeshEdgeComponent):
+            iterator=om.MItMeshVertex if kind==om.MFn.kMeshVertComponent else om.MItMeshEdge
+            it=iterator(fn.dagPath(),component)
+            while not it.isDone():
+                faces.update(it.getConnectedFaces());it.next()
+    return sorted(faces)
+
+
 def mesh(name):
     s=om.MSelectionList();s.add(name);p=s.getDagPath(0)
     if p.node().hasFn(om.MFn.kTransform):
@@ -205,6 +233,49 @@ def snapshot(node):
     return {key:('' if key=='surfaceBinding' else False) if key in ('edgeMode','surfaceBinding') and not cmds.objExists(node+'.'+key) else
         (cmds.getAttr(node+'.'+key)[0] if key in ('anchor','normal','tangent','weights') else cmds.getAttr(node+'.'+key)) for key in FIELDS}
 
+def _preview_inputs(node,target):
+    for attr,source,kind in (('fitPreviewMode','displaySmoothMesh','short'),('fitPreviewMesh','outSmoothMesh','mesh')):
+        dest=node+'.'+attr
+        if not cmds.objExists(dest):
+            if not target:continue
+            cmds.addAttr(node,ln=attr,hidden=True,storable=False,**({'dt':kind} if kind=='mesh' else {'at':kind}))
+        old=cmds.connectionInfo(dest,sourceFromDestination=True)
+        if target and cmds.objExists(target+'.'+source):
+            plug=target+'.'+source
+            if not cmds.isConnected(plug,dest):cmds.connectAttr(plug,dest,force=True)
+        elif old:cmds.disconnectAttr(old,dest)
+
+
+class _Preview:
+    """Local subdivision data with the original instance's world transform."""
+    def __init__(self,base):
+        self.base=base
+        self.data=om.MSelectionList().add(base.fullPathName()+'.outSmoothMesh').getPlug(0).asMObject()
+        self.local=om.MFnMesh(self.data)
+        self.matrix=base.dagPath().inclusiveMatrix()
+        self.inverse=self.matrix.inverse()
+    def dagPath(self):return self.base.dagPath()
+    def fullPathName(self):return self.base.fullPathName()
+    def __getattr__(self,key):return getattr(self.local,key)
+    def getPoint(self,index,space):return self.local.getPoint(index)*self.matrix
+    def getFaceVertexNormal(self,face,index,space):
+        return (self.local.getFaceVertexNormal(face,index)*self.inverse.transpose()).normal()
+    def ray(self,origin,direction,faces):
+        args=(om.MFloatPoint(origin*self.inverse),om.MFloatVector(direction*self.inverse),om.MSpace.kObject,1e7,False)
+        opts=dict(accelParams=self.local.autoUniformGridParams())
+        if faces is None:
+            hit=self.local.closestIntersection(*args,**opts)
+        else:
+            hits=self.local.allIntersections(*args,sortHits=True,**opts)
+            allowed=set(faces)
+            hit=next((h for h in zip(*hits) if self.base.getClosestPoint(om.MPoint(h[0]))[1] in allowed),None) if hits else None
+        if hit:return (om.MFloatPoint(om.MPoint(hit[0])*self.matrix),*hit[1:])
+
+
+def _display_mesh(fn):
+    return _Preview(fn) if cmds.getAttr(fn.fullPathName()+'.displaySmoothMesh') else fn
+
+
 def target_path(node):
     plug=cmds.connectionInfo(node+'.surface',sourceFromDestination=True)
     return plug.split('.worldMesh')[0] if plug else None
@@ -223,6 +294,7 @@ def restore(node,state,target):
     old=cmds.connectionInfo(node+'.surface',sourceFromDestination=True)
     if old:cmds.disconnectAttr(old,node+'.surface')
     if target and cmds.objExists(target):cmds.connectAttr(target+'.worldMesh[0]',node+'.surface',force=True)
+    _preview_inputs(node,target if target and cmds.objExists(target) else None)
     for key,value in state.items():set_value(node,key,value)
 
 def contact(node):
@@ -235,6 +307,7 @@ def contact(node):
             return geo.support_frame(points,axis,matrix)
     if target and cmds.getAttr(node+'.face')>=0:
         fn=mesh(target);face=cmds.getAttr(node+'.face');tri=cmds.getAttr(node+'.triangle');w=cmds.getAttr(node+'.weights')[0]
+        if cmds.objExists(node+'.fitPreviewMesh'):fn=_display_mesh(fn)
         binding=cmds.getAttr(node+'.surfaceBinding') if cmds.objExists(node+'.surfaceBinding') else ''
         rebound=geo.rebound_contact(fn,binding)
         if rebound is not None:
@@ -406,6 +479,7 @@ class Tool(QtCore.QObject):
             with chunk('Surface Fit geometry'):
                 absorb_topology_edits(self.node);prepare_ngons(self.node,self.result);self.hide_source()
         ensure_binding(self.node)
+        _preview_inputs(self.node,target_path(self.node))
         self.initial=snapshot(self.node);self.initial_target=target_path(self.node)
         self.remember_current()
         ensure_edge_mode(self.node)
@@ -611,6 +685,8 @@ class Tool(QtCore.QObject):
             self.status.setText(self.notice[1] if self.notice and self.notice[0]>time.monotonic() else cmds.getAttr(self.node+'.status'))
         except RuntimeError:pass
     def pick(self,point,target=None):
+        members=_view_members(self.view)
+        if members==[]:return None
         origin,direction=om.MPoint(),om.MVector();self.view.viewToWorld(int(point.x()*self.view.portWidth()/self.canvas.width()),int((self.canvas.height()-1-point.y())*self.view.portHeight()/self.canvas.height()),origin,direction)
         names=[target] if target else cmds.ls(type='mesh',dag=True,long=True,noIntermediate=True,allPaths=True) or []
         ignored=[mesh(self.source).object(),mesh(self.result).object()]
@@ -621,7 +697,12 @@ class Tool(QtCore.QObject):
         for name in names:
             fn=mesh(name)
             if fn.object() in ignored or not fn.dagPath().isVisible():continue
-            hit=fn.closestIntersection(om.MFloatPoint(origin),om.MFloatVector(direction),om.MSpace.kWorld,1e7,False,accelParams=fn.autoUniformGridParams())
+            faces=_allowed_faces(fn,members)
+            if faces==[]:continue
+            subset={} if faces is None else dict(faceIds=faces,idsSorted=True)
+            fn=_display_mesh(fn)
+            if isinstance(fn,_Preview):hit=fn.ray(origin,direction,faces)
+            else:hit=fn.closestIntersection(om.MFloatPoint(origin),om.MFloatVector(direction),om.MSpace.kWorld,1e7,False,accelParams=fn.autoUniformGridParams(),**subset)
             if hit is not None and (best is None or hit[1]<best[1][1]):best=(fn,hit)
         return best
     def place(self,hit):
@@ -634,6 +715,7 @@ class Tool(QtCore.QObject):
         if old!=plug:
             if old:cmds.disconnectAttr(old,self.node+'.surface')
             cmds.connectAttr(plug,self.node+'.surface',force=True)
+        _preview_inputs(self.node,fn.fullPathName())
         for key,value in (('face',info[2]),('triangle',info[3]),('weights',w),('anchor',tuple(info[0])[:3]),('normal',tuple(n)),('tangent',tuple(u))):set_value(self.node,key,value)
         set_value(self.node,'surfaceBinding',geo.surface_binding(fn,om.MPoint(info[0])*fn.dagPath().inclusiveMatrixInverse()))
         if not cmds.getAttr(self.node+'.valid'):

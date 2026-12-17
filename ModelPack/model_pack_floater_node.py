@@ -26,12 +26,14 @@ class FloaterNode(om.MPxNode):
         numeric=om.MFnNumericAttribute();cls.valid=numeric.create('valid','valid',om.MFnNumericData.kBoolean,False)
         numeric.writable=False;numeric.storable=False;cls.addAttribute(cls.valid);outputs.append(cls.valid)
         unit=om.MFnUnitAttribute()
-        for name,short,value in (('openingWidth','width',.1),('height','height',.03),('skirtLength','skirt',.1)):
+        for name,short,value in (('openingWidth','width',.1),('height','height',.03),('skirtLength','skirt',.1),('surfaceOffset','soff',0.)):
             attr=unit.create(name,short,om.MFnUnitAttribute.kDistance,value);unit.keyable=True;unit.setMin(1e-7 if name=='openingWidth' else 0.)
             cls.addAttribute(attr);setattr(cls,name,attr);inputs.append(attr)
         matrix=om.MFnMatrixAttribute();cls.matrix=matrix.create('curveMatrix','matrix');matrix.hidden=True;cls.addAttribute(cls.matrix);inputs.append(cls.matrix)
         numeric=om.MFnNumericAttribute();cls.normal=numeric.createPoint('normalHint','normal');numeric.hidden=True;numeric.default=(0,1,0);cls.addAttribute(cls.normal);inputs.append(cls.normal)
         direction=direction_attribute();cls.addAttribute(direction);inputs.append(direction)
+        profile=om.MFnTypedAttribute().create('profileCurve','pfc',om.MFnData.kString,om.MFnStringData().create(''))
+        cls.addAttribute(profile);inputs.append(profile)
         for source in inputs:
             for target in outputs:cls.attributeAffects(source,target)
     def compute(self,plug,data):
@@ -45,8 +47,8 @@ class FloaterNode(om.MPxNode):
             width,height,skirt=[data.inputValue(getattr(cls,n)).asDistance().asCentimeters() for n in ('openingWidth','height','skirtLength')]
             points,closed=sample(curve,matrix,width)
             hint=om.MVector(data.inputValue(cls.normal).asFloat3()).transformAsNormal(matrix)
-            if is_flipped(self.thisMObject(),data):hint=-hint
-            plan=build(points,closed,width,height,skirt,hint)
+            from model_pack_floater_geometry import read_profile
+            plan=build(points,closed,width,height,skirt,hint,reverse=is_flipped(self.thisMObject(),data),lift=data.inputValue(om.MFnDependencyNode(self.thisMObject()).attribute('surfaceOffset')).asDistance().asCentimeters(),knots=read_profile(self.thisMObject(),data))
             output=remember(self.thisMObject(),data,mesh(plan));self.last_plan=plan;valid=True
         except (ValueError,RuntimeError,TypeError,OverflowError) as error:status=str(error)
         if not valid:output=recover(self.thisMObject(),data)
@@ -54,7 +56,7 @@ class FloaterNode(om.MPxNode):
         for attr in (cls.output,cls.status,cls.valid):data.setClean(om.MPlug(self.thisMObject(),attr))
 
     def setDependentsDirty(self,plug,affected):
-        if om.MFnAttribute(plug.attribute()).name=='flipDirection':
+        if om.MFnAttribute(plug.attribute()).name in ('flipDirection','surfaceOffset','profileCurve'):
             cls=type(self)
             for attr in (cls.output,cls.status,cls.valid):affected.append(om.MPlug(self.thisMObject(),attr))
 

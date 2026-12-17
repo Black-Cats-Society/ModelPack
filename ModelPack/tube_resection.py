@@ -2345,6 +2345,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return super().eventFilter(watched, event)
 
     def _show_selection_value(self, kind, value=0):
+        if kind is None and not self.selection_panel.isHidden():
+            kind = 'skip'
+            value = cmds.optionVar(q='ModelPack_SelectionSkip')
         self._selection_value_kind = kind
         if kind:
             angle = kind in ('angle', 'angle_expand')
@@ -2376,11 +2379,12 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._hard_edge_angle_changed(value)
         elif kind == 'angle_expand':
             selection_ui.set_angle_threshold(int(value))
-        elif self._selection_repeat is not None:
+        elif kind == 'skip':
             cmds.optionVar(intValue=('ModelPack_SelectionSkip', int(value)))
-            across, seed, previous = self._selection_repeat
-            if previous == selection_ui.path_mode.snapshot().components:
-                self._apply_selection_repeat(across, seed, int(value))
+            if self._selection_repeat is not None:
+                across, seed, previous = self._selection_repeat
+                if previous == selection_ui.path_mode.snapshot().components:
+                    self._apply_selection_repeat(across, seed, int(value))
 
     def _set_selection_panel_visible(self, visible):
         panel = self.selection_panel
@@ -2396,9 +2400,13 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             self._clear_selection_repeat()
             panel.hide()
             self._detach_selection_palette()
-        if visible and self._dock_scroll is None:
-            show_cursor_panel(self, panel, 'Select')
-            return
+        if visible:
+            self._show_selection_value('skip', cmds.optionVar(q='ModelPack_SelectionSkip'))
+            if self._dock_scroll is None:
+                show_cursor_panel(self, panel, 'Select')
+                return
+        else:
+            self._show_selection_value(None)
         panel.setVisible(visible)
         self._position_selection_palette()
 

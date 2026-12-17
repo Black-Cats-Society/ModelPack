@@ -249,6 +249,40 @@ def check_refit_follows_bent_edges(linear):
         app.processEvents()
 
 
+def check_cable_sections():
+    cmds.file(new=True, force=True)
+    window = tube_resection.ModelPackToolbox(parent=None)
+    view = QtWidgets.QWidget()
+    window.show()
+    try:
+        mesh = cmds.polyCylinder(sx=12, sy=12, sz=0, h=.16, r=.003, ch=False)[0]
+        fn = host.ENGINE.mesh(mesh)
+        points = fn.getPoints()
+        for p in points:
+            angle = p.y * 12
+            p.x, p.y = (.083+p.x)*math.cos(angle), (.083+p.x)*math.sin(angle)
+        fn.setPoints(points)
+        edges = [i for i in range(fn.numEdges) if all(v % 12 == 0 for v in fn.getEdgeVertices(i))]
+        cmds.select([f"{mesh}.e[{i}]" for i in edges])
+        with patch.object(host, "resolve_view", return_value=view):
+            window.control_curve_button.click()
+            host.ENGINE.run_idle()
+            app.processEvents()
+        editor = window._control_curve_editor
+        cmds.move(.02, 0, 0, editor.active[2]+'.cv[1]', relative=True, objectSpace=True)
+        app.processEvents()
+        result = host.ENGINE.mesh(mesh).getPoints()
+        assert (result[72]-points[72]).length() > .005
+        for i in range(156):
+            j = i - 11 if i % 12 == 11 else i + 1
+            assert abs((result[i]-result[j]).length() - (points[i]-points[j]).length()) < 1e-6
+        print("PASS cable section preservation")
+    finally:
+        window.close()
+        view.close()
+        app.processEvents()
+
+
 def check_apply_choices():
     cmds.file(new=True, force=True)
     cmds.optionVar(intValue=(CURVE_TYPE_OPTION, 0))
@@ -308,5 +342,6 @@ try:
     check_refit_follows_bent_edges(True)
     check_refit_follows_bent_edges(False)
     check_apply_choices()
+    check_cable_sections()
 finally:
     maya.standalone.uninitialize()

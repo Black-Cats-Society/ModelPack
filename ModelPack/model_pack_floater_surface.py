@@ -1,13 +1,14 @@
 """A quad groove following a mesh, including the normal field of its skirts."""
 import math
 from maya.api import OpenMaya as om
-from model_pack_floater_geometry import OffsetError,simplify,skirt_support
+from model_pack_floater_geometry import OffsetError,simplify,skirt_support,finish_tips,DEFAULT_PROFILE,profile_distances,relief
 
 
 class Surface:
     """Read an evaluated worldMesh; never modify the support geometry."""
-    def __init__(self,data):
-        self.data=data;self.fn=om.MFnMesh(data);matrix=om.MFnMeshData(data).matrix
+    def __init__(self,data,matrix=None):
+        self.data=data;self.fn=om.MFnMesh(data)
+        if matrix is None:matrix=om.MFnMeshData(data).matrix
         if not matrix.isEquivalent(om.MMatrix(),1e-12):
             # worldMesh carries its transform in mesh-data metadata. Bake a
             # private copy for correct world-distance queries under scale.
@@ -46,19 +47,30 @@ class Surface:
         if normal.length()<.5:raise ValueError('Floater: у поверхности некорректные нормали.')
         return base,normal,face
     def closest(self,point):return self.detail(point)[:2]
-    def triangles(self):
-        if hasattr(self,'triangle_cache'):return self.triangle_cache
-        points=self.fn.getPoints();counts,vertices=self.fn.getTriangles();triangles={};edges={};index=0
-        for face,count in enumerate(counts):
+    def load_faces(self,faces):
+        for face in faces:
+            if face in self.loaded_faces:continue
+            self.loaded_faces.add(face)
+            self.face_iterator.setIndex(face)
+            points,vertices=self.face_iterator.getTriangles()
+            count=len(vertices)//3
             for triangle in range(count):
-                ids=vertices[index:index+3];index+=3;p,q,r=[om.MPoint(points[v]) for v in ids]
+                index=triangle*3
+                ids=vertices[index:index+3]
+                p,q,r=[om.MPoint(points[index+i]) for i in range(3)]
                 u=q-p;v=r-p;uu=u*u;uv=u*v;vv=v*v;den=uu*vv-uv*uv
                 if den<=max(uu*vv*1e-14,1e-30):continue
                 key=face,triangle
-                triangles[key]=(ids,p,u,v,uu,uv,vv,den,(u^v).normal())
-                for a,b in ((0,1),(1,2),(2,0)):edges.setdefault(tuple(sorted((ids[a],ids[b]))),[]).append(key)
-        self.triangle_cache=triangles,edges
-        return self.triangle_cache
+                self.triangle_cache[key]=(ids,p,u,v,uu,uv,vv,den,(u^v).normal())
+                for a,b in ((0,1),(1,2),(2,0)):
+                    self.edge_triangles.setdefault(tuple(sorted((ids[a],ids[b]))),[]).append(key)
+
+    def incident(self,edge):
+        if edge[0] not in self.loaded_vertices:
+            self.vertex_iterator.setIndex(edge[0])
+            self.load_faces(self.vertex_iterator.getConnectedFaces())
+            self.loaded_vertices.add(edge[0])
+        return self.edge_triangles[edge]
     @staticmethod
     def barycentric(point,triangle):
         _,p,u,v,uu,uv,vv,den,_=triangle;w=point-p;wu=w*u;wv=w*v
@@ -71,7 +83,16 @@ class Surface:
         never to choose a different surface sheet or shear the quad rows.
         Internal triangulation of a flat polygon does not add profile loops.
         """
-        triangles,edges=self.triangles();hit=self.tree.getClosestPoint(point)
+        if not hasattr(self,'triangle_cache'):
+            self.triangle_cache={}
+            self.edge_triangles={}
+            self.loaded_faces=set()
+            self.loaded_vertices=set()
+            self.vertex_iterator=om.MItMeshVertex(self.data)
+            self.face_iterator=om.MItMeshPolygon(self.data)
+        hit=self.tree.getClosestPoint(point)
+        self.load_faces([hit.face])
+        triangles=self.triangle_cache
         key=hit.face,hit.triangle;base=om.MPoint(hit.point)
         # MPointOnMesh.point is single precision. Reconstruct the hit from
         # its triangle weights before testing incidence on narrow triangles.
@@ -89,7 +110,7 @@ class Surface:
             for i,w in enumerate(weights):
                 if abs(w)>1e-5:continue
                 edge=tuple(sorted(ids[j] for j in range(3) if j!=i))
-                for neighbor in edges[edge]:
+                for neighbor in self.incident(edge):
                     if neighbor not in candidates:candidates.add(neighbor);pending.append(neighbor)
         options=[]
         for candidate in sorted(candidates):
@@ -124,7 +145,7 @@ class Surface:
                 base=base+tangent*remaining;result.append((length,base,self.closest(base)[1]));return result
             base=base+tangent*step;travel+=step
             edge=tuple(sorted(ids[j] for j in range(3) if j!=opposite))
-            neighbors=[k for k in edges[edge] if k!=key]
+            neighbors=[k for k in self.incident(edge) if k!=key]
             if len(neighbors)!=1:raise OffsetError('Floater: юбка выходит за границу опорной поверхности.')
             neighbor=neighbors[0];next_triangle=triangles[neighbor]
             tangent=tangent.rotateBy(triangle[-1].rotateTo(next_triangle[-1])).normal()
@@ -236,7 +257,7 @@ def _simple(points,closed,epsilon):
     return True
 
 
-def _surface_grid(rows,laterals,traces,bends,anchors,limits,surface,width,height,epsilon,reverse):
+def _surface_grid(rows,laterals,traces,bends,anchors,limits,surface,width,height,epsilon,reverse,lift,knots):
     half=width*.5;outer=anchors[-1]
     profiles=[]
     for negative,positive in limits:
@@ -273,8 +294,6 @@ def _surface_grid(rows,laterals,traces,bends,anchors,limits,surface,width,height
                 section.insert(i+1,(section[i]+section[i+1])*.5)
             distances.extend(section[1:])
 
-    clearance=max(width*1e-5,1e-7)
-    direction=-1 if reverse else 1
     vertices=[];normals=[]
     for row,lateral,trace,distances,profile in zip(rows,laterals,traces,row_distances,profiles):
         segment=0
@@ -289,17 +308,280 @@ def _surface_grid(rows,laterals,traces,bends,anchors,limits,surface,width,height
             base=p+(q-p)*t
             n=surface.closest(base)[1]
             if n*row[1]<.1:raise OffsetError('Floater: ширина или юбка переходит на другую сторону меша.')
-            h=height*.5*(1-math.cos(math.tau*distance/width)) if magnitude<half else height
-            slope=height*math.pi/width*math.sin(math.tau*distance/width) if magnitude<half else 0.
+            h,slope=relief(distance,width,height,reverse,lift,knots)
             side=(lateral-n*(lateral*n)).normal()
-            vertices.append(base+n*((h+clearance)*direction))
-            normals.append((n*direction-side*(slope/(lateral.length()*lip_scale))).normal())
+            if magnitude>=half:base,n=surface.closest(base)
+            vertices.append(base+n*h)
+            normals.append((n-side*(slope/(lateral.length()*lip_scale))).normal())
     return vertices,normals,row_distances
 
 
-def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False):
+class _Network(list):
+    """Unique guide points and their undirected edge graph."""
+
+
+def spline_networks(samples,surface):
+    """Split projected spans at shared T/X nodes, including self crossings."""
+    from collections import defaultdict
+    points=[];segments=[];owners=[]
+    for owner,(path,closed) in enumerate(samples):
+        start=len(points)
+        points.extend(surface.closest(p)[0] for p in path)
+        owners.extend([owner]*len(path))
+        segments.extend((i,i+1) for i in range(start,len(points)-1))
+        if closed:segments.append((len(points)-1,start))
+    span=max(max(p[k] for p in points)-min(p[k] for p in points) for k in range(3))
+    eps=max(span*1e-6,1e-7)
+    parent=list(range(len(points)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    cuts=[[(0.,a),(1.,b)] for a,b in segments]
+    def split(i,t,hit):
+        a,b=segments[i]
+        for f,v in cuts[i]:
+            if abs(t-f)*(points[b]-points[a]).length()<=eps:return v
+        v=len(points)
+        points.append(hit);owners.append(owners[a]);parent.append(v)
+        cuts[i].append((t,v))
+        return v
+    # Sweep along the longest axis. Only test overlapping bounding boxes.
+    axis=max(range(3),key=lambda k:max(p[k] for p in points)-min(p[k] for p in points))
+    boxes=[]
+    for i,(a,b) in enumerate(segments):
+        pad=max(eps,.01*(points[b]-points[a]).length())
+        lo=[min(points[a][k],points[b][k])-pad for k in range(3)]
+        hi=[max(points[a][k],points[b][k])+pad for k in range(3)]
+        boxes.append((lo[axis],i,lo,hi))
+    active=[];joined=set()
+    for low,i,lo,hi in sorted(boxes):
+        a,b=segments[i];p=points[a];u=points[b]-p
+        active=[item for item in active if item[2][axis]>=low]
+        for j,l,h in active:
+            c,d=segments[j]
+            if a in (c,d) or b in (c,d) or any(lo[k]>h[k] or hi[k]<l[k] for k in range(3)):continue
+            q=points[c];v=points[d]-q
+            n=u^v;den=n*n
+            if den<=1e-6*(u*u)*(v*v):continue
+            s=(((q-p)^v)*n)/den;t=(((q-p)^u)*n)/den
+            if not (-1e-6<=s<=1.000001 and -1e-6<=t<=1.000001):continue
+            x=p+u*s;y=q+v*t
+            if (x-y).length()>max(eps,.01*min(u.length(),v.length())):continue
+            px,nx=surface.closest(x);py,ny=surface.closest(y)
+            if nx*ny<.8 or (px-py).length()>max(eps,.001*min(u.length(),v.length())):continue
+            hit=px+(py-px)*.5
+            left=root(split(i,s,hit));right=root(split(j,t,hit))
+            parent[right]=left
+            joined.update((owners[a],owners[c]))
+        active.append((i,lo,hi))
+    links=defaultdict(set);sources=defaultdict(set)
+    for cut in cuts:
+        ids=[root(v) for _,v in sorted(cut)]
+        for v in ids:sources[v].add(owners[cut[0][1]])
+        for a,b in zip(ids,ids[1:]):
+            if a!=b:links[a].add(b);links[b].add(a)
+    # Leave room for the miter and support rows when a sampled curve point
+    # happens to land just beside a crossing. Keep corners and other joins.
+    for hub in list(links):
+        if hub not in links or len(links[hub])<3:continue
+        for mid in list(links[hub]):
+            while len(links[mid])==2:
+                nxt=next(iter(links[mid]-{hub}))
+                if nxt in links[hub]:break
+                u=points[mid]-points[hub];v=points[nxt]-points[mid]
+                if u.length()>=span*.04 or u.normal()*v.normal()<.98:break
+                if len(links[nxt])!=2:break
+                links[hub].remove(mid);links[nxt].remove(mid)
+                links[hub].add(nxt);links[nxt].add(hub)
+                del links[mid]
+                mid=nxt
+    seen=set()
+    for first in range(len(points)):
+        if first in seen or owners[first] not in joined or first not in links:continue
+        todo=[first];group=set();ids={}
+        while todo:
+            i=todo.pop()
+            if i in seen:continue
+            seen.add(i);group.update(sources[i]);ids[i]=len(ids)
+            todo.extend(sorted(links[i]-seen))
+        if max(len(links[i]) for i in ids)>4:raise ValueError('Floater: максимум четыре ветви в одном стыке.')
+        network=_Network(points[i] for i in ids)
+        network.edges={(ids[i],ids[j]) for i in ids for j in links[i] if ids[i]<ids[j]}
+        yield sorted(group),network
+
+
+def network_samples(curve,matrix,walk):
+    ids=[int(i) for i in walk.split()]
+    cvs=curve.cvPositions()
+    if len(cvs)!=len(ids) or curve.degree!=1:
+        raise ValueError('Floater: изменилась структура направляющей. Выберите рёбра заново.')
+    points=_Network()
+    indices={}
+    points.edges=set()
+    for i,(key,cv) in enumerate(zip(ids,cvs)):
+        if key not in indices:
+            indices[key]=len(points)
+            points.append(om.MPoint(cv)*matrix)
+        if i:
+            points.edges.add(tuple(sorted((indices[ids[i-1]],indices[key]))))
+    return points,False
+
+
+def _network_profile(points,width,height,skirt,surface,reverse,lift,knots,supports):
+    # One radial strip per angular sector, shared by its two incident edges.
+    centers=[surface.closest(p) for p in points]
+    neighbors=[[] for p in points]
+    for a,b in points.edges:
+        neighbors[a].append(b)
+        neighbors[b].append(a)
+    distances=profile_distances(width,knots)
+    if skirt>1e-8:
+        distances.extend([width*.5+skirt_support(width,skirt),width*.5+skirt])
+    vertices=[];normals=[];faces=[];uvs=[];uv_ids=[]
+    rows={}
+    tips=[]
+    bases=[]
+    for i,(p,n) in enumerate(centers):
+        def tangent(j):
+            d=centers[j][0]-p
+            t=(d-n*(d*n)).normal()
+            if t.length()<.5:raise ValueError('Floater: совпадают точки проекции.')
+            return t
+        def add(offset,r):
+            base,normal=surface.closest(p+offset*r)
+            if supports:bases.append(base)
+            if normal*n<.1:raise OffsetError('Floater: стык выходит за поверхность.')
+            h,slope=relief(r,width,height,reverse,lift,knots)
+            vertices.append(base+normal*h)
+            normals.append((normal-offset.normal()*slope).normal())
+            return len(vertices)-1
+        center=add(om.MVector(),0.)
+        ref=tangent(neighbors[i][0])
+        def angle(j):
+            t=tangent(j)
+            return math.atan2((ref^t)*n,ref*t)%math.tau
+        order=sorted(neighbors[i],key=angle)
+        strips=[]
+        for k,j in enumerate(order):
+            t=tangent(j)
+            offset=n^t
+            if len(order)>1:
+                gap=(angle(order[(k+1)%len(order)])-angle(j))%math.tau
+                if min(gap,math.tau-gap)<.15:
+                    raise ValueError('Floater: слишком острый угол между ветвями.')
+                offset+=t*(1/math.tan(gap*.5))
+            strips.append([add(offset,r) for r in distances])
+        for k,j in enumerate(order):
+            right=strips[k-1] if len(order)>1 else [add(tangent(j)^n,r) for r in distances]
+            rows[i,j]=right[::-1]+[center]+strips[k]
+            if len(order)==1:tips.append((rows[i,j],p,n,n^tangent(j),[-r for r in reversed(distances)]+[0.]+distances))
+    # Give each span its own UV island. Geometry is welded at every junction.
+    grid=math.ceil(math.sqrt(len(points.edges)))
+    for index,(a,b) in enumerate(sorted(points.edges)):
+        left,right=rows[a,b],rows[b,a][::-1]
+        size=len(left)
+        span=[(0.,left)]
+        at_a=supports and len(neighbors[a])>=3
+        at_b=supports and len(neighbors[b])>=3
+        if at_a or at_b:
+            # Travel equal distances along each rail to preserve the V at the join.
+            rails=[bases[v]-bases[u] for u,v in zip(left,right)]
+            lengths=[rail.length() for rail in rails]
+            step=min(.7*distances[-1],min(lengths)/(1+2*(at_a+at_b)))
+            if step<=1e-10:raise OffsetError('Floater: слишком короткая ветвь у стыка.')
+            radii=distances[::-1]+[0.]+distances
+            for end in (0,1):
+                if not (at_b if end else at_a):continue
+                for k in ((2,1) if end else (1,2)):
+                    row=[]
+                    for j,(u,v) in enumerate(zip(left,right)):
+                        t=k*step/lengths[j]
+                        if end:t=1.-t
+                        base,n=surface.closest(bases[u]+rails[j]*t)
+                        h,slope=relief(radii[j],width,height,reverse,lift,knots)
+                        lateral=(n^rails[j]).normal()
+                        if j<size//2:lateral=-lateral
+                        row.append(len(vertices))
+                        vertices.append(base+n*h)
+                        normals.append((n-lateral*slope).normal())
+                    y=k*step/lengths[size//2]
+                    span.append((1.-y if end else y,row))
+        span.append((1.,right))
+        for i,(fraction,row) in enumerate(span):
+            y=.02+.96*fraction
+            start=len(uvs)-size
+            for j in range(size):
+                uvs.append(((index%grid+.02+.96*j/(size-1))/grid,(index//grid+y)/grid))
+            if not i:continue
+            prev=span[i-1][1]
+            for j in range(size-1):
+                face=[prev[j],row[j],row[j+1],prev[j+1]]
+                p,q,r,s=[vertices[v] for v in face]
+                normal=centers[a][1]+centers[b][1]
+                if min(((q-p)^(r-p))*normal,((r-p)^(s-p))*normal)<=0:
+                    raise OffsetError('Floater: уменьшите ширину или юбку у стыка.')
+                u=start+j
+                faces.append(face)
+                uv_ids.extend([u,u+size,u+size+1,u+1])
+    return finish_tips((vertices,faces,normals,uvs,uv_ids),tips,width,height,skirt,reverse,surface,lift,knots)
+
+
+def _clearance(plan,surface,width,lift):
+    """Compensate chord sag along the support normals, never shading normals."""
+    vertices,faces=plan[:2]
+    closest=surface.tree.getClosestPoint
+    directions=[]
+    worst=0.
+    for p in vertices:
+        hit=closest(p)
+        n=surface.normal(hit.face,hit.triangle,*hit.barycentricCoords)
+        directions.append(n)
+        worst=max(worst,(om.MPoint(hit.point)-p)*om.MVector(hit.normal))
+    # Check shared edges once and both potential triangulations of each quad.
+    edges=set()
+    for a,b,c,d in faces:
+        p=vertices[a]
+        center=p+((vertices[b]-p)+(vertices[c]-p)+(vertices[d]-p))*.25
+        hit=closest(center)
+        worst=max(worst,(om.MPoint(hit.point)-center)*om.MVector(hit.normal))
+        for i,j in ((a,b),(b,c),(c,d),(d,a),(a,c),(b,d)):
+            edges.add((i,j) if i<j else (j,i))
+    for i,j in edges:
+        p=vertices[i];delta=vertices[j]-p
+        mid=p+delta*.5
+        hit=closest(mid)
+        sag=(om.MPoint(hit.point)-mid)*om.MVector(hit.normal)
+        worst=max(worst,sag)
+        if sag>width*.001 or directions[i]*directions[j]<.999:
+            for t in (.25,.75):
+                x=p+delta*t
+                hit=closest(x)
+                worst=max(worst,(om.MPoint(hit.point)-x)*om.MVector(hit.normal))
+    # Reserve a small margin between probes and for floating point error.
+    extra=worst*1.08+width*.001 if worst>width*1e-5 else 0.
+    # On a faceted support the lift direction can differ from the face normal.
+    # Keep manual offset adjustments additive on planar regions.
+    if extra or lift:
+        alignment=min((directions[i]*directions[j] for i,j in edges),default=1.)
+        if alignment<.99:
+            extra+=(extra+lift)*min(.25,1.-alignment)
+    for i,n in enumerate(directions):
+        vertices[i]=vertices[i]+n*(extra+lift)
+    return plan
+
+
+def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False,lift=0.,knots=DEFAULT_PROFILE,supports=False):
+    plan=_build(points,closed,width,height,skirt,surface,_fallback,reverse,0.,knots,supports)
+    return _clearance(plan,surface,width,lift)
+
+
+def _build(points,closed,width,height,skirt,surface,_fallback,reverse,lift,knots,supports=False):
     if not all(math.isfinite(v) for v in (width,height,skirt)) or width<=0 or min(height,skirt)<0:
         raise ValueError('Floater: неверные размеры.')
+    if isinstance(points,_Network):
+        return _network_profile(points,width,height,skirt,surface,reverse,lift,knots,supports)
     # A closed outline taken from a cap is a profile, rather than an interior
     # surface trace. Continue its cap/skirt outward instead of unfolding the
     # outer half down the wall at an ambiguous hard corner. Keep the original
@@ -321,7 +603,7 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
                 if any((candidate[i]-p).length()>tolerance for i,p in zip(matched,points)):continue
                 steps={(b-a)%len(candidate) for a,b in zip(matched,matched[1:]+matched[:1])}
                 if steps not in ({1},{len(candidate)-1}):continue
-                return cap_profile(points,closed,width,height,skirt,surface.fn.getPolygonNormal(face)*(-1 if reverse else 1))
+                return cap_profile(points,closed,width,height,skirt,surface.fn.getPolygonNormal(face),reverse=reverse,lift=lift,knots=knots)
     span=max(max(p[k] for p in points)-min(p[k] for p in points) for k in range(3));epsilon=max(span*1e-8,1e-8)
     rows=[];projected=[surface.detail(p) for p in points]
     # Source stations define the outline. Insert support stations only when
@@ -365,7 +647,8 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
         lateral=(normal^tangent.normal())/den
         laterals.append(lateral)
     half=width*.5
-    anchors=[-half,-width*.25,0.,width*.25,half]
+    radii=profile_distances(width,knots)
+    anchors=[-r for r in reversed(radii)]+[0.]+radii
     if skirt>epsilon:
         support=skirt_support(width,skirt)
         anchors=[-half-skirt,-half-support]+anchors+[half+support,half+skirt]
@@ -387,7 +670,7 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
     limits=[[outer,outer] for _ in rows]
     for _ in range(13):
         vertices,normals,row_distances=_surface_grid(
-            rows,laterals,traces,bends,anchors,limits,surface,width,height,epsilon,reverse)
+            rows,laterals,traces,bends,anchors,limits,surface,width,height,epsilon,reverse,lift,knots)
         columns=len(row_distances[0])
         center=row_distances[0].index(0.)
         repairs={}
@@ -395,7 +678,6 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
             nxt=(i+1)%count
             for j in range(columns-1):
                 ids=[i*columns+j,nxt*columns+j,nxt*columns+j+1,i*columns+j+1]
-                if reverse:ids.reverse()
                 p,q,r,s=[vertices[k] for k in ids]
                 a=(q-p)^(r-p);b=(r-p)^(s-p)
                 n=sum((normals[k] for k in ids),om.MVector())
@@ -417,12 +699,12 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
             else:
                 limits[row][side]=min(half,limit)*.85
     else:
-        if not _fallback:return build(points,closed,width,height,skirt,surface,True,reverse=reverse)
+        if not _fallback:return _build(points,closed,width,height,skirt,surface,True,reverse=reverse,lift=lift,knots=knots)
         raise OffsetError('Floater: ширина или юбка складывает квады на этом изгибе.')
     for j in (0,columns-1):
         ring=[vertices[i*columns+j] for i in range(count)]
         if not _simple(ring,closed,epsilon):
-            if not _fallback:return build(points,closed,width,height,skirt,surface,True,reverse=reverse)
+            if not _fallback:return _build(points,closed,width,height,skirt,surface,True,reverse=reverse,lift=lift,knots=knots)
             raise OffsetError('Floater: юбка пересекает сама себя.')
     lengths=[0.]
     for i in range(count-1):lengths.append(lengths[-1]+(rows[i+1][0]-rows[i][0]).length())
@@ -435,6 +717,11 @@ def build(points,closed,width,height,skirt,surface,_fallback=False,reverse=False
         for j in range(columns-1):
             face=[i*columns+j,nxt*columns+j,nxt*columns+j+1,i*columns+j+1]
             uv=[i*columns+j,(i+1)*columns+j,(i+1)*columns+j+1,i*columns+j+1]
-            faces.append(face[::-1] if reverse else face)
-            uv_ids.extend(uv[::-1] if reverse else uv)
-    return vertices,faces,normals,uvs,uv_ids
+            faces.append(face)
+            uv_ids.extend(uv)
+    tips=[]
+    if not closed:
+        for i,sign in ((0,1),(count-1,-1)):
+            row=list(range(i*columns,(i+1)*columns))[::sign]
+            tips.append((row,rows[i][0],rows[i][1],laterals[i]*sign,[sign*d for d in row_distances[i][::sign]]))
+    return finish_tips((vertices,faces,normals,uvs,uv_ids),tips,width,height,skirt,reverse,surface,lift,knots)

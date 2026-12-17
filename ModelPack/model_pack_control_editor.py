@@ -724,7 +724,8 @@ class Editor(QtWidgets.QWidget):
                 point += om.MVector(*mesh_offsets[vertex])
             points.append(tuple(point * inverse)[:3])
         cvs, knots, degree = fit_curve(points, count, periodic, linear=curve.degree == 1)
-        cmds.curve(shape.rsplit('|', 1)[0], replace=True, point=cvs, knot=knots,
+        from recurve_controls import command_cvs
+        cmds.curve(shape.rsplit('|', 1)[0], replace=True, point=command_cvs(cvs), knot=knots,
                    degree=degree, periodic=periodic)
         # Keep the existing deformation in delta mode when the guide changes shape.
         fitted = om.MFnNurbsCurve(om.MSelectionList().add(shape).getDagPath(0))
@@ -849,6 +850,7 @@ class Editor(QtWidgets.QWidget):
                 self.remember_mesh_state(path)
                 for chain in chains:
                     session = self.engine.Session(path.fullPathName(), chain, self.view)
+                    session.cable_mode = len(chains)==1 and not self.curves.count()
                     try:
                         session.create_controls(2 if linear else 3, linear=linear)
                         transform = session.controls.paths()[0].fullPathName().rsplit('|', 1)[0]

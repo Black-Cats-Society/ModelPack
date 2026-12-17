@@ -188,3 +188,211 @@ def profile_meshes(points, faces, hard_edges, diagonal):
                                  column_tolerance * scale)
         if len(columns) >= 4 and len(rows) * len(columns) < rings.size:
             yield _build(ring_points, around, along, rows, columns)
+
+def _bands(faces):
+    # A strip of quads connects two rings. Group adjacent strips by shared rim.
+    opposite = defaultdict(set)
+    along = defaultdict(set)
+    for face in faces:
+        if len(face) == 4:
+            for i, a in enumerate(face):
+                b, c, d = face[i - 3], face[i - 2], face[i - 1]
+                e = tuple(sorted((a, b)))
+                opposite[e].add(tuple(sorted((c, d))))
+                along[a, b].add((d, c))
+    seen = set()
+    for start in opposite:
+        if start in seen:
+            continue
+        a, b = start
+        if len(opposite[start]) != 2:
+            continue
+        row, other = [], []
+        while (a, b) in along and len(along[a, b]) == 1:
+            edge = tuple(sorted((a, b)))
+            if edge in seen:
+                break
+            seen.add(edge)
+            row.append(a)
+            other.append(b)
+            d, c = next(iter(along[a, b]))
+            a, b = d, c
+        if (a, b) == start and len(row) >= 5 and len(set(row + other)) == len(row) * 2:
+            yield row, other
+
+
+def _runs(faces):
+    neighbors = defaultdict(list)
+    for row, other in _bands(faces):
+        for a, b in ((row, other), (other, row)):
+            neighbors[frozenset(a)].append(dict(zip(a, b)))
+    seen = set()
+    for start, links in neighbors.items():
+        if start in seen or len(links) != 1:
+            continue
+        row = list(links[0])
+        grid = [row]
+        used = set(row)
+        rim = start
+        while rim not in seen:
+            seen.add(rim)
+            options = [
+                link for link in neighbors[rim] if used.isdisjoint(link.values())
+            ]
+            if len(options) != 1:
+                break
+            row = [options[0][i] for i in row]
+            grid.append(row)
+            used.update(row)
+            rim = frozenset(row)
+        yield np.array(grid)
+
+
+def _turns(p):
+    u = p - np.roll(p, 1, axis=1)
+    u /= np.maximum(np.linalg.norm(u, axis=2, keepdims=True), 1e-20)
+    cos = (u * np.roll(u, -1, axis=1)).sum(axis=2)
+    return np.median(np.degrees(np.arccos(np.clip(cos, -1, 1))), axis=0)
+
+
+def _simplify_arc(p, indices, tolerance):
+    # Split the chord at its worst sample across all sections together.
+    keep = {0, len(indices) - 1}
+    stack = [(0, len(indices) - 1)]
+    while stack:
+        a, b = stack.pop()
+        if b <= a + 1:
+            continue
+        chord = p[:, indices[b]] - p[:, indices[a]]
+        offset = p[:, indices[a + 1 : b]] - p[:, indices[a], None]
+        t = (offset * chord[:, None]).sum(2) / np.maximum(
+            (chord**2).sum(1)[:, None], 1e-30
+        )
+        err = np.linalg.norm(
+            offset - np.clip(t, 0, 1)[:, :, None] * chord[:, None], axis=2
+        ).max(0)
+        if err.max() > tolerance:
+            mid = a + 1 + int(err.argmax())
+            keep.add(mid)
+            stack.extend([(a, mid), (mid, b)])
+    return [indices[i] for i in sorted(keep)]
+
+
+def swept_channel(points, faces, locked, strictness):
+    """Match the inner and outer bends of a constant section with two flat ends."""
+    grid = max(_runs(faces), key=lambda x: x.size, default=None)
+    if grid is None or len(grid) < 3 or grid.size < 0.8 * len(points):
+        return None
+    p = points[grid]
+    width = np.linalg.norm(np.ptp(p, axis=1), axis=1).min()
+    if width <= 0:
+        return None
+    lengths = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2)
+    if np.ptp(lengths, axis=0).max() > 0.015 * width:
+        return None
+    ends = []
+    for rim in (p[0], p[-1]):
+        normal = np.linalg.svd(rim - rim.mean(0), full_matrices=False)[2][-1]
+        plane = set(np.flatnonzero(abs((points - rim.mean(0)) @ normal) < width * 1e-4))
+        ends.append(plane)
+    if not all(set(row) <= plane for row, plane in zip((grid[0], grid[-1]), ends)):
+        return None
+    caps = [f for f in faces if any(set(f) <= plane for plane in ends)]
+    if not caps or len(faces) - len(caps) != (len(grid) - 1) * grid.shape[1]:
+        return None
+
+    turn = _turns(p)
+    sharp = set(np.flatnonzero(turn > 60))
+    if len(sharp) != 4:
+        return None
+    tol = width * np.interp(strictness, [1, 5, 10], [0.0058, 0.0052, 0.001])
+    # Group tangent-to-tangent arcs. The two short end walls are bounded
+    # by consecutive isolated corners in the cyclic list of features.
+    groups = []
+    n = len(turn)
+    start = min(sharp)
+    for k in range(n):
+        i = (start + k) % n
+        if turn[i] < 2:
+            continue
+        if i in sharp or (i - 1) % n in sharp or turn[i - 1] < 2:
+            groups.append([])
+        groups[-1].append(i)
+    bridges = [
+        i for i, g in enumerate(groups) if g[0] in sharp and groups[i - 1][0] in sharp
+    ]
+    if (
+        len(bridges) != 2
+        or bridges[1] - bridges[0] != len(groups) // 2
+        or len(groups) % 2
+    ):
+        return None
+    groups = groups[bridges[0] :] + groups[: bridges[0]]
+    half = len(groups) // 2
+    cap = []
+    cols = []
+    for a, b in zip(groups[:half], reversed(groups[half:])):
+        left = _simplify_arc(p, a, tol)
+        right = _simplify_arc(p, b[::-1], tol)
+        if cols:
+            cap.append([prev_l, left[0], right[0], prev_r])
+        prev_l, prev_r = left[-1], right[-1]
+        cols.extend(left + right)
+        count = min(len(left), len(right)) - 1
+        if count == 0 and len(left) != len(right):
+            return None
+        for j in range(count):
+
+            def span(chain):
+                step = (len(chain) - 1) / count
+                return chain[round(j * step) : round((j + 1) * step) + 1]
+
+            cap.append(span(left) + span(right)[::-1])
+    cols.sort()
+    longitudinal = _turns(p.swapaxes(0, 1))
+    rows = [0, *np.flatnonzero(longitudinal[1:-1] > 2) + 1, len(grid) - 1]
+    # Allow resampling of small fillets, but protect steep hard edges.
+    for r, row in enumerate(grid):
+        for i, v in enumerate(row):
+            if (
+                r not in rows
+                and longitudinal[r] > 0.1
+                and _edge(v, row[i - 1]) in locked
+            ):
+                return None
+            if (
+                r
+                and i not in cols
+                and turn[i] > 30
+                and _edge(v, grid[r - 1, i]) in locked
+            ):
+                return None
+    if len(rows) * len(cols) >= len(points):
+        return None
+    # Follow the source winding even if the band traversal started backwards.
+    directed = {
+        (f[i - 1], f[i], f[(i + 1) % 4]) for f in faces if len(f) == 4 for i in range(4)
+    }
+    reverse = (grid[0, 0], grid[1, 0], grid[1, 1]) not in directed
+    result = []
+    hard = set()
+    for r, s in zip(rows, rows[1:]):
+        for i, j in zip(cols, cols[1:] + cols[:1]):
+            result.append([grid[r, i], grid[s, i], grid[s, j], grid[r, j]])
+            if any(_edge(grid[k, i], grid[k + 1, i]) in locked for k in range(r, s)):
+                hard.add(_edge(grid[r, i], grid[s, i]))
+    for end in (0, -1):
+        for i, j in zip(cols, cols[1:] + cols[:1]):
+            if any(
+                _edge(grid[end, k % n], grid[end, (k + 1) % n]) in locked
+                for k in range(i, j if j > i else j + n)
+            ):
+                hard.add(_edge(grid[end, i], grid[end, j]))
+        normals = []
+        for face in cap:
+            q = p[end, face] - p[end, face[0]]
+            normals.append(np.cross(q, np.roll(q, -1, axis=0)).sum(0))
+            result.append(list(grid[end, face][:: 1 if end == 0 else -1]))
+        if np.min(np.array(normals) @ normals[0]) <= 0:
+            return None
+    return [list(map(int, f[::-1] if reverse else f)) for f in result], hard, tol

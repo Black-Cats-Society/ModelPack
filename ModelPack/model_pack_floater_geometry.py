@@ -134,7 +134,118 @@ def sample(curve,matrix,width):
     return compact,closed
 
 
-def build(points,closed,width,height,skirt,hint=(0,1,0)):
+DEFAULT_PROFILE = ((0.,1.),(.34,1.),(1.,0.))
+
+
+class Profile(list):
+    def __init__(self, knots, steps=1):
+        super().__init__(knots)
+        self.steps=max(1,min(6,int(steps)))
+
+
+def decode_profile(text):
+    import json
+    value=json.loads(text) if text else None
+    if isinstance(value,dict):
+        return Profile(value['knots'],value.get('steps',1))
+    return Profile(value or DEFAULT_PROFILE)
+
+
+def profile_value(x, knots):
+    """Cubic Hermite interpolation with monotone slopes and a flat crown."""
+    def slope(i):
+        if not i:return 0.
+        a,b=knots[i-1],knots[i]
+        u=(b[1]-a[1])/max(b[0]-a[0],1e-8)
+        if i==len(knots)-1:return u
+        c=knots[i+1]
+        v=(c[1]-b[1])/max(c[0]-b[0],1e-8)
+        return 2*u*v/(u+v) if u*v>0 else 0.
+    for i,((a,u),(b,v)) in enumerate(zip(knots,knots[1:])):
+        if x<=b:
+            t=max(0.,(x-a)/max(b-a,1e-8))
+            return u+(v-u)*t*t*(3-2*t)+(b-a)*t*(1-t)*((1-t)*slope(i)-t*slope(i+1))
+    return 0.
+
+
+def profile_distances(width,knots):
+    count=getattr(knots,'steps',1)
+    return [width*.5*(b if i==count else a+(b-a)*i/count)
+            for (a,_),(b,_) in zip(knots,knots[1:]) for i in range(1,count+1)]
+
+
+def relief(d,width,height,reverse,lift,knots):
+    x=abs(d)*2/width
+    if not reverse:lift+=height
+    if x>=1:return lift,0.
+    amplitude=height if reverse else -height
+    derivative=(profile_value(min(1.,x+.0001),knots)-profile_value(max(0.,x-.0001),knots))/.0002
+    # Locked normals need the actual adjacent slopes on a sparse cage.
+    # Hermite tangents alone can shade a whole trapezoid as a flat plane.
+    if getattr(knots,'steps',1)==1:
+        for i in range(1,len(knots)-1):
+            if abs(x-knots[i][0])<1e-8:
+                a,u=knots[i-1]
+                b,v=knots[i+1]
+                derivative=(v-u)/max(b-a,1e-8)
+                break
+    return lift+amplitude*profile_value(x,knots),amplitude*derivative*(2/width if d>0 else -2/width) if d else 0.
+
+
+def read_profile(node,data):
+    attr=om.MFnDependencyNode(node).attribute('profileCurve')
+    return decode_profile(data.inputValue(attr).asString())
+
+
+def finish_tips(plan,tips,width,height,skirt,reverse,surface=None,lift=0.,knots=DEFAULT_PROFILE):
+    """Chamfer the relief into a rectangular skirt, sharing the end row."""
+    vertices,faces,normals,uvs,uv_ids=plan
+    if not tips:return plan
+    # Reserve separate UV islands for the tips.
+    uvs[:]=[(u,v*.8) for u,v in uvs]
+    half=width*.5
+    steps=profile_distances(width,knots)
+    if skirt>1e-8:steps.extend([half+skirt_support(width,skirt),half+skirt])
+    for index,(row,origin,n,lateral,offsets) in enumerate(tips):
+        side=lateral.normal()
+        outward=(n^side).normal()
+        start=len(uvs)
+        for k,d in enumerate([0.]+steps):
+            for j in range(len(row)):
+                uvs.append(((index+j/(len(row)-1))/len(tips),.81+.19*d/steps[-1]))
+            if not k:continue
+            nxt=[]
+            for x in offsets:
+                bevel=max(0.,min(1.,(abs(x)/half-.34)/.66))
+                advance=d*(1.-.4*bevel) if d<=half else d
+                base=origin+side*x+outward*advance
+                normal=n
+                if surface:
+                    projected,local=surface.closest(base)
+                    # At an open border avoid collapsing the extension onto one edge.
+                    if local*n>.5 and abs((projected-base)*outward)<d*.5:
+                        base,normal=projected,local
+                r=max(abs(x),d)
+                h,slope=relief(r,width,height,reverse,lift,knots)
+                radial=(side*x+outward*d).normal() if abs(x)==d else (
+                    outward if d>abs(x) else side*math.copysign(1.,x))
+                radial=(radial-normal*(normal*radial)).normal()
+                nxt.append(len(vertices))
+                vertices.append(base+normal*h)
+                normals.append((normal-radial*slope).normal())
+            for j in range(len(row)-1):
+                face=[row[j],row[j+1],nxt[j+1],nxt[j]]
+                a,b,c,e=[vertices[v] for v in face]
+                if min(((b-a)^(c-a))*n,((c-a)^(e-a))*n)<=0:
+                    raise OffsetError('Floater: уменьшите ширину или юбку на конце линии.')
+                faces.append(face)
+                u=start+(k-1)*len(row)+j
+                uv_ids.extend([u,u+1,u+1+len(row),u+len(row)])
+            row=nxt
+    return plan
+
+
+def build(points,closed,width,height,skirt,hint=(0,1,0),reverse=False,lift=0.,knots=DEFAULT_PROFILE):
     if any(not math.isfinite(v) for v in (width,height,skirt)) or width<=0 or height<0 or skirt<0:
         raise ValueError('Floater: Opening Width должен быть больше нуля; Height и Skirt — неотрицательные.')
     origin,u,v,normal,scale=frame(points,hint,strict=False);epsilon=max(scale*1e-9,1e-9)
@@ -158,11 +269,12 @@ def build(points,closed,width,height,skirt,hint=(0,1,0)):
         if den<1e-5:raise ValueError('Floater: слишком резкий разворот кривой.')
         offsets.append(((-a[1]-b[1])/den,(a[0]+b[0])/den))
     half=width*.5
-    profile=[(-half,height,0.),(-width*.25,height*.5,-height*math.pi/width),(0.,0.,0.),
-             (width*.25,height*.5,height*math.pi/width),(half,height,0.)]
+    radii=profile_distances(width,knots)
+    profile=[(d,*relief(d,width,height,reverse,lift,knots)) for d in [-r for r in reversed(radii)]+[0.]+radii]
     if skirt>epsilon:
         support=skirt_support(width,skirt)
-        profile=[(-half-skirt,height,0.),(-half-support,height,0.)]+profile+[(half+support,height,0.),(half+skirt,height,0.)]
+        base_height=lift if reverse else lift+height
+        profile=[(-half-skirt,base_height,0.),(-half-support,base_height,0.)]+profile+[(half+support,base_height,0.),(half+skirt,base_height,0.)]
     loops=[]
     for distance,_,_ in profile:
         ring=[(p[0]+distance*m[0],p[1]+distance*m[1]) for p,m in zip(xy,offsets)]
@@ -198,7 +310,13 @@ def build(points,closed,width,height,skirt,hint=(0,1,0)):
         for j in range(columns-1):
             faces.append([i*columns+j,nxt*columns+j,nxt*columns+j+1,i*columns+j+1])
             uv_ids.extend(faces[-1])
-    return vertices,faces,normals,uvs,uv_ids
+    tips=[]
+    if not closed:
+        for i,sign in ((0,1),(count-1,-1)):
+            m=offsets[i]
+            row=list(range(i*columns,(i+1)*columns))[::sign]
+            tips.append((row,points[i],normal,(u*m[0]+v*m[1])*sign,[d for d,_,_ in profile]))
+    return finish_tips((vertices,faces,normals,uvs,uv_ids),tips,width,height,skirt,reverse,lift=lift,knots=knots)
 
 
 def mesh(plan):

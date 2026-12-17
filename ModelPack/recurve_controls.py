@@ -10,6 +10,12 @@ import maya.api.OpenMaya as om
 DEFAULT_FALLOFF = ((0., 1.), (1., 0.))
 
 
+def command_cvs(cvs):
+    """MFnMesh and stored baselines use cm, cmds.curve uses scene units."""
+    scale = om.MDistance(1., om.MDistance.kCentimeters).asUnits(om.MDistance.uiUnit())
+    return [tuple(value * scale for value in cv) for cv in cvs]
+
+
 def lateral_binding(data, rows, radius, matrix, by_edges=False):
     """Bind nearby vertices to the nearest chain vertex along mesh edges."""
     if radius <= 0:
@@ -172,7 +178,7 @@ class ControlCurves:
             group = cmds.createNode('transform', name='recurveControls#', parent=parent)
             self.group = cmds.ls(group, uuid=True)[0]
             for index, (cvs, knots, degree, closed) in enumerate(definitions):
-                curve = cmds.curve(name='recurveControl%d#' % (index+1), point=cvs,
+                curve = cmds.curve(name='recurveControl%d#' % (index+1), point=command_cvs(cvs),
                                    knot=knots, degree=degree, periodic=closed)
                 curve = cmds.parent(curve, group, relative=True)[0]
                 uuid = cmds.ls(curve, uuid=True)[0]

@@ -1555,8 +1555,19 @@ def _loop_low(path, materials, name, check, progress, strictness):
     locked, keep = _locked_pairs(path, materials)
     tol = check.size * np.interp(strictness, [1, 5, 10], [.00092, .0008, .0003])
     progress("Loop First", 0.1)
+    if not keep and not _crease_indices(source.getCreaseEdges) and check.topology == (1, 2, 0, 0, 0):
+        from model_pack_lp_profile import swept_channel
+        channel = swept_channel(points, faces, locked, strictness)
+        if channel:
+            result = _build_loop_low(path, materials, name, check, source, points, *channel)
+            if result:
+                return result
     reduced = loop_first(points, faces, tol, locked, keep,
                          lambda fraction: progress("Loop First", 0.1 + 0.5 * fraction))
+    return _build_loop_low(path, materials, name, check, source, points, reduced, locked, tol)
+
+
+def _build_loop_low(path, materials, name, check, source, points, reduced, locked, tol):
     if not reduced:
         return None
     used = sorted({v for face in reduced for v in face})

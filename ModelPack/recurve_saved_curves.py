@@ -14,6 +14,45 @@ def topology(fn):
     return [list(values) for values in fn.getVertices()]
 
 
+def cable_sections(data,row):
+    """Follow opposite quad edges around each span of a longitudinal rail."""
+    if len(row)<3 or len(set(row))!=len(row):return []
+    fn=om.MFnMesh(data)
+    it=om.MItMeshVertex(data)
+    def faces(v):
+        it.setIndex(v)
+        return set(it.getConnectedFaces())
+    rings=[]
+    used=set()
+    for start,end in zip(row,row[1:]):
+        a,b=start,end
+        left=[];right=[];previous=None
+        while True:
+            adjacent=faces(a)&faces(b)
+            if len(adjacent)!=2 or len(left)>=64:return []
+            face=min(adjacent-{previous})
+            quad=list(fn.getPolygonVertices(face))
+            if len(quad)!=4:return []
+            left.append(a);right.append(b)
+            i=quad.index(a)
+            step=1 if quad[(i+1)%4]==b else -1
+            a,b=quad[(i-step)%4],quad[(i+2)%4]
+            previous=face
+            if (a,b)==(start,end):break
+        if len(left)<6 or len(set(left+right))!=2*len(left):return []
+        if not rings:
+            rings.append(left);used.update(left)
+        if set(left)!=set(rings[-1]) or used.intersection(right):return []
+        rings.append(right);used.update(right)
+    for ring in rings:
+        p=np.array([tuple(fn.getPoint(v))[:3] for v in ring])
+        p-=p.mean(0)
+        major,minor,depth=np.linalg.svd(p,compute_uv=False)
+        radii=np.linalg.norm(p,axis=1)
+        if minor<major*.65 or depth>minor*.1 or radii.min()<radii.max()*.65:return []
+    return rings
+
+
 def definition(session):
     base=om.MFnMesh(session.control_base);points=base.getPoints()
     result=dict(version=1,topology=topology(base),rows=session.control_ids,
@@ -29,6 +68,9 @@ def definition(session):
                                 else list(getattr(region,name))) for name in
             ('vertices','boundary','interior','diagonal','ii','ij','iw','bi','bj','bw')}
     if session.face_region is None:
+        if len(session.control_ids)==1 and getattr(session,'cable_mode',False):
+            rings=cable_sections(session.control_base,session.control_ids[0])
+            if rings:result['cableSections']=rings
         result['lateral'] = session.controls.influence_binding(session.control_base, session.control_ids)
         result['falloff'] = session.influence_falloff
         result['smooth'] = session.influence_smooth
@@ -296,6 +338,23 @@ def evaluate(source,state,curves,matrices,envelope=1.,node=None):
         for vertex, target in aligned.items():
             if vertex not in protected:
                 delta[vertex] = tuple(target - points[vertex])
+    rings=state.get('cableSections')
+    if rings and not protected:
+        guide=state.get('guides',{}).get('0',{})
+        influence=guide.get('influence',state.get('influence',{}))
+        if not influence.get('mode',0) and not influence.get('distance',0):
+            # Rotate each section about its selected vertex with the rail tangent.
+            rail=[ring[0] for ring in rings]
+            for i,ring in enumerate(rings):
+                seed=ring[0]
+                a,b=rail[max(0,i-1)],rail[min(len(rail)-1,i+1)]
+                old=points[b]-points[a]
+                new=old+om.MVector(*delta[b])-om.MVector(*delta[a])
+                if min(old.length(),new.length())<1e-10:continue
+                rotation=old.rotateTo(new)
+                for v in ring[1:]:
+                    offset=points[v]-points[seed]
+                    delta[v]=delta[seed]+np.array(tuple(offset.rotateBy(rotation)-offset))
     delta*=envelope
     moved=np.flatnonzero(np.any(np.abs(delta)>1e-8,axis=1))
     if not len(moved) and (offsets is None or not np.any(offsets)):return source

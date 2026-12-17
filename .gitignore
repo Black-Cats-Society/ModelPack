@@ -11,6 +11,7 @@ __pycache__/
 /.maya-tests/*
 !/.maya-tests/check_draft.py
 !/.maya-tests/check_lp_maker.py
+!/.maya-tests/check_floater_junction.py
 /.modelpack_updates/
 /repaired_scenes/
 /dist/
