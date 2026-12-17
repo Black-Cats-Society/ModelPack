@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.248-recurve-fastdraft",
+  "tag_name": "v0.1.249-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-16T20:44:23Z",
-  "body": "**Boolean Difference**\n- Cuts open sheets, including bent ones, and accepts open cutters. An open cutter whose rim lies on the base surface or behind it leaves a plain hole without walls.\n- A flat face around a hole is tiled with short spokes, so matching outlines give a clean quad ring instead of fans and slivers.\n- 2-5 times faster on dense meshes: two 6,400-face spheres went from 20 s to about 4 s. The resulting geometry is unchanged by the speedup.\n\n**LP Maker**\n- The regular reduction is about 2.7 times faster: 57 s to 21 s over 12 test models, with identical results. Loop First from 0.1.247 is included and still on by default.\n\n**Lattice**\n- One cage can deform selected components of several meshes together, for example a high and a low poly. Apply is a single Undo step.\n- Z / Shift+Z inside the tool step through cage edits and no longer touch edits made before the tool was started.\n\n**Crash fixes**\n- Maya no longer aborts on Z, Enter or Esc in Lattice, Offset, Quad Dome and Floater.\n- Clean History no longer crashes Maya on orphaned stacked bevels.\n\nIncludes everything from 0.1.237-0.1.247: Symmetry Edit (also in Retop), the Slide UV crash fix, the Multi-Cut guard and Loop First.\n\nTested on Windows with Maya 2025 and 2027 standalone and offscreen Qt: clean launch in both, and upgrades from 0.1.236 and 0.1.247 with the Maya 2025 installer. Live viewport not verified. Restart Maya after updating.\n\nManual install: ModelPack.zip. The versioned ZIP is for automatic updates. ExtrudeX is not included.\n",
+  "published_at": "2026-12-17T05:11:14Z",
+  "body": "## Changes in 0.1.249\n\n- **Floater:** Faster preview, editable relief profile and density, chamfered ends, welded T and X junctions from curves, and junction support edges added on Apply. Select curves together with their support mesh. Floater follows Smooth Mesh Preview and automatically lifts the full profile and skirt to maintain clearance on curved surfaces.\n- **Floater Fit:** Respects viewport isolation and Smooth Mesh Preview.\n- **Control Curve:** Preserves cable cross-sections when the guide bends. Improved refitting after edits to the guide's control vertices.\n- **LP Maker:** Loop First analyzes cross-sections on supported channel-shaped meshes to retain continuous quad rows.\n- **Select:** The selection step control is available when the panel opens.\n\nIncludes the 0.1.248 updates to Boolean, LP Maker, Lattice and Clean History.\n\nVerified on Windows with Maya 2027 Standalone. Tested Floater from a fresh extraction and the archive upgrade from 0.1.248. Live viewport installation was not verified.\n\nFor manual installation, download **ModelPack.zip** and extract the **ModelPack** folder.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.248-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.248-recurve-fastdraft/ModelPack_0.1.248-recurve-fastdraft.zip",
-      "size": 3246040,
-      "digest": "sha256:9e32df2e7323f78e4adb2a3c9ab2ca9d2cff36ec9031d21f7761dcbee280c606"
+      "name": "ModelPack_0.1.249-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.249-recurve-fastdraft/ModelPack_0.1.249-recurve-fastdraft.zip",
+      "size": 3256554,
+      "digest": "sha256:47d2eece7e1612e652119ed0cc2b89d52c6772b1e1e60da3202a1d19e41902a0"
     }
   ]
 }
