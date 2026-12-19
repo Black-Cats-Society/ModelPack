@@ -190,10 +190,10 @@ class PreviewHistory(QtCore.QObject):
         self.undo=[];self.redo=[];self.group=False;self.restoring=False;self.closed=False
         self.current=self.snapshot()
         for field in self.fields:
-            (field.toggled if isinstance(field,QtWidgets.QCheckBox) else field.valueChanged).connect(self.record)
+            (field.toggled if isinstance(field,QtWidgets.QAbstractButton) else field.valueChanged).connect(self.record)
         QtWidgets.QApplication.instance().installEventFilter(self)
     def snapshot(self):
-        return tuple(f.isChecked() if isinstance(f,QtWidgets.QCheckBox) else f.value() for f in self.fields)
+        return tuple(f.isChecked() if isinstance(f,QtWidgets.QAbstractButton) else f.value() for f in self.fields)
     def record(self,*_):
         if self.restoring or self.closed or self.group:return
         state=self.snapshot()
@@ -213,7 +213,7 @@ class PreviewHistory(QtCore.QObject):
         try:
             blockers=[QtCore.QSignalBlocker(field) for field in self.fields]
             for field,value in zip(self.fields,state):
-                field.setChecked(value) if isinstance(field,QtWidgets.QCheckBox) else field.setValue(value)
+                field.setChecked(value) if isinstance(field,QtWidgets.QAbstractButton) else field.setValue(value)
             del blockers
             self.apply()
             if not self.closed:self.current=self.snapshot()
@@ -991,6 +991,20 @@ class CursorPopup(QtWidgets.QWidget):
         clipped = frame.intersected(area)
         if clipped.width() < 2 or clipped.height() < 2:
             return area
+        if self._panel is not None and self._panel.property('keepAboveTimeline'):
+            from maya import mel
+            from maya import OpenMayaUI
+            from shiboken6 import wrapInstance
+
+            try:
+                pointer = OpenMayaUI.MQtUtil.findControl(mel.eval('$mpSlider = $gPlayBackSlider'))
+                if pointer:
+                    timeline = wrapInstance(int(pointer), QtWidgets.QWidget)
+                    top = timeline.mapToGlobal(QtCore.QPoint()).y()
+                    if timeline.isVisible() and clipped.top() < top <= clipped.bottom():
+                        clipped.setBottom(top-5)
+            except (RuntimeError, TypeError):
+                pass
         return clipped
 
     def _visible_tool_palettes(self):

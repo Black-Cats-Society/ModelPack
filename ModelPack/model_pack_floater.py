@@ -147,16 +147,32 @@ def _validation(source,points,closed,parameters):
     return build(points,closed,*parameters,om.MVector(source.normal(parameters[0])).transformAsNormal(source.path().inclusiveMatrix()),reverse=source.flip,lift=lift)
 
 
-def _bind_surface(helper,plug):
+def _bind_surface(helper,plug,mode=None):
+    # Pin the support representation. outSmoothMesh remains available in
+    # cage display, so key 1/3 need not drive the construction history.
     shape=plug.split('.')[0]
-    for name,src,options in (
-            ('surfaceMesh',plug,{}),
-            ('previewMode',shape+'.displaySmoothMesh',dict(at='short')),
-            ('previewSurface',shape+'.outSmoothMesh',dict(dt='mesh'))):
-        dest=helper+'.'+name
-        if not cmds.objExists(dest):
-            cmds.addAttr(helper,ln=name,hidden=True,storable=False,**options)
-        if not cmds.isConnected(src,dest):cmds.connectAttr(src,dest,force=True)
+    dest=helper+'.surfaceMesh'
+    same=cmds.isConnected(plug,dest)
+    setting=helper+'.previewMode'
+    preview=helper+'.previewSurface'
+    if not cmds.objExists(setting):
+        cmds.addAttr(helper,ln='previewMode',at='short',hidden=True)
+    if not cmds.objExists(preview):
+        cmds.addAttr(helper,ln='previewSurface',dt='mesh',hidden=True,storable=False)
+    driver=cmds.connectionInfo(setting,sourceFromDestination=True)
+    if mode is None:
+        mode=cmds.getAttr(setting) if same else cmds.getAttr(shape+'.displaySmoothMesh')
+    if driver:
+        cmds.disconnectAttr(driver,setting)
+        cmds.addAttr(setting,edit=True,storable=True)
+    if not same:cmds.connectAttr(plug,dest,force=True)
+    if cmds.getAttr(setting)!=mode:cmds.setAttr(setting,mode)
+    src=shape+'.outSmoothMesh'
+    if mode:
+        if not cmds.isConnected(src,preview):cmds.connectAttr(src,preview,force=True)
+    else:
+        previous=cmds.connectionInfo(preview,sourceFromDestination=True)
+        if previous:cmds.disconnectAttr(previous,preview)
 
 
 def attach_surface(node,target,support,source=None):
@@ -280,7 +296,7 @@ def convert_selected_edges():
             else:
                 cmds.select([path.fullPathName()+'.e[%d]'%e for e in edges],replace=True)
                 result=cmds.polyToCurve(degree=1,form=2,
-                    constructionHistory=False,conformToSmoothMeshPreview=False,name='floaterEdgeCurve#') or []
+                    constructionHistory=False,conformToSmoothMeshPreview=bool(cmds.getAttr(path.fullPathName()+'.displaySmoothMesh')),name='floaterEdgeCurve#') or []
             curves=[name for name in result if cmds.nodeType(name)=='transform' and
                     cmds.listRelatives(name,shapes=True,noIntermediate=True,type='nurbsCurve')]
             created.extend(curves)
@@ -430,7 +446,9 @@ class Session:
                         record=dict(source=source,node=node,target=targets[0],before=values(node),profile_before=cmds.getAttr(node+'.profileCurve') or '',new=False,
                                     surface_action=None,surface_before=old_plug,helper=helper,before_flip=bool(cmds.getAttr(node+'.flipDirection')))
                         self.records.append(record)
-                        if old_plug:_bind_surface(helper,old_plug)
+                        if old_plug:
+                            _bind_surface(helper,old_plug)
+                            record['before_mode']=cmds.getAttr(helper+'.previewMode')
                         if helper and (cmds.objExists(helper+'.floaterWalk') or cmds.objExists(helper+'.splineCount')):
                             record['supports_before']=cmds.getAttr(helper+'.junctionSupports')
                             if record['supports_before']:cmds.setAttr(helper+'.junctionSupports',False)
@@ -497,23 +515,23 @@ class Session:
                         dest=helper+'.surfaceMesh'
                         old=cmds.connectionInfo(dest,sourceFromDestination=True)
                         if cmds.isConnected(support.plug(),dest):continue
-                        changes.append((r,helper,old))
+                        changes.append((r,helper,old,cmds.getAttr(helper+'.previewMode')))
                         _bind_surface(helper,support.plug())
                         if not cmds.getAttr(helper+'.valid'):raise ValueError(cmds.getAttr(helper+'.status'))
                     else:
                         helper=attach_surface(r['node'],r['target'],support)
-                        changes.append((r,helper,None))
+                        changes.append((r,helper,None,None))
             except Exception:
-                for r,helper,old in reversed(changes):
+                for r,helper,old,mode in reversed(changes):
                     if old is None:
                         shape=cmds.listRelatives(r['target'],shapes=True,fullPath=True)[0]
                         cmds.connectAttr(r['node']+'.outputMesh',shape+'.inMesh',force=True)
                         cmds.delete(helper)
-                    elif old:_bind_surface(helper,old)
+                    elif old:_bind_surface(helper,old,mode)
                     elif cmds.isConnected(support.plug(),helper+'.surfaceMesh'):
                         cmds.disconnectAttr(support.plug(),helper+'.surfaceMesh')
                 raise
-            for r,helper,old in changes:
+            for r,helper,old,mode in changes:
                 r['helper']=helper
                 if not r.get('surface_action'):r['surface_action']='add' if old is None else 'retarget'
             for source in self.sources:source.surface=support
@@ -531,7 +549,7 @@ class Session:
                             cmds.connectAttr(record['node']+'.outputMesh',shape+'.inMesh',force=True)
                         if record['helper'] and cmds.objExists(record['helper']):cmds.delete(record['helper'])
                     elif record.get('surface_action')=='retarget' and cmds.objExists(record['helper']) and record['surface_before'] and cmds.objExists(record['surface_before']):
-                        _bind_surface(record['helper'],record['surface_before'])
+                        _bind_surface(record['helper'],record['surface_before'],record.get('before_mode'))
                     cmds.setAttr(record['node']+'.profileCurve',record['profile_before'],type='string')
                     set_values(record['node'],record['before'])
                     cmds.setAttr(record['node']+'.flipDirection',record['before_flip'])
@@ -640,9 +658,17 @@ class Host(QtCore.QObject):
         self.undo_group=UndoGroup('Floater')
         self.session=Session();window=self.window();self.panel=QtWidgets.QWidget(window);self.panel.setObjectName('modelPackFloaterSettings')
         layout=QtWidgets.QVBoxLayout(self.panel);layout.setContentsMargins(0,5,0,0);layout.setSpacing(5);self.fields={}
+        field_width=max(106,self.panel.fontMetrics().horizontalAdvance('0000,000000')+30)
         for label,name,value in zip(('Opening Width','Height','Skirt','Surface Offset'),FIELDS,self.session.parameters):
             row=QtWidgets.QHBoxLayout();row.addWidget(QtWidgets.QLabel(label,self.panel))
-            field=QtWidgets.QDoubleSpinBox(self.panel);field.setObjectName('floater'+name);field.setDecimals(6 if name=='surfaceOffset' else 3)
+            if label=='Height':
+                self.flip=QtWidgets.QToolButton(self.panel)
+                self.flip.setText('F');self.flip.setCheckable(True)
+                self.flip.setFixedSize(26,26)
+                self.flip.setToolTip('Flip Direction')
+                self.flip.setStyleSheet('QToolButton{min-height:24px;min-width:24px;max-height:24px;max-width:24px;padding:0;margin:0;border:1px solid #676767;border-radius:5px;font-weight:bold;} QToolButton:checked{background:#d3e4dd;color:#222;} QToolButton:hover{border-color:#d3e4dd;}')
+                row.addWidget(self.flip,0,QtCore.Qt.AlignVCenter)
+            field=QtWidgets.QDoubleSpinBox(self.panel);field.setFixedWidth(field_width);field.setObjectName('floater'+name);field.setDecimals(6 if name=='surfaceOffset' else 3)
             field.setRange(.001 if name=='openingWidth' else 0.,1000000.);field.setKeyboardTracking(False)
             field.setSingleStep(max(value*display_scale()*.05,.001));field.setValue(value*display_scale());row.addWidget(field);layout.addLayout(row)
             if name=='surfaceOffset':
@@ -653,27 +679,30 @@ class Host(QtCore.QObject):
         row=QtWidgets.QHBoxLayout()
         row.addWidget(QtWidgets.QLabel('Profile   ·   Center → Edge',self.panel))
         reset=QtWidgets.QPushButton('Reset',self.panel)
-        reset.setAutoDefault(False);row.addWidget(reset);layout.addLayout(row)
+        reset.setAutoDefault(False);row.addWidget(reset)
         self.profile=Ramp(self.panel)
         self.profile.interpolator=profile_value
         saved=cmds.getAttr(self.session.records[0]['node']+'.profileCurve')
         curve=decode_profile(saved)
         self.profile.knots=[list(p) for p in curve]
         self.steps=QtWidgets.QSpinBox(self.panel)
+        self.steps.setFixedWidth(field_width)
         self.steps.setRange(1,6)
-        self.steps.setPrefix('Relief Steps   ')
+        steps_row=QtWidgets.QHBoxLayout()
+        steps_row.addWidget(QtWidgets.QLabel('Relief Steps',self.panel))
         self.steps.setToolTip('Число сегментов между точками профиля и на торцах. Ширина и деления юбки сохраняются.')
         self.steps.setValue(curve.steps)
         self.steps.valueChanged.connect(self.change_profile)
-        layout.addWidget(self.steps)
+        steps_row.addWidget(self.steps)
+        layout.addLayout(steps_row)
+        layout.addLayout(row)
         self.profile.changed.connect(self.change_profile)
         self.profile.setToolTip('Слева — центр, справа — юбка. ЛКМ добавляет и перемещает точки, ПКМ удаляет.')
         reset.clicked.connect(self.reset_profile)
         layout.addWidget(self.profile)
-        self.flip=QtWidgets.QCheckBox('Flip Direction',self.panel)
         self.flip.setToolTip('Включено — выпуклый профиль. Выключено — канавка.')
         self.flip.setChecked(self.session.sources[0].flip)
-        self.flip.toggled.connect(self.change_direction);layout.addWidget(self.flip)
+        self.flip.toggled.connect(self.change_direction)
         self.hint=QtWidgets.QLabel('Shift + LMB — Width\nShift + Ctrl + LMB — Height\nShift + Alt + LMB — Skirt\nEnter — Apply · Esc — Cancel',self.panel)
         self.hint.setWordWrap(True);self.hint.setAlignment(QtCore.Qt.AlignCenter);self.hint.setStyleSheet('color:#a4adb7;font-size:10px;');layout.addWidget(self.hint)
         self.surface_label=QtWidgets.QLabel(self.panel);self.surface_label.setWordWrap(True)

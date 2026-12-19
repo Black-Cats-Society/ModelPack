@@ -68,15 +68,24 @@ def region_boundary(fn,faces):
 
 def signature(fn):return tuple(tuple(v) for v in fn.getVertices())
 
+def extrude_region(mesh, faces, amount, divisions, history):
+    fn = _mesh_fn(mesh)
+    first_new = fn.numPolygons
+    original = {frozenset(fn.getPolygonVertices(face)) for face in faces}
+    caps = [f'{mesh}.f[{face}]' for face in faces]
+    cmds.polyExtrudeFacet(caps, keepFacesTogether=True, offset=amount,
+                          localTranslateZ=0, divisions=divisions, constructionHistory=history)
+    # Extruding a whole open shell adds reversed caps on the original vertex
+    # IDs. A transformed mesh can round the coordinates during extrusion.
+    fn = _mesh_fn(mesh)
+    backs = [f'{mesh}.f[{face}]' for face in range(first_new, fn.numPolygons)
+             if frozenset(fn.getPolygonVertices(face)) in original]
+    if backs:
+        cmds.delete(backs)
+
+
 def zero_extrude(mesh,face,history):
-    fn=_mesh_fn(mesh);old_faces=fn.numPolygons;pts=fn.getPoints()
-    source=frozenset(tuple(pts[v]) for v in fn.getPolygonVertices(face))
-    cmds.polyExtrudeFacet(mesh+'.f[%d]'%face,keepFacesTogether=True,offset=0,
-                         localTranslateZ=0,divisions=1,constructionHistory=history)
-    fn=_mesh_fn(mesh);pts=fn.getPoints()
-    backs=[mesh+'.f[%d]'%f for f in range(old_faces,fn.numPolygons)
-           if frozenset(tuple(pts[v]) for v in fn.getPolygonVertices(f))==source]
-    if backs:cmds.delete(backs)
+    extrude_region(mesh, [face], 0, 1, history)
 
 
 class RadiusSession:
@@ -159,9 +168,7 @@ class RadiusSession:
         if self.surface is None:
             zero_extrude(mesh,self.face,history)
         else:
-            cmds.polyExtrudeFacet([f'{mesh}.f[{face}]' for face in self.cap_faces],
-                                  keepFacesTogether=True,offset=0,localTranslateZ=0,
-                                  divisions=1,constructionHistory=history)
+            extrude_region(mesh, self.cap_faces, 0, 1, history)
         if history:self._region_changed=True
         fn=_mesh_fn(mesh)
         if self.surface is None:return self.match_cap(fn)
@@ -339,26 +346,10 @@ class Session:
     def build(self,mesh,history):
         groups=self.groups(_mesh_fn(mesh))
         amount=self.effective_amount
-        bands=self.subdivisions+1;backs={};self._build_changed=False
+        self._build_changed = False
         for group in groups:
-            fn=_mesh_fn(mesh);old_faces=fn.numPolygons;points=fn.getPoints()
-            source={frozenset(tuple(points[v]) for v in fn.getPolygonVertices(f)) for f in group}
-            caps=[mesh+'.f[%d]'%f for f in group]
-            # polyExtrudeFacet's scalar offset uses Maya's internal centimeters.
-            cmds.polyExtrudeFacet(caps,keepFacesTogether=True,offset=amount,
-                                 localTranslateZ=0,divisions=bands,constructionHistory=history)
-            self._build_changed=True
-            fn=_mesh_fn(mesh);points=fn.getPoints()
-            for f in range(old_faces,fn.numPolygons):
-                key=frozenset(tuple(points[v]) for v in fn.getPolygonVertices(f))
-                # Maya closes open boundaries with coincident reversed faces.
-                if key in source:backs[key]=fn.getPolygonNormal(f)
-        if backs:
-            fn=_mesh_fn(mesh);points=fn.getPoints();remove=[]
-            for f in range(fn.numPolygons):
-                key=frozenset(tuple(points[v]) for v in fn.getPolygonVertices(f))
-                if key in backs and fn.getPolygonNormal(f)*backs[key]>.99:remove.append(mesh+'.f[%d]'%f)
-            if remove:cmds.delete(remove)
+            extrude_region(mesh, group, amount, self.subdivisions+1, history)
+            self._build_changed = True
         return mesh
 
     def update(self,amount):

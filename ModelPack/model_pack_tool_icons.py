@@ -12,10 +12,10 @@ def style_palette_button(button):
 
 
 GROUPS={
- 'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','Symmetry Edit','LP Maker','Retop','Boolean','Nonplanar','Clean History','Check Normals'),
+ 'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','Symmetry Edit','LP Maker','Retop','Boolean','Nonplanar','Clean History','Check Normals','Duplicator'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Select','Auto Merge','Edge Flow','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
- 'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Lattice','Floater','Floater Fit','Floater Pattern')}
+ 'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Lattice','Floater','Floater Fit','Floater Pattern','Weld Floater')}
 # hue, checked tint (17% over #2f3135), checked hover tint (24%), hover border (55% over #3a3c41)
 SECTION_COLORS={
  'Mesh':('#5cc785','#374b43','#3a5548','#4d8866'),
@@ -28,6 +28,10 @@ def settings_icon():
 
 # Vector paths extracted from the edited icon sheet, plus the settings glyph.
 PATHS = {
+ 'Spline Array': '<path d="M3 18C3 3 21 21 21 6M1 17h5v5H1zM10 10h4v4h-4zM18 2h5v5h-5z"/>',
+ 'Radial Array': '<circle cx="12" cy="12" r="1.5"/><path d="M9 2h6v5H9zM9 17h6v5H9zM2 9h5v6H2zM17 9h5v6h-5z"/>',
+ 'Duplicator': '<path d="M2 8h5v8H2zM10 8h4v8h-4zM17 8h5v8h-5zM3 4h18m-3-2 3 2-3 2"/>',
+ 'Weld Floater': '<path d="M3 2v19h19M3 6Q3 21 18 21M3 11Q5 19 13 21"/>',
     'Symmetry Edit': '<path d="M12 2v20" stroke-dasharray="2 2"/><path d="M9 7 4 12l5 5m6-10 5 5-5 5M4 12h16"/><circle cx="4" cy="12" r="2" fill="currentColor"/><circle cx="20" cy="12" r="2" fill="currentColor"/>',
     'Boolean': '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" fill="currentColor" fill-opacity=".20"/>',
     'Boolean Union': '<path d="M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z" fill="currentColor" fill-opacity=".22"/><path d="M12 9v6m-3-3h6"/>',

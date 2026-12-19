@@ -31,6 +31,14 @@ class Surface:
         normals=self.normal_cache[key]
         return (normals[0]*a+normals[1]*b+normals[2]*(1-a-b)).normal()
     def detail(self,point):
+        if not hasattr(self,'projections'):self.projections={}
+        key=tuple(point)
+        if key not in self.projections:
+            if len(self.projections)>=8192:self.projections.clear()
+            self.projections[key]=self._project(point)
+        base,normal,face=self.projections[key]
+        return om.MPoint(base),om.MVector(normal),face
+    def _project(self,point):
         hit=self.tree.getClosestPoint(point);base=om.MPoint(hit.point)
         face=hit.face
         normal=self.normal(hit.face,hit.triangle,*hit.barycentricCoords)
@@ -159,9 +167,9 @@ class Surface:
             key=neighbor
         raise OffsetError('Floater: юбка пересекает слишком много граней поверхности.')
     def face_plane(self,face):
-        if not hasattr(self,'plane_cache'):self.plane_cache={};self.edge_cache={};self.points=self.fn.getPoints()
+        if not hasattr(self,'plane_cache'):self.plane_cache={};self.edge_cache={}
         if face not in self.plane_cache:
-            self.plane_cache[face]=(self.points[self.fn.getPolygonVertices(face)[0]],self.fn.getPolygonNormal(face).normal())
+            self.plane_cache[face]=(self.fn.getPoint(self.fn.getPolygonVertices(face)[0]),self.fn.getPolygonNormal(face).normal())
         return self.plane_cache[face]
     def face_edges(self,face):
         self.face_plane(face)
@@ -189,7 +197,7 @@ class Surface:
                     if (last-first)*length<=epsilon:break
                 t=(first+last)*.5;sample=self.detail(a+(b-a)*t);candidates=[]
                 for edge in shared:
-                    i,j=self.fn.getEdgeVertices(edge);p,q=self.points[i],self.points[j];vector=q-p;squared=vector*vector
+                    i,j=self.fn.getEdgeVertices(edge);p,q=self.fn.getPoint(i),self.fn.getPoint(j);vector=q-p;squared=vector*vector
                     point=p+vector*max(0.,min(1.,((sample[0]-p)*vector)/squared)) if squared else p
                     candidates.append(((point-sample[0]).length(),point))
                 distance,point=min(candidates,key=lambda item:item[0])
@@ -588,11 +596,18 @@ def _build(points,closed,width,height,skirt,surface,_fallback,reverse,lift,knots
     # per-point heights for slightly twisted imported caps.
     if closed:
         tolerance=max(max(abs(p[k]) for p in points for k in range(3))*2e-7,1e-7)
-        vertices=surface.fn.getPoints()
+        # A matching cap must contain the first station as a vertex.
+        hit=surface.tree.getClosestPoint(points[0])
+        faces={hit.face}
+        iterator=om.MItMeshVertex(surface.data)
+        for vertex in surface.fn.getPolygonVertices(hit.face):
+            if surface.fn.getPoint(vertex).distanceTo(points[0])<=tolerance:
+                iterator.setIndex(vertex)
+                faces.update(iterator.getConnectedFaces())
         from model_pack_floater_geometry import build as cap_profile,sampling_tolerance
         path_tolerance=sampling_tolerance(points,width)
-        for face in range(surface.fn.numPolygons):
-            ring=[vertices[i] for i in surface.fn.getPolygonVertices(face)]
+        for face in sorted(faces):
+            ring=[surface.fn.getPoint(i) for i in surface.fn.getPolygonVertices(face)]
             candidates=[ring]
             simplified=simplify(ring,True,path_tolerance)
             if len(simplified)!=len(ring):candidates.append(simplified)
