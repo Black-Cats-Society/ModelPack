@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.249-recurve-fastdraft",
+  "tag_name": "v0.1.251-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-17T05:11:14Z",
-  "body": "## Changes in 0.1.249\n\n- **Floater:** Faster preview, editable relief profile and density, chamfered ends, welded T and X junctions from curves, and junction support edges added on Apply. Select curves together with their support mesh. Floater follows Smooth Mesh Preview and automatically lifts the full profile and skirt to maintain clearance on curved surfaces.\n- **Floater Fit:** Respects viewport isolation and Smooth Mesh Preview.\n- **Control Curve:** Preserves cable cross-sections when the guide bends. Improved refitting after edits to the guide's control vertices.\n- **LP Maker:** Loop First analyzes cross-sections on supported channel-shaped meshes to retain continuous quad rows.\n- **Select:** The selection step control is available when the panel opens.\n\nIncludes the 0.1.248 updates to Boolean, LP Maker, Lattice and Clean History.\n\nVerified on Windows with Maya 2027 Standalone. Tested Floater from a fresh extraction and the archive upgrade from 0.1.248. Live viewport installation was not verified.\n\nFor manual installation, download **ModelPack.zip** and extract the **ModelPack** folder.\r\n",
+  "published_at": "2026-12-21T18:27:28Z",
+  "body": "## Model Pack 0.1.251\n\n### LP Maker\n\n- Unified strictness and improved shape validation, including support for sphere simplification.\n- Moved heavy distance queries, vertex collapse, topology scoring and shading calculations to a native Rust accelerator on Windows.\n- Cached source geometry and reduction plans, reduced Maya API overhead, and optimized smoothing restoration.\n- Added interactive preview with isolation-mode support. Change strictness in real time before creating the final Low mesh.\n- Moved numerical preview work for single connected meshes to a background thread, cancelling obsolete requests during rapid edits. Shading restoration is split into short main-thread steps.\n\n### Validation\n\nTested with Windows / Maya 2027 Standalone and offscreen Qt. Geometry, topology, UVs and shading matched the previous preview implementation across six comparison meshes. On the dense sphere the median longest UI pause fell from 195 ms to 38 ms; on loftedSurface17, from 138 ms to 83 ms. Total computation time may be slightly higher due to scheduling and validation. Multi-mesh and selected-region preview calculations remain synchronous.\n\nThe Rust DLLs are bundled for Windows x64; the Python fallback works without them. Download **ModelPack.zip** for manual installation. ExtrudeX remains a separately obtained vendor package.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.249-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.249-recurve-fastdraft/ModelPack_0.1.249-recurve-fastdraft.zip",
-      "size": 3256554,
-      "digest": "sha256:47d2eece7e1612e652119ed0cc2b89d52c6772b1e1e60da3202a1d19e41902a0"
+      "name": "ModelPack_0.1.251-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.251-recurve-fastdraft/ModelPack_0.1.251-recurve-fastdraft.zip",
+      "size": 3896194,
+      "digest": "sha256:8e500029bb69fc7b4e5b1da1f5c0915b58978c45a8ffc9fbad56b9710019a413"
     }
   ]
 }
