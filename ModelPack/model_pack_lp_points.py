@@ -11,7 +11,7 @@ A point goes when
 Strictness 1..10 sets RELATIVE and LEAN. Borders, hard edges, creases and material
 borders are features: a point on one slides only along it, a corner stays.
 
-Pure numpy (no Maya), so it runs in mayapy and in tests."""
+Optional native collapse with a NumPy fallback. No Maya calls."""
 import heapq
 import math
 from collections import defaultdict
@@ -23,16 +23,32 @@ from model_pack_lp_loops import HighSurface, points_near_tris
 DEFAULT_STRICTNESS = 5
 # strictness 1 (loose) .. 5 (default) .. 10 (strict)
 _STEPS = (1, 5, 10)
-_RELATIVE = (0.25, 0.1, 0.02)
-_LEAN = (30.0, 8.0, 3.0)
+_RELATIVE = (0.25, 0.1, 0.04)
+# Very short edges near poles can turn a normal several degrees for
+# negligible displacement. Keep the independent distance cap at level 10.
+_LEAN = (30.0, 8.0, 4.2)
 CAP_SHARE = 0.05
 SHARE = 0.15
 
 
+class Strictness:
+    """One calibration for all solvers. Level 5 retains the original budgets."""
+    def __init__(self, value=DEFAULT_STRICTNESS):
+        self.level = float(np.clip(value, 1, 10))
+        self.scale = self.interpolate(1.5, 1., .55)
+        # Keep isolated defects more tightly bounded than broad deviations.
+        self.peak_scale = min(1.2, self.scale)
+        self.loop = self.interpolate(.00092, .0008, .0003)
+        self.channel = self.interpolate(.0058, .0052, .001)
+
+    def interpolate(self, loose, normal, strict):
+        return float(np.interp(self.level, _STEPS, (loose, normal, strict)))
+
+
 def limits(strictness):
     """(relative share of the merged edge, lean in degrees) for strictness 1..10."""
-    s = float(np.clip(strictness, 1, 10))
-    return float(np.interp(s, _STEPS, _RELATIVE)), float(np.interp(s, _STEPS, _LEAN))
+    policy = Strictness(strictness)
+    return policy.interpolate(*_RELATIVE), policy.interpolate(*_LEAN)
 
 
 def _key(a, b):
@@ -48,7 +64,7 @@ def _normal(a, b, c):
 
 
 def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), keep=frozenset(),
-           progress=None):
+           progress=None, *, surface=None):
     """Delete points of the triangulated High.
 
     features: vertex pairs that stay edges (hard edges, creases, material borders).
@@ -59,7 +75,14 @@ def reduce(V, triangles, strictness=DEFAULT_STRICTNESS, features=frozenset(), ke
     diagonal = float(np.linalg.norm(np.ptp(V, axis=0)))
     cap = CAP_SHARE * relative * diagonal
     cos_lean = np.cos(np.radians(lean))
-    hs = HighSurface(V, faces)
+    hs = surface if surface is not None else HighSurface(V, faces)
+    if hs._native is not None and hasattr(hs._native, 'collapse'):
+        features, keep = tuple(features), tuple(keep)
+        result = hs._native.collapse(V, faces, features, keep, hs.witness, hs.witness_face,
+                                     relative, cos_lean, cap, SHARE, progress)
+        if result is not None:
+            return result
+        keep = set(keep)
     corners = V.tolist()
     normal_of = [_normal(*(corners[v] for v in t)) for t in faces]
     high_n = np.array(normal_of)

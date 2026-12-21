@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, OrderedDict
+from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 from maya import cmds
 import maya.api.OpenMaya as om
 
+import lp_native
 import model_pack_lp_features as lp_features
 import model_pack_lp_points as lp_points
 import model_pack_lp_quads as lp_quads
@@ -18,6 +21,7 @@ import model_pack_lp_simplify as lp_simplify
 import model_pack_lp_support as lp_support
 from model_pack_lp_profile import keep_chain_points, profile_meshes
 from model_pack_lp_radial import radial_meshes
+import model_pack_lp_shading as lp_shading
 from model_pack_lp_shading import authored_hard_pairs, restore_shading
 from recurve_uv import assign_uv_sets
 
@@ -93,6 +97,113 @@ def _faces(fn):
     counts, indices = fn.getVertices()
     vertices = iter(indices)
     return [tuple(next(vertices) for _ in range(count)) for count in counts]
+
+
+_SOURCE_CACHE = OrderedDict()
+_SOURCE_CACHE_LIMIT = 4
+_PLAN_CACHE_LIMIT = 12
+_SOURCE_HITS = _SOURCE_MISSES = _PLAN_HITS = _PLAN_MISSES = 0
+
+
+def clear_source_cache():
+    """Release cached High geometry, intersectors and numerical plans."""
+    global _SOURCE_HITS, _SOURCE_MISSES, _PLAN_HITS, _PLAN_MISSES
+    _SOURCE_CACHE.clear()
+    lp_shading.clear_shading_cache()
+    _SOURCE_HITS = _SOURCE_MISSES = _PLAN_HITS = _PLAN_MISSES = 0
+
+
+def source_cache_info():
+    return dict(sources=len(_SOURCE_CACHE), hits=_SOURCE_HITS, misses=_SOURCE_MISSES,
+                plan_hits=_PLAN_HITS, plan_misses=_PLAN_MISSES)
+
+
+class _SourceGeometry:
+    """Object-space High snapshot. Maya handles are used on the main thread only."""
+    def __init__(self, path, source, handle, signature, points, faces, triangles):
+        self.handle = handle
+        self.signature = signature
+        self.points = points
+        self.faces = faces
+        self.triangles = triangles
+        points.setflags(write=False)
+        triangles.setflags(write=False)
+        centered = points - points.mean(axis=0)
+        _, axes = np.linalg.eigh(centered.T @ centered)
+        self.projections = axes @ PROJECTIONS
+        spans = np.ptp(points @ axes, axis=0)
+        self.diagonal = np.linalg.norm(spans)
+        longest, middle, shortest = sorted(spans, reverse=True)
+        self.size = float(np.linalg.norm((min(longest, 2 * middle), middle, shortest)))
+        self.topology = _surface_topology(path)
+        self.surface = _surface(source, points, triangles)
+        self.curves = _curved_edge_samples(path, points, self.diagonal)
+        self.plans = OrderedDict()
+        self.validated = OrderedDict()
+        self.rows = None
+        self.point_data = None
+
+
+def _source_geometry(path):
+    global _SOURCE_HITS, _SOURCE_MISSES
+    fn = om.MFnMesh(path)
+    handle = om.MObjectHandle(path.node())
+    # Read evaluated geometry on each use. This detects topology edits, history,
+    # deformation, undo/redo and external scripts without relying on UI events.
+    points = _points(fn)
+    counts, ids = fn.getVertices()
+    counts, ids = np.asarray(counts, dtype=np.int64), np.asarray(ids, dtype=np.int64)
+    _, triangle_ids = fn.getTriangles()
+    triangles = np.asarray(triangle_ids, dtype=int).reshape(-1, 3)
+    digest = hashlib.sha256()
+    for array in (points, counts, ids, triangles):
+        digest.update(str(array.shape).encode("ascii"))
+        digest.update(array.tobytes())
+    signature = digest.digest()
+    key = (handle.hashCode(), path.fullPathName())
+    stale = [k for k, item in _SOURCE_CACHE.items()
+             if not item.handle.isValid() or not item.handle.isAlive()]
+    for k in stale:
+        _SOURCE_CACHE.pop(k, None)
+    cached = _SOURCE_CACHE.pop(key, None)
+    if cached is not None and cached.handle.object() == handle.object() and cached.signature == signature:
+        _SOURCE_HITS += 1
+    else:
+        _SOURCE_MISSES += 1
+        faces = []
+        offset = 0
+        for count in counts:
+            faces.append(tuple(map(int, ids[offset:offset + count])))
+            offset += count
+        cached = _SourceGeometry(path, fn, handle, signature, points, tuple(faces), triangles)
+    _SOURCE_CACHE[key] = cached
+    while len(_SOURCE_CACHE) > _SOURCE_CACHE_LIMIT:
+        _SOURCE_CACHE.popitem(last=False)
+    return cached
+
+
+def _cached_plan(geometry, key, build, progress):
+    global _PLAN_HITS, _PLAN_MISSES
+    if key in geometry.plans:
+        _PLAN_HITS += 1
+        result = geometry.plans.pop(key)
+        geometry.plans[key] = result
+        progress("Кеш расчёта Low", 0.6)
+        return result
+    _PLAN_MISSES += 1
+    result = build()
+    geometry.plans[key] = result
+    while len(geometry.plans) > _PLAN_CACHE_LIMIT:
+        geometry.plans.popitem(last=False)
+    return result
+
+
+@dataclass(frozen=True)
+class _MeshPlan:
+    points: np.ndarray
+    polygons: tuple
+    hard: frozenset
+    groups: tuple
 
 
 def _reference_frame(points):
@@ -213,25 +324,28 @@ def _new_mesh(source_path, materials, name, reference=None):
         modifier.doIt()
 
 
-def _surface(fn, points):
-    _, indices = fn.getTriangles()
-    triangles = np.asarray(indices, dtype=int).reshape(-1, 3)
+def _surface(fn, points, triangles=None):
+    if triangles is None:
+        _, indices = fn.getTriangles()
+        triangles = np.asarray(indices, dtype=int).reshape(-1, 3)
     vertex_ids = np.linspace(0, len(points) - 1, min(SAMPLE_LIMIT, len(points)), dtype=int)
     face_ids = np.linspace(0, len(triangles) - 1, min(SAMPLE_LIMIT, len(triangles)), dtype=int)
     centroids = points[triangles[face_ids]].mean(axis=1)
     intersector = om.MMeshIntersector()
     intersector.create(fn.object())
-    return intersector, np.vstack((points[vertex_ids], centroids))
+    # Convert doubles in bulk, avoiding NumPy scalar conversion in each API call.
+    return intersector, np.vstack((points[vertex_ids], centroids)).tolist()
 
 
 def _within_tolerance(first, second, typical, peak):
     """Bound both localized damage and deviation over the rest of the surface."""
     for (_, points), (intersector, _) in ((first, second), (second, first)):
         remaining = int(len(points) * 0.05)
+        closest_point = intersector.getClosestPoint
         for position in points:
             point = om.MPoint(*position)
-            closest = intersector.getClosestPoint(point).point
-            distance = (om.MPoint(closest) - point).length()
+            closest = closest_point(point).point
+            distance = point.distanceTo(om.MPoint(closest))
             if distance > peak:
                 return False
             if distance > typical:
@@ -397,30 +511,36 @@ def _curves_within_tolerance(intersector, samples):
 
 
 class _ShapeCheck:
-    def __init__(self, path):
-        source = om.MFnMesh(path)
-        points = _points(source)
-        centered = points - points.mean(axis=0)
-        _, axes = np.linalg.eigh(centered.T @ centered)
-        self.projections = axes @ PROJECTIONS
+    def __init__(self, path, strictness=lp_points.DEFAULT_STRICTNESS, prepared=None):
+        self.policy = lp_points.Strictness(strictness)
+        self.geometry = _source_geometry(path) if prepared is None else prepared[0]
+        self._locks = None if prepared is None else prepared[1]
+        points = self.geometry.points
+        self.projections = self.geometry.projections
         self.bounds = self._bounds(points)
-        self.diagonal = np.linalg.norm(np.ptp(points @ axes, axis=0))
+        self.diagonal = self.geometry.diagonal
         # Size that details are measured against: a long thin object counts as no
         # longer than twice its width, so its length does not hide its details.
-        longest, middle, shortest = sorted(np.ptp(points @ axes, axis=0), reverse=True)
-        self.size = float(np.linalg.norm((min(longest, 2 * middle), middle, shortest)))
+        self.size = self.geometry.size
         spans = self.bounds[1] - self.bounds[0]
         self.outline_budget = np.clip(spans * 0.03, self.diagonal * 1e-6, self.diagonal * 0.003)
-        self.topology = _surface_topology(path)
-        self.surface = _surface(source, points)
-        self.curves = _curved_edge_samples(path, points, self.diagonal)
+        self.outline_budget *= self.policy.scale
+        self.topology = self.geometry.topology
+        self.surface = self.geometry.surface
+        self.curves = {position: limit * self.policy.scale for position, limit in self.geometry.curves.items()}
+
+    def locks(self, path, materials):
+        # Per operation only. Creases, shading or materials may change between calls.
+        if self._locks is None:
+            self._locks = _locked_pairs(path, materials)
+        return self._locks
 
     def _bounds(self, points):
         projected = points @ self.projections
         return np.array((projected.min(axis=0), projected.max(axis=0)))
 
     def accepts(self, shape, planar=False, check_curves=True, stitched=False, allowed_peak=None,
-                allowed_typical=None):
+                allowed_typical=None, conservative=False, row_tolerance=None):
         path = dag_path(shape)
         fn = om.MFnMesh(path)
         if not fn.numPolygons or _surface_topology(path) != self.topology:
@@ -429,7 +549,7 @@ class _ShapeCheck:
         budget = self.outline_budget
         if allowed_typical is not None:
             # a folded bevel pulls the outline in by as much as it leaves the High
-            budget = np.maximum(budget, allowed_typical)
+            budget = np.maximum(budget, allowed_typical * self.policy.scale)
         if np.any(np.abs(self.bounds - self._bounds(points)) > budget):
             return False
         if stitched:
@@ -445,6 +565,33 @@ class _ShapeCheck:
             peak = max(peak, allowed_peak)
         if allowed_typical is not None:
             typical = max(typical, allowed_typical)
+        typical *= self.policy.scale
+        peak = max(typical, peak * self.policy.peak_scale)
+        if conservative:
+            # One bound for both typical and worst error; no isolated outliers.
+            typical = peak = min(typical, self.size * .004 * self.policy.scale)
+        if row_tolerance is not None:
+            # Both tests allow the same 5% outliers in each direction. Their
+            # intersection uses the tighter typical and peak limits independently.
+            typical = min(typical, row_tolerance)
+            peak = min(peak, 3 * row_tolerance)
+        if not check_curves:
+            # Recheck the actual evaluated Low, including Maya's triangulation.
+            # High edits replace the entire source snapshot and its certificates.
+            triangles = np.asarray(fn.getTriangles()[1], dtype=int).reshape(-1, 3)
+            digest = hashlib.sha256(points)
+            digest.update(triangles)
+            key = (len(points), len(triangles), digest.digest(), typical, peak)
+            passed = self.geometry.validated
+            if key in passed:
+                passed.move_to_end(key)
+                return True
+            if not _within_tolerance(self.surface, _surface(fn, points, triangles), typical, peak):
+                return False
+            passed[key] = True
+            if len(passed) > _PLAN_CACHE_LIMIT:
+                passed.popitem(last=False)
+            return True
         surface = _surface(fn, points)
         if check_curves and not _curves_within_tolerance(surface[0], self.curves):
             return False
@@ -452,7 +599,7 @@ class _ShapeCheck:
 
 
 def _collapse_planar_loops(source, materials, name, check, progress):
-    tolerance = check.diagonal * 0.0002
+    tolerance = check.diagonal * check.policy.scale * 0.0002
     edges = _planar_loop_edges(source, tolerance)
     if not edges:
         return None
@@ -556,7 +703,7 @@ def _flat_patch_edges(path, tolerance):
 
 def _clean_flat_panels(result, name, check, progress):
     path = dag_path(result[1])
-    edges = _flat_patch_edges(path, check.diagonal * 0.0008)
+    edges = _flat_patch_edges(path, check.diagonal * check.policy.scale * 0.0008)
     if not edges:
         return result
     progress("Очистка плоских участков", 0.98)
@@ -807,9 +954,9 @@ def _simplify_planar_facets(path, materials, name, check, triangle_limit, *, str
     hard = authored_hard_pairs(path)
     best = None
     for scale in (0.0008, 0.0016):
-        facets = _planar_facets(path, points, faces, hard, check.diagonal * scale)
+        facets = _planar_facets(path, points, faces, hard, check.diagonal * check.policy.scale * scale)
         vertices, polygons, breaks = _simplify_facet_borders(
-            points, facets, hard, check.diagonal * 0.0008)
+            points, facets, hard, check.diagonal * check.policy.scale * 0.0008)
         if sum(len(face) - 2 for face in polygons) >= triangle_limit:
             continue
         target = None
@@ -869,7 +1016,7 @@ def _remove_redundant_vertices(path, materials, name, check):
     if (check.topology[3] or check.topology[4] or source.numColorSets
             or _crease_indices(source.getCreaseEdges) or _crease_indices(source.getCreaseVertices)):
         return None
-    tolerance = check.diagonal * 2e-5
+    tolerance = check.diagonal * check.policy.scale * 2e-5
     points, faces = _points(source), _faces(source)
     hard = authored_hard_pairs(path)
     shaders, face_shaders = materials
@@ -970,7 +1117,7 @@ def _prefer_planar_facets(path, materials, name, check, baseline, progress):
                 keep = reduced or facets
         basis = dag_path(keep[1]) if keep else path
         shaders = _materials(om.MFnMesh(basis), basis.instanceNumber())
-        basis_check = _ShapeCheck(basis) if keep else check
+        basis_check = _ShapeCheck(basis, check.policy.level) if keep else check
         cleaned = _remove_redundant_vertices(basis, shaders, name + "_clean", basis_check)
         if cleaned:
             keep = cleaned
@@ -996,8 +1143,8 @@ def _closed_profile(path, materials, name, check, progress):
     if check.topology != (1, 2, 0, 0, 0) or len(materials[0]) > 1:
         return None
     source = om.MFnMesh(path)
-    counts, _ = source.getVertices()
-    caps = [count for count in counts if count != 4]
+    geometry = check.geometry
+    caps = [len(face) for face in geometry.faces if len(face) != 4]
     if len(caps) != 2 or min(caps) < 6:
         return None
     if (source.numColorSets or _crease_indices(source.getCreaseEdges)
@@ -1005,8 +1152,8 @@ def _closed_profile(path, materials, name, check, progress):
         return None
     uv_sets = _rebuilt_uv_sets(source)
     creases = authored_hard_pairs(path)
-    for points, faces, hard in profile_meshes(_points(source), _faces(source), creases,
-                                              check.diagonal):
+    for points, faces, hard in profile_meshes(geometry.points, geometry.faces, creases,
+                                              check.diagonal, check.policy.scale):
         progress("Упрощение поперечных колец", 0.25)
         target, shape = _rebuild_untextured_mesh(path, materials, name, points, faces, hard, uv_sets)
         accepted = False
@@ -1029,9 +1176,9 @@ def _round_shell(path, materials, name, check, original_triangles, progress):
     if (source.numColorSets or _crease_indices(source.getCreaseEdges)
             or _crease_indices(source.getCreaseVertices)):
         return None
-    _, triangle_vertices = source.getTriangles()
-    triangles = np.asarray(triangle_vertices, dtype=int).reshape(-1, 3)
-    for points, faces in radial_meshes(_points(source), _faces(source), triangles):
+    geometry = check.geometry
+    for points, faces in radial_meshes(geometry.points, geometry.faces, geometry.triangles,
+                                      check.policy.scale):
         counts = [len(face) for face in faces]
         if sum(count - 2 for count in counts) >= original_triangles:
             continue
@@ -1087,13 +1234,13 @@ def _feature_quads(points, faces, settings, check, progress, face_labels=None, s
     each polygon), or None when a region with holes cannot be cut into simple polygons."""
     plan = lp_features.plan(points, faces, holes=True, **settings)
     triangles = [(face[0], face[k], face[k + 1]) for face in faces for k in range(1, len(face) - 1)]
-    tol = check.diagonal * SIMPLIFY_TOL
+    tol = check.diagonal * check.policy.scale * SIMPLIFY_TOL
     smooth = lp_simplify.smooth_high(points, triangles, SMOOTH_ITERATIONS, SMOOTH_CREASE)
     # A bevel within the allowance folds into one hard edge: its vertices are not
     # kept on their own, and the bent edges of the High within reach of it are not
     # curves to follow. Roundings and arcs stay under the limits of the shape check.
-    reach = check.size * BEVEL_REACH
-    bevel, bands = _bevel_strips(points, faces, plan["regions"], reach, check.size * BEVEL_TINY)
+    reach = check.size * check.policy.scale * BEVEL_REACH
+    bevel, bands = _bevel_strips(points, faces, plan["regions"], reach, check.size * check.policy.scale * BEVEL_TINY)
     keep = set(settings["keep"])
     if support:
         progress("Удаление поддерживающих петель", 0.2)
@@ -1137,14 +1284,24 @@ def _points_quads(points, faces, settings, check, progress, face_labels=None,
     """High points deleted one at a time against the High (see model_pack_lp_points),
     then flat pieces as n-gons cut into quads and triangles on existing points.
     Same return as _feature_quads."""
-    triangles, source = [], []
-    for index, face in enumerate(faces):
-        for k in range(1, len(face) - 1):
-            triangles.append((face[0], face[k], face[k + 1]))
-            source.append(index)
     progress("Удаление точек", 0.2)
+    geometry = check.geometry if check is not None else None
+    if geometry is not None and geometry.point_data is not None:
+        triangles, source, surface = geometry.point_data
+    else:
+        triangles, source = [], []
+        for index, face in enumerate(faces):
+            for k in range(1, len(face) - 1):
+                triangles.append((face[0], face[k], face[k + 1]))
+                source.append(index)
+        surface = None
+        if geometry is not None:
+            # The collapse solver uses fan triangles, not Maya's triangulation.
+            surface = lp_points.HighSurface(points, triangles)
+            geometry.point_data = triangles, source, surface
     left, stands, features = lp_points.reduce(
         points, triangles, strictness, features=settings["locked"], keep=settings["keep"],
+        surface=surface,
         progress=lambda fraction: progress("Удаление точек", 0.2 + 0.35 * fraction))
     if not left:
         return None
@@ -1177,7 +1334,7 @@ def pair_triangles(V, polygons, labels, features, max_fold):
             for k in range(3):
                 a, b = poly[k], poly[(k + 1) % 3]
                 owner.setdefault((min(a, b), max(a, b)), []).append((index, k))
-    candidates = []
+    pairs = []
     for edge, sides in owner.items():
         if len(sides) != 2 or edge in features:
             continue
@@ -1190,19 +1347,54 @@ def pair_triangles(V, polygons, labels, features, max_fold):
         if (u[m], u[(m + 1) % 3]) != (c, b):
             continue                                      # inconsistent winding
         loop = (a, b, d, c)
+        pairs.append((i, j, loop))
+
+    def python_score(loop):
+        a, b, d, c = loop
         corners = V[list(loop)]
         if bad_quad(corners):
-            continue
+            return None
         n1 = np.cross(V[b] - V[a], V[c] - V[a])
         n2 = np.cross(V[c] - V[d], V[b] - V[d])
         cos = n1 @ n2 / (np.linalg.norm(n1) * np.linalg.norm(n2) or 1.0)
         if np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))) > max_fold:
-            continue
+            return None
         edges = np.roll(corners, -1, axis=0) - corners
         lengths = np.linalg.norm(edges, axis=1)
         cosines = -(np.roll(edges, 1, axis=0) * edges).sum(axis=1) / (np.roll(lengths, 1) * lengths)
         squareness = float(np.abs(np.degrees(np.arccos(np.clip(cosines, -1, 1))) - 90).sum())
-        candidates.append((squareness, i, j, loop))
+        return squareness
+
+    scores = lp_native.quad_scores(V, [loop for _, _, loop in pairs], max_fold, QUAD_CORNER)
+    if scores is None:
+        candidates = [(score, i, j, loop) for i, j, loop in pairs
+                      if (score := python_score(loop)) is not None]
+    else:
+        # Only score ties sharing a triangle can change greedy pairing.
+        # Resolve all ambiguous scores using the original NumPy operations.
+        neighbors = defaultdict(list)
+        uncertain = set()
+        for index, ((i, j, _), score) in enumerate(zip(pairs, scores)):
+            if score == -2:
+                uncertain.add(index)
+            if score >= 0:
+                neighbors[i].append(index)
+                neighbors[j].append(index)
+        for group in neighbors.values():
+            ordered = sorted(group, key=lambda x: scores[x])
+            for a, b in zip(ordered, ordered[1:]):
+                if abs(scores[a] - scores[b]) <= 1e-7:
+                    uncertain.update((a, b))
+        for index in list(uncertain):
+            if scores[index] == -2:
+                i, j, _ = pairs[index]
+                uncertain.update(neighbors[i])
+                uncertain.update(neighbors[j])
+        candidates = []
+        for index, (i, j, loop) in enumerate(pairs):
+            score = python_score(loop) if index in uncertain else scores[index]
+            if score is not None and score >= 0:
+                candidates.append((score, i, j, loop))
     used, quads = set(), {}
     for _, i, j, loop in sorted(candidates):
         if i not in used and j not in used:
@@ -1327,7 +1519,7 @@ def _without_support_loops(points, faces, regions, bands, face_labels, keep=froz
 
 def _folded_bevels(points, plan, triangles, bevel, bands, keep, smooth, check, tol):
     """0.1.181: bevel strips within the allowance fold into one hard edge."""
-    simplify = dict(tol=tol, flat_tol=check.diagonal * FEATURE_FLAT, smooth_points=smooth,
+    simplify = dict(tol=tol, flat_tol=check.diagonal * check.policy.scale * FEATURE_FLAT, smooth_points=smooth,
                     bulge_cap=tol * BULGE_CAP, thin_width=tol * THIN_STRIP)
 
     def fold(v, u):
@@ -1344,7 +1536,7 @@ def _folded_bevels(points, plan, triangles, bevel, bands, keep, smooth, check, t
     while True:
         base = lp_simplify.simplify_regions(
             points, plan["regions"], points, triangles, keep=frozenset(keep), folds_only=True,
-            fold=fold, bevel_cap=check.size * BEVEL_CAP, with_empty=True, **simplify)[0]
+            fold=fold, bevel_cap=check.size * check.policy.scale * BEVEL_CAP, with_empty=True, **simplify)[0]
         left = [sum(len(loop) for loop in base[strip][1]) for strip in range(len(base))]
         partial = [band for band in bands
                    if any(left[strip] for strip in band)
@@ -1467,15 +1659,13 @@ def _feature_cleanup(path, materials, name, check, progress, strictness=lp_point
             or _feature_low(path, materials, name, check, progress, support=False))
 
 
-def _feature_low(path, materials, name, check, progress, support, strictness=None):
-    source = om.MFnMesh(path)
-    # Vertex colours of the High (polypaint, bake ids) do not shape the Low and are
-    # not carried over: clean topology matters more than a colour set.
-    points, faces = _points(source), _faces(source)
-    locked, keep = _locked_pairs(path, materials)
+def _plan_feature_low(points, faces, materials, locked, keep, check, progress, support, strictness):
+    """Numerical phase. Return final coordinates, indices, features and groups."""
+    source_points = points
+    locked = set(locked)
     progress("Чистка рёбер High", 0.1)
     settings = dict(angle=FEATURE_ANGLE, crease_angle=FEATURE_CREASE,
-                    flat_tol=check.diagonal * FEATURE_FLAT, straight_angle=FEATURE_ANGLE,
+                    flat_tol=check.diagonal * check.policy.scale * FEATURE_FLAT, straight_angle=FEATURE_ANGLE,
                     locked=frozenset(locked), keep=frozenset(keep))
     shaders, face_shaders = materials
     labelled = len(shaders) > 1 and face_shaders
@@ -1499,7 +1689,7 @@ def _feature_low(path, materials, name, check, progress, support, strictness=Non
         plan = lp_features.plan(points, faces, **settings)
         polygons = lp_features.split_ngons(points, plan["faces"])
     used = sorted({vertex for face in polygons for vertex in face})
-    if not polygons or len(used) >= len(_points(source)):
+    if not polygons or len(used) >= len(source_points):
         return None
     index = {vertex: i for i, vertex in enumerate(used)}
     coords = points[used]
@@ -1516,20 +1706,46 @@ def _feature_low(path, materials, name, check, progress, support, strictness=Non
         if labels is not None:
             groups = labels
         else:
-            source_points = _points(source)
             centres = np.array([source_points[list(face)].mean(axis=0) for face in faces])
             for face in polygons:
                 centre = coords[list(face)].mean(axis=0)
                 groups.append(face_shaders[int(np.argmin(((centres - centre) ** 2).sum(axis=1)))])
+    return _MeshPlan(coords, tuple(polygons), frozenset(hard), tuple(groups))
+
+
+def _feature_plan_key(level, strictness, support, locked, keep, materials):
+    shaders, face_shaders = materials
+    solver = _feature_quads if strictness is None else _points_quads
+    return ("feature", solver, level, strictness, support, frozenset(locked),
+            frozenset(keep), len(shaders), tuple(face_shaders))
+
+
+def _feature_low(path, materials, name, check, progress, support, strictness=None, conservative=False):
+    source = om.MFnMesh(path)
+    geometry = check.geometry
+    # Material assignments and protected edges can change independently of positions.
+    locked, keep = check.locks(path, materials)
+    shaders, face_shaders = materials
+    # A replaced solver (e.g. live reload) cannot reuse the previous solver's plan.
+    key = _feature_plan_key(check.policy.level, strictness, support, locked, keep, materials)
+    plan = _cached_plan(geometry, key, lambda: _plan_feature_low(
+        geometry.points, geometry.faces, materials, locked, keep, check, progress,
+        support, strictness), progress)
+    if plan is None:
+        return None
     target = None
     accepted = False
     try:
-        target, shape = _rebuild_untextured_mesh(path, (shaders, groups), name, coords, polygons,
-                                                 hard, _rebuilt_uv_sets(source))
+        target, shape = _rebuild_untextured_mesh(path, (shaders, plan.groups), name,
+                                                 plan.points, plan.polygons, plan.hard,
+                                                 _rebuilt_uv_sets(source))
         progress("Проверка формы Low", 0.7)
-        accepted = check.accepts(shape, check_curves=False,
-                                 allowed_peak=check.diagonal * SIMPLIFY_TOL * STRAIGHT_CAP,
-                                 allowed_typical=check.size * BEVEL_CAP)
+        if conservative:
+            accepted = check.accepts(shape, check_curves=False, conservative=True)
+        else:
+            accepted = check.accepts(shape, check_curves=False,
+                                     allowed_peak=check.diagonal * SIMPLIFY_TOL * STRAIGHT_CAP,
+                                     allowed_typical=check.size * BEVEL_CAP)
         return (target, shape) if accepted else None
     except RuntimeError:
         return None
@@ -1539,52 +1755,69 @@ def _feature_low(path, materials, name, check, progress, support, strictness=Non
 
 
 def _loop_low(path, materials, name, check, progress, strictness):
-    from model_pack_lp_loops import loop_first
+    from model_pack_lp_loops import loop_first, prepare_rows
 
     source = om.MFnMesh(path)
     if source.numPolygons < 16 or len(materials[0]) > 1:
         return None
-    faces = _faces(source)
+    geometry = check.geometry
+    faces = geometry.faces
     if sum(len(f) == 4 for f in faces) < 0.9 * len(faces):
         return None
-    points = _points(source)
+    points = geometry.points
     # Flat panels (including holes) are better served by the planar solver.
     spans = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
     if spans[-1] <= spans[0] * 1e-6:
         return None
-    locked, keep = _locked_pairs(path, materials)
-    tol = check.size * np.interp(strictness, [1, 5, 10], [.00092, .0008, .0003])
+    locked, keep = check.locks(path, materials)
+    tol = check.size * check.policy.loop
     progress("Loop First", 0.1)
     if not keep and not _crease_indices(source.getCreaseEdges) and check.topology == (1, 2, 0, 0, 0):
         from model_pack_lp_profile import swept_channel
-        channel = swept_channel(points, faces, locked, strictness)
+        channel = _cached_plan(geometry, ("channel", strictness, frozenset(locked)),
+                               lambda: swept_channel(points, faces, locked, strictness), progress)
         if channel:
             result = _build_loop_low(path, materials, name, check, source, points, *channel)
             if result:
                 return result
-    reduced = loop_first(points, faces, tol, locked, keep,
-                         lambda fraction: progress("Loop First", 0.1 + 0.5 * fraction))
-    return _build_loop_low(path, materials, name, check, source, points, reduced, locked, tol)
+    key = ("rows", strictness, frozenset(locked), frozenset(keep))
+    if geometry.rows is None:
+        geometry.rows = prepare_rows(faces)
+    plan = _cached_plan(geometry, key, lambda: _plan_loop_low(points, loop_first(
+        points, faces, tol, locked, keep,
+        lambda fraction: progress("Loop First", 0.1 + 0.5 * fraction),
+        prepared=geometry.rows), locked), progress)
+    return _apply_loop_low(path, materials, name, check, source, plan, tol)
 
 
 def _build_loop_low(path, materials, name, check, source, points, reduced, locked, tol):
+    plan = _plan_loop_low(points, reduced, locked)
+    return _apply_loop_low(path, materials, name, check, source, plan, tol)
+
+
+def _plan_loop_low(points, reduced, locked):
+    """Compact an accepted numerical row reduction into a mesh plan."""
     if not reduced:
         return None
     used = sorted({v for face in reduced for v in face})
     index = {v: i for i, v in enumerate(used)}
     polygons = [tuple(index[v] for v in f) for f in reduced]
     hard = {tuple(sorted((index[a], index[b]))) for a, b in locked}
+    return _MeshPlan(points[used], tuple(polygons), frozenset(hard), (0,) * len(polygons))
+
+
+def _apply_loop_low(path, materials, name, check, source, plan, tol):
+    if plan is None:
+        return None
     target = None
     accepted = False
     try:
         # This branch is single-material. The source assignment list has the
         # wrong length after dissolution.
         target, shape = _rebuild_untextured_mesh(
-            path, (materials[0], [0] * len(polygons)), name, points[used],
-            polygons, hard, _rebuilt_uv_sets(source))
-        if check.accepts(shape, check_curves=False):
-            fn = om.MFnMesh(dag_path(shape))
-            accepted = _within_tolerance(check.surface, _surface(fn, _points(fn)), tol, 3 * tol)
+            path, (materials[0], plan.groups), name, plan.points,
+            plan.polygons, plan.hard, _rebuilt_uv_sets(source))
+        accepted = check.accepts(shape, check_curves=False, row_tolerance=tol)
         return (target, shape) if accepted else None
     except RuntimeError:
         return None
@@ -1593,10 +1826,12 @@ def _build_loop_low(path, materials, name, check, source, points, reduced, locke
             cmds.delete(target)
 
 
-def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
+def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True, prepared=None):
     """Keep feature edges and delete the rest; reduce against the surface as a fallback."""
     original_triangles = cmds.polyEvaluate(path.fullPathName(), triangle=True)
-    check = _ShapeCheck(path)
+    check = _ShapeCheck(path, strictness, prepared=prepared)
+    lp_shading.set_source_signature(path, check.geometry.signature, check.surface[0])
+    strictness = check.policy.level
     # A closed profile keeps its two n-gon caps and regular rings whenever it fits.
     profile = _closed_profile(path, materials, name, check, progress)
     if profile:
@@ -1622,7 +1857,14 @@ def _automatic_mesh(path, materials, name, progress, strictness=lp_points.DEFAUL
         shape = dag_path(target).fullPathName()
         return target, shape
     result = _automatic_reduction(path, materials, name, check, original_triangles, progress)
-    return _prefer_planar_facets(path, materials, name, check, result, progress)
+    result = _prefer_planar_facets(path, materials, name, check, result, progress)
+    if result or strictness == lp_points.DEFAULT_STRICTNESS or check.topology != (1, 2, 0, 0, 0):
+        return result
+    # The local normal test can reject every collapse on coarse curved meshes.
+    # Try one candidate at the calibrated default, still judged at the requested level.
+    # Do not use the wider bevel allowances for this last attempt.
+    return _feature_low(path, materials, name, check, progress, support=False,
+                        strictness=lp_points.DEFAULT_STRICTNESS, conservative=True)
 
 
 def _automatic_reduction(path, materials, name, check, original_triangles, progress):
@@ -1725,16 +1967,24 @@ def _split_shells(paths):
         raise
 
 
-def _single_low(path, name, progress, keep_copy=False, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
+def _single_low(path, name, progress, keep_copy=False, strictness=lp_points.DEFAULT_STRICTNESS,
+                loop_first=True, *, defer_shading=False, prepared=None):
+    with lp_shading.shading_session(path):
+        return _build_single_low(path, name, progress, keep_copy, strictness, loop_first, defer_shading, prepared=prepared)
+
+
+def _build_single_low(path, name, progress, keep_copy, strictness, loop_first, defer_shading, prepared=None):
     """Low of one connected shell, with its shading restored from that shell.
 
     keep_copy: a shell that cannot be reduced is kept as it is."""
     materials = _materials(om.MFnMesh(path), path.instanceNumber())
-    result = _automatic_mesh(path, materials, name, progress, strictness, loop_first)
+    result = _automatic_mesh(path, materials, name, progress, strictness, loop_first, prepared=prepared)
     if result is None:
         if not keep_copy:
             raise ValueError("Не удалось сократить сетку в пределах допуска по форме.")
         return _new_mesh(path, materials, name)
+    if defer_shading:
+        return result
     target, shape = result
     try:
         restore_shading(path, dag_path(shape), high_paths=[path])
@@ -1889,7 +2139,7 @@ def clean_region(shape, faces, strictness=lp_points.DEFAULT_STRICTNESS, triangul
     keep = {local[v] for v in keep if v in local} | {local[v] for v in seam}
     diagonal = float(np.linalg.norm(np.ptp(points, axis=0)))
     settings = dict(angle=FEATURE_ANGLE, crease_angle=FEATURE_CREASE,
-                    flat_tol=diagonal * FEATURE_FLAT, straight_angle=FEATURE_ANGLE,
+                    flat_tol=diagonal * lp_points.Strictness(strictness).scale * FEATURE_FLAT, straight_angle=FEATURE_ANGLE,
                     locked=frozenset(locked), keep=frozenset(keep))
     labelled = len(shaders) > 1 and face_shaders
     reduced = _points_quads(points[used], [tuple(local[v] for v in all_faces[index]) for index in region],
@@ -1980,6 +2230,160 @@ def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS, loop_fir
 
     Every shell (a separate selected mesh or an unconnected part of a combined one)
     gets its own Low; the pieces are combined into one mesh without merging."""
+    return _make_lp(hp, progress, strictness, loop_first, preview=False)
+
+
+def make_preview(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True, prepared=None):
+    """Build matching geometry. The panel owns this temporary result and undo state."""
+    return _make_lp(hp, progress, strictness, loop_first, preview=True, prepared=prepared)
+
+
+@dataclass(frozen=True)
+class _PreviewWork:
+    """Data owned by a numerical preview job. No Maya handles or scene state."""
+    points: np.ndarray
+    faces: tuple
+    size: float
+    diagonal: float
+    strictness: float
+    materials: tuple
+    locked: frozenset
+    keep: frozenset
+    rows_enabled: bool
+    channel_enabled: bool
+    cached: tuple
+    rows: object
+
+
+def prepare_preview_work(hp, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):
+    """Main-thread snapshot. Return (token, job), (None, ready inputs), or None."""
+    paths = [dag_path(node) for node in ([hp] if isinstance(hp, str) else hp)]
+    if len(paths) != 1:
+        return None
+    path = paths[0]
+    source = om.MFnMesh(path)
+    if not source.numPolygons or len(_shell_faces(source)) != 1:
+        return None
+    geometry = _source_geometry(path)
+    materials = tuple(map(tuple, _materials(source, path.instanceNumber())))
+    locked, keep = map(frozenset, _locked_pairs(path, materials))
+    level = lp_points.Strictness(strictness).level
+    rows_enabled = bool(loop_first and source.numPolygons >= 16 and len(materials[0]) <= 1
+                        and sum(len(face) == 4 for face in geometry.faces) >= .9 * len(geometry.faces))
+    channel_enabled = (rows_enabled and not keep and not _crease_indices(source.getCreaseEdges)
+                       and geometry.topology == (1, 2, 0, 0, 0))
+    # Reuse validated inputs within this UI tick, including on cache hits.
+    plans = geometry.plans
+    if ((channel_enabled and plans.get(("channel", level, locked)) is not None)
+            or (rows_enabled and plans.get(("rows", level, locked, keep)) is not None)
+            or _feature_plan_key(level, level, True, locked, keep, materials) in plans):
+        return None, (geometry, (locked, keep))
+    # Only immutable copies and ordinary Python values leave the Maya thread.
+    points = geometry.points.copy()
+    points.setflags(write=False)
+    cached = tuple((key, value is not None) for key, value in geometry.plans.items())
+    rows = (tuple((tuple(edges), dict(inner)) for edges, inner in geometry.rows[0]),
+            geometry.rows[1]) if geometry.rows is not None else None
+    work = _PreviewWork(points, geometry.faces, geometry.size, geometry.diagonal,
+                        level, materials, locked, keep, rows_enabled, channel_enabled,
+                        cached, rows)
+    token = (path.fullPathName(), geometry.handle, geometry.signature,
+             materials, locked, keep)
+    return token, work
+
+
+def run_preview_work(work, cancel=None):
+    """Worker thread. Calculate reusable plans with NumPy/Rust and no Maya API."""
+    from model_pack_lp_loops import loop_first, prepare_rows
+    from model_pack_lp_profile import swept_channel
+
+    def progress(_label=None, _fraction=None):
+        if cancel is not None and cancel.is_set():
+            raise InterruptedError("LP Maker preview superseded")
+
+    progress()
+    policy = lp_points.Strictness(work.strictness)
+    plans = {}
+    cached = dict(work.cached)
+    rows = work.rows
+    if work.rows_enabled:
+        spans = np.linalg.svd(work.points - work.points.mean(axis=0), compute_uv=False)
+        if spans[-1] > spans[0] * 1e-6:
+            if work.channel_enabled:
+                key = ("channel", work.strictness, work.locked)
+                if key not in cached:
+                    plans[key] = swept_channel(work.points, work.faces, work.locked, work.strictness)
+                progress()
+                if cached.get(key, plans.get(key) is not None):
+                    return plans, rows
+            key = ("rows", work.strictness, work.locked, work.keep)
+            if key not in cached:
+                if rows is None:
+                    rows = prepare_rows(work.faces)
+                progress()
+                reduced = loop_first(work.points, work.faces, work.size * policy.loop,
+                                     work.locked, work.keep, progress, prepared=rows)
+                plans[key] = _plan_loop_low(work.points, reduced, work.locked)
+            progress()
+            if cached.get(key, plans.get(key) is not None):
+                return plans, rows
+
+    key = _feature_plan_key(work.strictness, work.strictness, True, work.locked,
+                            work.keep, work.materials)
+    if key not in cached:
+        # The point solver builds its own HighSurface in this thread. The
+        # alternate bevel solver uses Maya and is kept on the scene thread.
+        check = SimpleNamespace(policy=policy, diagonal=work.diagonal, size=work.size,
+                                geometry=SimpleNamespace(point_data=None))
+        plans[key] = _plan_feature_low(work.points, work.faces, work.materials,
+                                       work.locked, work.keep, check, progress, True,
+                                       work.strictness)
+    progress()
+    return plans, rows
+
+
+def adopt_preview_work(token, result):
+    """Main thread. Publish plans only if the originating High is still current."""
+    path_name, identity, signature, materials, locked, keep = token
+    try:
+        if not identity.isAlive() or not identity.isValid():
+            return False
+        path = dag_path(path_name)
+        geometry = _source_geometry(path)
+        if geometry.handle.object() != identity.object() or geometry.signature != signature:
+            return False
+        current_materials = tuple(map(tuple, _materials(om.MFnMesh(path), path.instanceNumber())))
+        if current_materials != materials:
+            return False
+        if tuple(map(frozenset, _locked_pairs(path, materials))) != (locked, keep):
+            return False
+    except (RuntimeError, ValueError):
+        return False
+    plans, rows = result
+    if rows is not None:
+        geometry.rows = rows
+    for key, plan in plans.items():
+        geometry.plans[key] = plan
+        geometry.plans.move_to_end(key)
+    while len(geometry.plans) > _PLAN_CACHE_LIMIT:
+        geometry.plans.popitem(last=False)
+    return geometry, (locked, keep)
+
+
+def shade_preview(hp, result):
+    """Finish the current temporary mesh once the user pauses the slider."""
+    if result.get("pending_shading"):
+        high = dag_path(hp if isinstance(hp, str) else hp[0])
+        # Revalidate after the idle delay and share the same shading cache key
+        # with final creation. Never keep a borrowed DAG path across UI events.
+        with lp_shading.shading_session(high):
+            geometry = _source_geometry(high)
+            lp_shading.set_source_signature(high, geometry.signature, geometry.surface[0])
+            restore_shading(high, dag_path(result["mesh"]), high_paths=[high])
+        result["pending_shading"] = False
+
+
+def _make_lp(hp, progress, strictness, loop_first, *, preview, prepared=None):
     if progress is None:
         def progress(_label, _fraction):
             pass
@@ -1990,7 +2394,7 @@ def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS, loop_fir
     path = paths[0]
     name = path.transform()
     base = om.MFnDagNode(name).name()
-    name = base + "_LP"
+    name = base + ("_LP_preview" if preview else "_LP")
     fn = om.MFnMesh(path)
     source_tris = sum(cmds.polyEvaluate(p.fullPathName(), triangle=True) for p in paths)
     if not source_tris:
@@ -2009,9 +2413,13 @@ def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS, loop_fir
                     topology=_topology(shape), shells=None, join_warning=None)
 
     if len(paths) == 1 and len(_shell_faces(fn)) == 1:
-        target, shape = _single_low(path, name, progress, strictness=strictness, loop_first=loop_first)
-        return dict(name=target, mesh=shape, mode="automatic", hp_tris=source_tris,
-                    topology=_topology(shape), shells=None, join_warning=None)
+        target, shape = _single_low(path, name, progress, strictness=strictness,
+                                    loop_first=loop_first, defer_shading=preview, prepared=prepared)
+        result = dict(name=target, mesh=shape, mode="automatic", hp_tris=source_tris,
+                      topology=_topology(shape), shells=None, join_warning=None)
+        if preview:
+            result["pending_shading"] = True
+        return result
 
     # The pieces are built with undo paused; only the final copy is recorded, so
     # Undo and Redo see one clean mesh creation.

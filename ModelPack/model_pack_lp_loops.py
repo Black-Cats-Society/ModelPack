@@ -1,6 +1,6 @@
 """Edge-loop cleanup for LP Maker: remove High edges that do not shape the surface.
 
-Pure numpy (no Maya, no scipy), so the same code runs in mayapy and in tests.
+NumPy with optional Rust distance kernels (no Maya or scipy required).
 
 Stages, all measured two-sided against the ORIGINAL High surface:
 1. loop dissolve   -- quad edge loops (closed, or ending on borders/poles) are removed
@@ -18,6 +18,11 @@ from collections import defaultdict
 import numpy as np
 
 from model_pack_boolean_geometry import cross3, ring_normal
+
+try:
+    import lp_native as _native
+except ImportError:
+    _native = None
 
 
 # --------------------------------------------------------------------------- geometry
@@ -86,6 +91,10 @@ def point_tris_distance(P, A, B, C, skip=0.0):
     Points already within `skip` of a triangle interior skip the edge tests
     (the result is then exact to within `skip`)."""
     P = np.atleast_2d(P)
+    if _native is not None:
+        result = _native.local(P, A, B, C, skip)
+        if result is not None:
+            return result
     out = np.full(len(P), np.inf)
     if len(A):
         for part, distances in _chunk_distances(P, _triangle_terms(A, B, C), skip=skip):
@@ -95,6 +104,10 @@ def point_tris_distance(P, A, B, C, skip=0.0):
 
 def points_near_tris(P, A, B, C, tol):
     """Whether every point lies within tol of the triangles; stops at the first that does not."""
+    if _native is not None:
+        result = _native.local(P, A, B, C, tol * 0.05, tol)
+        if result is not None:
+            return result
     return not any(d.max() > tol for _, d in _chunk_distances(P, _triangle_terms(A, B, C), skip=tol * 0.05))
 
 
@@ -232,8 +245,8 @@ class HighSurface:
         edge = np.median(np.linalg.norm(hi - lo, axis=1))
         self.cell = max(edge * 2, self.diagonal / 256, 1e-9)
         self.lo = V.min(0) - self.cell
-        self.tgrid = _Grid(lo, hi, self.cell)
-        self.terms = _triangle_terms(self.A, self.B, self.C)
+        self._native = _native.build(self.A, self.B, self.C) if _native is not None else None
+        self.tgrid = None
         area = np.linalg.norm(cross3(self.B - self.A, self.C - self.A), axis=1) / 2
         rng = np.random.default_rng(seed)
         count = int(min(40000, max(2000, len(T) * 2)))
@@ -252,6 +265,11 @@ class HighSurface:
 
     def _by_cell(self, P, cap):
         """Yield (ids of points sharing a cell, terms of the High triangles within cap or None)."""
+        if self.tgrid is None:
+            lo = np.minimum(np.minimum(self.A, self.B), self.C)
+            hi = np.maximum(np.maximum(self.A, self.B), self.C)
+            self.tgrid = _Grid(lo, hi, self.cell)
+            self.terms = _triangle_terms(self.A, self.B, self.C)
         keys = np.floor((P - self.lo) / self.cell).astype(int)
         groups = defaultdict(list)
         for i, k in enumerate(map(tuple, keys)):
@@ -264,6 +282,10 @@ class HighSurface:
     def distance(self, P, cap):
         """Distance to the High, saturated at `cap` (anything farther returns cap)."""
         P = np.atleast_2d(P)
+        if self._native is not None:
+            result = self._native.query(P, cap)
+            if result is not None:
+                return result
         out = np.full(len(P), float(cap))
         for ids, terms in self._by_cell(P, cap):
             if terms is not None:
@@ -278,6 +300,10 @@ class HighSurface:
         cap = tol * 1.0001
         if cap <= tol:
             return True                       # saturated: tol is zero
+        if self._native is not None:
+            result = self._native.query(P, cap, tol)
+            if result is not None:
+                return result
         for ids, terms in self._by_cell(P, cap):
             if terms is None or any(d.max() > tol for _, d in
                                     _chunk_distances(P[ids], terms, skip=cap * 0.05)):
@@ -489,16 +515,22 @@ def _row_fits(V, v, sides, dropped, inner, tol):
             np.linalg.norm(delta - t[:, None] * chord, axis=1).max() <= tol)
 
 
-def loop_first(V, faces, tol, locked=frozenset(), keep=frozenset(), progress=None):
+def prepare_rows(faces):
+    """Keep only the connectivity used across Loop First tolerance changes."""
+    loops, _, neighbors = _find_loops(faces, frozenset())
+    return tuple((row['edges'], row['inner']) for row in loops
+                 if len(row['inner']) >= 4), frozenset(neighbors)
+
+
+def loop_first(V, faces, tol, locked=frozenset(), keep=frozenset(), progress=None, *, prepared=None):
     """Dissolve continuous rows on regular quad surfaces without retriangulating."""
     # Find the entire row before filtering constraints. Cutting the search at a
     # locked edge would leave an artificial termination on a regular ring.
-    loops, _, neighbors = _find_loops(faces, frozenset())
+    loops, neighbors = prepared if prepared is not None else prepare_rows(faces)
     fixed = set(keep) | {i for edge in locked for i in edge}
     candidates = []
-    for loop in loops:
-        inner = loop['inner']
-        if len(inner) < 4 or any(e in locked for e in loop['edges']) or keep.intersection(inner):
+    for edges, inner in loops:
+        if any(e in locked for e in edges) or keep.intersection(inner):
             continue
         vs = list(inner)
         a, b = np.array(list(inner.values())).T
@@ -508,18 +540,24 @@ def loop_first(V, faces, tol, locked=frozenset(), keep=frozenset(), progress=Non
         good = sum(x <= tol and i not in fixed for i, x in zip(vs, error))
         if good >= 4:
             # Rank by relative sag so an almost straight support row goes first.
-            candidates.append((np.percentile(error / length, 25), -good, loop))
+            candidates.append((np.percentile(error / length, 25), -good, (edges, inner)))
     dropped, edges, blocked = {}, set(), set()
     for i, (_, _, loop) in enumerate(sorted(candidates, key=lambda x: x[:2])):
         if progress and i % 32 == 0:
             progress(i / len(candidates))
-        inner = loop['inner']
-        crossing = {u for e in loop['edges'] if any(i in dropped for i in e) for u in e}
-        eligible = {v for v, sides in inner.items()
-                    if v not in fixed and v not in blocked and v not in crossing
-                    and v not in dropped and _row_fits(V, v, sides, dropped, inner, tol)}
+        row_edges, inner = loop
+        crossing = {u for e in row_edges if any(i in dropped for i in e) for u in e}
+        rows = [(v, sides) for v, sides in inner.items()
+                if v not in fixed and v not in blocked and v not in crossing
+                and v not in dropped]
+        fits = _native.row_fits(V, rows, dropped, inner, tol) if _native else None
+        if fits is None:
+            eligible = {v for v, sides in rows if _row_fits(V, v, sides, dropped, inner, tol)}
+        else:
+            eligible = {v for (v, sides), fit in zip(rows, fits)
+                        if fit == 1 or (fit == 2 and _row_fits(V, v, sides, dropped, inner, tol))}
         around = defaultdict(set)
-        for a, b in loop['edges']:
+        for a, b in row_edges:
             around[a].add(b)
             around[b].add(a)
         # A bend or protected feature terminates a run. Retain the endpoints

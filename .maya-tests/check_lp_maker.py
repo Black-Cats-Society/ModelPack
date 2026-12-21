@@ -866,6 +866,38 @@ class LPMaker(unittest.TestCase):
         faces = [(i, i+1, i+5, i+4) for i in range(12) if i % 4 != 3]
         self.assertIsNone(loop_first(points, faces, 0.1))
 
+    def test_strictness_sphere_and_shape_limits(self):
+        high = cmds.polySphere(sx=24, sy=16, constructionHistory=False)[0]
+        original = world_points(mesh_fn(high))
+        counts = []
+        for level in (1, 5, 10):
+            low = core.make_lp(high, strictness=level)
+            path = core.dag_path(low["mesh"])
+            self.assertEqual(core._surface_topology(path), (1, 2, 0, 0, 0))
+            self.assertFalse(cmds.polyInfo(low["mesh"], laminaFaces=True))
+            fn = om.MFnMesh(path)
+            check = core._ShapeCheck(core.dag_path(high), level)
+            # Independent upper bounds for two-way surface error at each setting.
+            typical, peak = {1: (.0121, .024), 5: (.0081, .020), 10: (.0045, .011)}[level]
+            self.assertTrue(core._within_tolerance(
+                check.surface, core._surface(fn, core._points(fn)),
+                check.diagonal * typical, check.diagonal * peak))
+            counts.append(low["topology"]["triangles"])
+            cmds.delete(low["name"])
+        self.assertLess(counts[0], counts[1])
+        self.assertLess(counts[1], counts[2])
+        self.assertLess(counts[2], 720)
+        np.testing.assert_array_equal(original, world_points(mesh_fn(high)))
+
+    def test_loose_strictness_still_rejects_damage(self):
+        high = cmds.polySphere(sx=24, sy=16, constructionHistory=False)[0]
+        low = cmds.duplicate(high)[0]
+        check = core._ShapeCheck(core.dag_path(high), 1)
+        cmds.move(0, 1, 0, low + ".vtx[20]", relative=True)
+        self.assertFalse(check.accepts(low, check_curves=False))
+        cmds.delete(low + ".f[10]")
+        self.assertFalse(check.accepts(low, check_curves=False))
+
     def test_strictness_keeps_more_of_a_rounded_edge(self):
         counts = []
         for strictness in (1, 10):

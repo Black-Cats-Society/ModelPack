@@ -22,6 +22,7 @@ Rules
 from collections import defaultdict
 
 import numpy as np
+import lp_native
 
 
 def _key(a, b):
@@ -30,9 +31,13 @@ def _key(a, b):
 
 def face_normals(V, F):
     out = np.zeros((len(F), 3))
+    crosses = lp_native.face_cross(V, F)
     for i, f in enumerate(F):
-        P = V[list(f)]
-        n = np.cross(P, np.roll(P, -1, axis=0)).sum(0)
+        if crosses is None:
+            P = V[list(f)]
+            n = np.cross(P, np.roll(P, -1, axis=0)).sum(0)
+        else:
+            n = crosses[i]
         length = np.linalg.norm(n)
         out[i] = n / length if length > 1e-30 else n
     return out
@@ -40,9 +45,14 @@ def face_normals(V, F):
 
 def face_areas(V, F):
     out = np.zeros(len(F))
+    crosses = lp_native.face_cross(V, F)
     for i, f in enumerate(F):
-        P = V[list(f)]
-        out[i] = 0.5 * np.linalg.norm(np.cross(P, np.roll(P, -1, axis=0)).sum(0))
+        if crosses is None:
+            P = V[list(f)]
+            n = np.cross(P, np.roll(P, -1, axis=0)).sum(0)
+        else:
+            n = crosses[i]
+        out[i] = 0.5 * np.linalg.norm(n)
     return out
 
 
@@ -180,7 +190,16 @@ def plan(V, F, angle=1.0, planar_angle=None, straight_angle=None, locked=frozens
     feature = set()
     soft = []
     limit = angle if crease_angle is None else crease_angle
+    shared = [(e, fs) for e, fs in edges.items() if len(fs) == 2 and e not in locked]
+    cosines = lp_native.edge_cos(normals, [fs for _, fs in shared])
+    sharp = set()
+    if cosines is not None and 0 <= limit < 180:
+        cutoff = np.cos(np.radians(limit))
+        sharp = {e for (e, _), value in zip(shared, cosines) if value < cutoff - 1e-12}
     for e, fs in edges.items():
+        if e in sharp or e in locked or len(fs) != 2:
+            feature.add(e)
+            continue
         a = dihedral(normals, fs)
         if e in locked or len(fs) != 2 or a > limit:
             feature.add(e)

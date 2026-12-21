@@ -163,7 +163,7 @@ def _build(ring_points, around, along, rows, columns):
     return vertices, faces, hard_edges
 
 
-def profile_meshes(points, faces, hard_edges, diagonal):
+def profile_meshes(points, faces, hard_edges, diagonal, tolerance_scale=1.):
     """Yield aligned quad rows only for meshes with a consistent capped profile."""
     caps = [index for index, face in enumerate(faces) if len(face) != 4]
     if len(caps) != 2 or min(len(faces[index]) for index in caps) < 6:
@@ -183,7 +183,7 @@ def profile_meshes(points, faces, hard_edges, diagonal):
     row_tolerance = min(diagonal * 0.003, thickness * 0.024)
     column_tolerance = min(diagonal * 0.0028, thickness * 0.028)
     mirrors = _mirrors(ring_points, diagonal * 0.004)
-    for scale in (1.0, 0.5):
+    for scale in (tolerance_scale, tolerance_scale * .5):
         rows, columns = _coarsen(ring_points, around, along, mirrors, row_tolerance * scale,
                                  column_tolerance * scale)
         if len(columns) >= 4 and len(rows) * len(columns) < rings.size:
@@ -305,7 +305,8 @@ def swept_channel(points, faces, locked, strictness):
     sharp = set(np.flatnonzero(turn > 60))
     if len(sharp) != 4:
         return None
-    tol = width * np.interp(strictness, [1, 5, 10], [0.0058, 0.0052, 0.001])
+    from model_pack_lp_points import Strictness
+    tol = width * Strictness(strictness).channel
     # Group tangent-to-tangent arcs. The two short end walls are bounded
     # by consecutive isolated corners in the cyclic list of features.
     groups = []

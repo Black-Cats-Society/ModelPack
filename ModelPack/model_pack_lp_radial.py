@@ -179,7 +179,7 @@ def _connect_rings(outer, inner):
     return faces
 
 
-def radial_meshes(points, faces, triangles):
+def radial_meshes(points, faces, triangles, tolerance_scale=1.):
     """Yield concentric alternatives for a disk with a circular open rim."""
     border = _ordered_border(faces)
     frame = _circular_frame(points[border]) if border else None
@@ -192,7 +192,7 @@ def radial_meshes(points, faces, triangles):
     max_radius = profile[:, 0].max()
     max_segments = len(border) // 8 * 8
     for profile_error, chord_error in ((0.014, 0.009), (0.008, 0.009), (0.004, 0.005)):
-        sections = _simplify_profile(profile, max_radius * profile_error)
+        sections = _simplify_profile(profile, max_radius * profile_error * tolerance_scale)
         sections = np.vstack((sections[:-1][sections[:-1, 0] > max_radius * 1e-6],
                               sections[-1:]))
         vertices, faces = [], []
@@ -204,7 +204,7 @@ def radial_meshes(points, faces, triangles):
                 # The large rim controls the silhouette. Smaller sections can
                 # take a longer angular step as they approach the pole.
                 interior_allowance = 1 + 1.6 * (1 - ring_radius / max_radius)
-                sagitta = max_radius * chord_error * interior_allowance
+                sagitta = max_radius * chord_error * interior_allowance * tolerance_scale
                 angle = math.acos(max(0, 1 - sagitta / ring_radius))
                 count = min(max_segments, 8 * math.ceil(math.pi / angle / 8))
             ring = list(range(len(vertices), len(vertices) + count))

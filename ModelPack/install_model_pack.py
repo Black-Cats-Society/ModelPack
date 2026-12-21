@@ -4,7 +4,7 @@ import hashlib
 import json
 import sys
 
-VERSION='0.1.250-recurve-fastdraft'
+VERSION='0.1.251-recurve-fastdraft'
 ANNOTATION='Model Pack by Black Cats Society'
 REQUIRED=('launch_model_pack.py','tube_resection.py','model_pack_modifier_nodes.py',
           'model_pack_fast_mirror_node.py','model_pack_paths.py','slide_for_maya/core.py',
@@ -46,6 +46,7 @@ REQUIRED += ('model_pack_nonplanar_hp.py', 'model_pack_customize.py', 'model_pac
 
 REQUIRED += ('model_pack_symmetry.py', 'model_pack_conform_lattice.py', 'model_pack_conform_lattice_geometry.py')
 
+REQUIRED += ('lp_native.py', 'lp_geometry_v1.dll', 'lp_geometry_v2.dll', 'lp_geometry_v3.dll')
 REQUIRED += ('model_pack_duplicator.py', 'model_pack_spline_array.py', 'model_pack_intersection_curve.py')
 
 def validate_package(folder):

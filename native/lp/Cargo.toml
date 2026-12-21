@@ -1,0 +1,13 @@
+[package]
+name = "lp_geometry_v3"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+
