@@ -510,24 +510,27 @@ def irregular_patch(points, uv, direction, eps):
     return np.asarray(result), faces, {i: i for i in range(len(points))}
 
 
-def prepare_projection(references, border):
+def prepare_projection(references, border, cache=None):
     paths = [path for path in references if path.isValid()]
     if not paths:
         return None
     samples = [om.MPoint(*p) for p in border[::max(1, len(border)//8)]]
 
     def distance(path):
+        if cache is not None:
+            tree = cache.get(path).tree
+            return sum((om.MPoint(tree.getClosestPoint(p).point)-p).length() for p in samples)
         mesh = om.MFnMesh(path)
         return sum((mesh.getClosestPoint(p, om.MSpace.kWorld)[0]-p).length() for p in samples)
 
-    path = min(paths, key=distance)
+    score, path = min(((distance(p), p) for p in paths), key=lambda pair: pair[0])
     contour = np.vstack((border, border[0]))
     try:
-        surface = Surface(path, [Guide(path.fullPathName(), border, contour, True)])
+        surface = Surface(path, [Guide(path.fullPathName(), border, contour, True)], cache)
     except ValueError:
         return None
     edge_length = np.median(np.linalg.norm(np.roll(border, -1, axis=0)-border, axis=1))
-    reach = max(1.5*edge_length, distance(path)/len(samples))
+    reach = max(1.5*edge_length, score/len(samples))
     return surface, reach
 
 
@@ -617,7 +620,7 @@ def divided_patches(points, uv, direction, eps, angles, axes, trailing, step):
             yield np.asarray(positions), faces, dict(enumerate(range(count)))
 
 
-def build_fill(target, edge_ids, references=(), snap=True):
+def build_fill(target, edge_ids, references=(), snap=True, cache=None):
     if len(edge_ids) < 3:
         raise ValueError("Нужен простой замкнутый контур LP.")
     ring, border, centers, trailing = ordered_border(target, edge_ids)
@@ -644,7 +647,7 @@ def build_fill(target, edge_ids, references=(), snap=True):
             if np.isfinite(score):
                 ranked.append((score, variant))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    prepared = prepare_projection(references, border) if snap else None
+    prepared = prepare_projection(references, border, cache) if snap else None
     result = ranked[0][1] if ranked else None
     if prepared is not None and ranked:
         projected = []

@@ -484,7 +484,7 @@ class Draft:
         self.guides = [replace(guide, controls=guide_controls(guide.points, guide.closed, density))
                        for guide in self.guides]
 
-    def smooth(self, references):
+    def smooth(self, references, cache=None):
         paths = {path.fullPathName(): path for path in references if path.isValid()}
         surfaces = {}
         changes = {}
@@ -492,7 +492,8 @@ class Draft:
             if (self.selected is not None and self.selected != i) or guide.source not in paths:
                 continue
             if guide.source not in surfaces:
-                surfaces[guide.source] = world_surface(paths[guide.source])
+                path = paths[guide.source]
+                surfaces[guide.source] = cache.get(path).surface() if cache is not None else world_surface(path)
             _, intersector = surfaces[guide.source]
 
             def project(point):
@@ -732,7 +733,7 @@ class Draft:
             index = drag["guide"]
             edited = self.guides[index]
             if edited is not drag["original"]:
-                project, _ = surface(om.MFnMesh(drag["path"]))
+                project, _ = surface(om.MFnMesh(drag["path"]), getattr(viewport, "hp_cache", None))
                 points = edited.points.copy()
                 for i in np.flatnonzero(drag["weights"] > 0):
                     points[i] = project(points[i])
@@ -826,7 +827,15 @@ class Draft:
         return guides
 
 
-def surface(mesh):
+def surface(mesh, cache=None):
+    if cache is not None:
+        tree = cache.get(mesh.dagPath()).tree
+
+        def hit(point):
+            return tree.getClosestPoint(om.MPoint(*point))
+
+        return lambda p: np.array(xyz(hit(p).point)), lambda p: np.array(xyz(hit(p).normal))
+
     def project(point):
         return np.array(xyz(mesh.getClosestPoint(om.MPoint(*point), om.MSpace.kWorld)[0]))
 
@@ -837,7 +846,7 @@ def surface(mesh):
     return project, normal
 
 
-def draft_mesh(guides, references, ring_segments, target=None):
+def draft_mesh(guides, references, ring_segments, target=None, cache=None):
     vertices, faces, bindings = [], [], {}
     anchored = any(any(guide.anchors) for guide in guides)
     if anchored and target is None:
@@ -855,7 +864,7 @@ def draft_mesh(guides, references, ring_segments, target=None):
                         points[side] = border.resolve(anchor, points[side])
                 group[i] = replace(guide, points=points)
         scale = np.linalg.norm(np.ptp(np.concatenate([guide.points for guide in group]), axis=0))
-        project, normal = surface(om.MFnMesh(path))
+        project, normal = surface(om.MFnMesh(path), cache)
         points, polygons, mapped = network(group, max(1e-8, scale * .0035), project, normal,
                                            ring_segments, border, scale)
         faces.extend(tuple(i+len(vertices) for i in face) for face in polygons)

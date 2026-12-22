@@ -1,6 +1,7 @@
 """Quad patches from the editable guides used by Retop Strokes."""
 
 from collections import defaultdict, deque
+from time import perf_counter
 
 import numpy as np
 from maya.api import OpenMaya as om
@@ -19,17 +20,206 @@ def sample(points, count, closed=False):
     return resample(points, np.linspace(0, arc[-1], count, endpoint=not closed), arc)
 
 
+def _dot(a, b):
+    return np.einsum("ij,ij->i", a, b)
+
+
+def _closest_triangle_point(triangles, point):
+    """Test interior plane projections and the three clamped edges."""
+    a, b, c = triangles.transpose(1, 0, 2)
+    ab, ac = b-a, c-a
+    n = np.cross(ab, ac)
+    nn = _dot(n, n)
+    cross = np.cross(n, point-a)
+    u, v = _dot(ac, cross), -_dot(ab, cross)
+    inside = (nn > 0) & (u >= 0) & (v >= 0) & (u+v <= nn)
+    candidates = []
+    if inside.any():
+        scale = _dot(point-a, n)[inside] / nn[inside]
+        candidates.append(point - n[inside]*scale[:, None])
+    for start, edge in ((a, ab), (a, ac), (b, c-b)):
+        length = _dot(edge, edge)
+        t = np.divide(_dot(point-start, edge), length, out=np.zeros_like(length), where=length > 0)
+        candidates.append(start + edge*np.clip(t, 0, 1)[:, None])
+    candidates = np.concatenate(candidates)
+    delta = candidates-point
+    return candidates[_dot(delta, delta).argmin()]
+
+
+class _TriangleBlocks:
+    """Group nearby triangles by Morton order. Box distances bound every member."""
+    size = 128
+    group = 8
+
+    def __init__(self, geometry, faces):
+        mesh = om.MFnMesh(geometry)
+        vertices = np.asarray(mesh.getPoints())[:, :3].copy()
+        counts, ids = mesh.getTriangles()
+        triangles = np.asarray(ids, dtype=np.int32).reshape(-1, 3)
+        if faces is not None:
+            mask = np.zeros(len(counts), dtype=bool)
+            mask[faces] = True
+            triangles = triangles[np.repeat(mask, np.asarray(counts))]
+        centers = sum(vertices[t] for t in triangles.T) / 3
+        span = np.ptp(centers, axis=0)
+        cells = ((centers-centers.min(axis=0))*(1023/np.where(span > 0, span, 1))).astype(np.uint32)
+        codes = np.zeros(len(cells), dtype=np.uint32)
+        for axis, values in enumerate(cells.T):
+            for bit in range(10):
+                codes |= ((values >> bit) & 1) << (3*bit+axis)
+        self.vertices = vertices
+        self.ids = triangles[codes.argsort(kind="stable")]
+        starts = np.arange(0, len(triangles)*3, self.group*3)
+        flat = self.ids.ravel()
+        self.group_low = np.column_stack([np.minimum.reduceat(col[flat], starts) for col in vertices.T])
+        self.group_high = np.column_stack([np.maximum.reduceat(col[flat], starts) for col in vertices.T])
+
+        starts = np.arange(0, len(self.group_low), self.size//self.group)
+        self.low = np.minimum.reduceat(self.group_low, starts, axis=0)
+        self.high = np.maximum.reduceat(self.group_high, starts, axis=0)
+
+    def nearest(self, point):
+        delta = np.maximum(np.maximum(self.low-point, point-self.high), 0)
+        bounds = _dot(delta, delta)
+        seed = bounds.argmin()
+        start = seed*self.size
+        best = _closest_triangle_point(self.vertices[self.ids[start:start+self.size]], point)
+        limit = np.sum((best-point)**2)
+        bounds[seed] = np.inf
+        blocks = np.flatnonzero(bounds <= limit)
+        # Limit peak memory even for a query at the center of a sphere.
+        for offset in range(0, len(blocks), 64):
+            batch = blocks[offset:offset+64]
+            batch = batch[bounds[batch] <= limit]
+            if not len(batch):
+                continue
+            count = self.size//self.group
+            groups = (batch[:, None]*count + np.arange(count)).ravel()
+            groups = groups[groups < len(self.group_low)]
+            gap = np.maximum(np.maximum(self.group_low[groups]-point, point-self.group_high[groups]), 0)
+            groups = groups[_dot(gap, gap) <= limit]
+            if not len(groups):
+                continue
+            rows = (groups[:, None]*self.group + np.arange(self.group)).ravel()
+            candidate = _closest_triangle_point(self.vertices[self.ids[rows[rows < len(self.ids)]]], point)
+            distance = np.sum((candidate-point)**2)
+            if distance < limit:
+                best, limit = candidate, distance
+        return om.MPoint(*best)
+
+
+class _SurfaceSearch:
+    def __init__(self, geometry, path, faces=None):
+        self.native = om.MMeshIntersector()
+        if faces is None:
+            self.native.create(geometry, om.MMatrix())
+        else:
+            self.native.create(geometry, om.MMatrix(), faces)
+        self.geometry = geometry
+        self.faces = faces
+        self.blocks = None
+        box = om.MFnDagNode(path).boundingBox
+        box.transformUsing(path.inclusiveMatrix())
+        self.radius = (box.max-box.min).length()*.025
+        self.flat = [(i, box.min[i]) for i in range(3) if box.min[i] == box.max[i]]
+        count = len(faces) if faces is not None else om.MFnMesh(geometry).numPolygons
+        self.large = count >= 10000
+        # A few isolated misses cost less than building triangle blocks.
+        self.native_budget = min(.25, max(.02, count*4e-7))
+
+    def getClosestPoint(self, point):
+        if not self.large or not self.radius:
+            return self.native.getClosestPoint(point)
+        if self.flat:
+            # Removing a constant squared distance preserves the nearest triangle.
+            point = om.MPoint(point)
+            for axis, value in self.flat:
+                point[axis] = value
+        hit = self.native.getClosestPoint(point, self.radius)
+        if hit is not None:
+            return hit
+        if self.blocks is None and self.native_budget > 0:
+            start = perf_counter()
+            hit = self.native.getClosestPoint(point)
+            self.native_budget -= perf_counter()-start
+            return hit
+        if self.blocks is None:
+            self.blocks = _TriangleBlocks(self.geometry, self.faces)
+        nearest = self.blocks.nearest(np.array(xyz(point)))
+        # Retain Maya's face ID, barycentric coordinates and interpolated normal.
+        return self.native.getClosestPoint(nearest)
+
+
+class HPIndex:
+    def __init__(self, path):
+        self.holder, self.geometry = world_mesh(path)
+        self.tree = _SurfaceSearch(self.geometry, path)
+        self.active_shell = None
+        self.shell_tree = None
+        self.shells = None
+
+    def surface(self):
+        return self.holder, self.tree
+
+
+class HPCache:
+    """Lazy world-space indices owned by the active Retop viewport."""
+    def __init__(self):
+        self.entries = {}
+
+    def clear(self):
+        for _, _, _, callbacks in self.entries.values():
+            for callback in callbacks:
+                try:
+                    om.MMessage.removeCallback(callback)
+                except RuntimeError:
+                    pass
+        self.entries.clear()
+
+    def get(self, path):
+        key = path.fullPathName()
+        matrix = tuple(path.inclusiveMatrix())
+        entry = self.entries.get(key)
+        if entry and (not entry[0].isValid() or entry[0] != path):
+            self.clear()
+            entry = None
+        if entry is None:
+            callbacks = []
+            entry = [om.MDagPath(path), matrix, None, callbacks]
+
+            def dirty(*_):
+                entry[2] = None
+
+            def changed(message, *_):
+                if message & (om.MNodeMessage.kAttributeSet | om.MNodeMessage.kConnectionMade |
+                              om.MNodeMessage.kConnectionBroken):
+                    dirty()
+
+            self.entries[key] = entry
+            try:
+                callbacks.append(om.MNodeMessage.addNodeDirtyCallback(path.node(), dirty))
+                callbacks.append(om.MNodeMessage.addAttributeChangedCallback(path.node(), changed))
+            except Exception:
+                self.clear()
+                raise
+        if entry[2] is None or entry[1] != matrix:
+            entry[2] = HPIndex(path)
+            entry[1] = matrix
+        return entry[2]
+
+
 class Surface:
     """Keep queries on the HP shell supporting the guides, in world space."""
 
-    def __init__(self, path, guides):
-        self.holder, geometry = world_mesh(path)
-        mesh = om.MFnMesh(geometry)
-        count, shell_ids = mesh.getMeshShellsIds(om.MFn.kMeshPolygonComponent)
+    def __init__(self, path, guides, cache=None):
+        index = cache.get(path) if cache is not None else HPIndex(path)
+        self.holder, self.tree = index.surface()
+        geometry = index.geometry
+        if index.shells is None:
+            index.shells = om.MFnMesh(geometry).getMeshShellsIds(om.MFn.kMeshPolygonComponent)
+        count, shell_ids = index.shells
         if not count:
             raise ValueError("Поверхность HP не содержит полигонов.")
-        self.tree = om.MMeshIntersector()
-        self.tree.create(geometry, om.MMatrix())
         if count == 1:
             return
         shells = {shell_ids[self.hit(point).face] for guide in guides
@@ -37,7 +227,12 @@ class Surface:
         if len(shells) != 1:
             raise ValueError("Обведите участок на одной связной поверхности HP.")
         shell = shells.pop()
-        self.tree.create(geometry, om.MMatrix(), [i for i, index in enumerate(shell_ids) if index == shell])
+        # A shell restriction must never modify the shared full index.
+        if index.active_shell != shell:
+            faces = np.flatnonzero(np.asarray(shell_ids) == shell).tolist()
+            index.shell_tree = _SurfaceSearch(geometry, path, faces)
+            index.active_shell = shell
+        self.tree = index.shell_tree
 
     def hit(self, point):
         return self.tree.getClosestPoint(om.MPoint(*point))
@@ -474,7 +669,7 @@ def stitch(target, points, faces):
     return faces, bindings
 
 
-def build(mode, guides, references, u, v, width, target=None):
+def build(mode, guides, references, u, v, width, target=None, cache=None):
     if not guides:
         raise ValueError("Нарисуйте штрих на HP.")
     if mode == "Loft" and len(guides) < 2:
@@ -485,7 +680,7 @@ def build(mode, guides, references, u, v, width, target=None):
     path = next((p for p in references if p.isValid() and p.fullPathName() == guide.source), None)
     if path is None or any(other.source != guide.source for other in guides):
         raise ValueError("Штрихи должны лежать на одном меше HP.")
-    surface = Surface(path, guides)
+    surface = Surface(path, guides, cache)
     seams = ()
     binding = {}
     if mode == "Strip":

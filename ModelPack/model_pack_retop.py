@@ -9,13 +9,13 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from shiboken6 import isValid, wrapInstance
 
 from model_pack_bevel.session import without_undo
-from model_pack_nonplanar_hp import selected_meshes, world_mesh, world_surface
+from model_pack_nonplanar_hp import selected_meshes
 from model_pack_draft.core import intersect_plane, path_for, raycast, ui_distance
 from model_pack_linear_shift.overlay import Canvas, Projection
 from model_pack_retop_depth import DepthDisplay, RetopIsolation
 from model_pack_retop_edit import commit as commit_stroke, update_points
 from model_pack_retop_strokes import Draft as StrokeDraft, append_faces, draft_mesh
-from model_pack_retop_smart import MODES as SMART_MODES, boundary_edges, build as smart_mesh, quad_outline
+from model_pack_retop_smart import HPCache, HPIndex, MODES as SMART_MODES, boundary_edges, build as smart_mesh, quad_outline
 from model_pack_retop_fill import build_fill
 
 TRIPO_RETOPO_VISIBLE = False
@@ -141,15 +141,13 @@ def vertex_connections(mesh, count):
     return neighbors, borders
 
 
-def snap_positions(target, references):
+def snap_positions(target, references, cache=None):
     points = om.MFnMesh(target).getPoints(om.MSpace.kWorld)
     neighbors, _ = vertex_connections(target, len(points))
     surfaces = []
     for path in references:
-        holder, geometry = world_mesh(path)
-        tree = om.MMeshIntersector()
-        tree.create(geometry)
-        surfaces.append((holder, geometry, tree, om.MItMeshPolygon(path), {}))
+        index = cache.get(path) if cache is not None else HPIndex(path)
+        surfaces.append((index.holder, index.geometry, index.tree, om.MItMeshPolygon(path), {}))
 
     def nearest(point):
         candidates = [(index, tree.getClosestPoint(point))
@@ -426,9 +424,7 @@ class Viewport(QtCore.QObject):
         self.selection_points = []
         self.selection_lines = []
         self.selection_faces = []
-        self.brush_reference = None
-        self.brush_surface = None
-        self.brush_surface_callbacks = []
+        self.hp_cache = HPCache()
         self.tracking = None
         self.saved_cursor = None
         self.work_cursor = None
@@ -502,7 +498,7 @@ class Viewport(QtCore.QObject):
         self.stroke_live = None
         self.reset_smart_preview()
         self.stroke_projection_key = None
-        self.clear_brush_surface()
+        self.hp_cache.clear()
         self.clear_border_geometry()
         self.generation += 1
         self.frame.clear()
@@ -968,7 +964,7 @@ class Viewport(QtCore.QObject):
         key = loop, snap
         if key not in self.fill_cache:
             try:
-                patch = build_fill(self.panel.session.target, loop, self.panel.session.references, snap)
+                patch = build_fill(self.panel.session.target, loop, self.panel.session.references, snap, cache=self.hp_cache)
                 self.fill_cache[key] = patch, ""
             except (RuntimeError, ValueError) as error:
                 self.fill_cache[key] = None, str(error)
@@ -1221,7 +1217,7 @@ class Viewport(QtCore.QObject):
     def edit_snap_surfaces(self):
         if not self.panel.snap_enabled.isChecked():
             return []
-        return [world_surface(path) for path in self.panel.session.references if path.isValid()]
+        return [self.hp_cache.get(path).surface() for path in self.panel.session.references if path.isValid()]
 
     @staticmethod
     def snap_edit_positions(positions, surfaces):
@@ -1857,7 +1853,7 @@ class Viewport(QtCore.QObject):
             cmds.polyCloseBorder(component, constructionHistory=False)
         elif mode == "Заполнить":
             patch = build_fill(target, self.border_loop(edges, index), self.panel.session.references,
-                               self.panel.snap_enabled.isChecked())
+                               self.panel.snap_enabled.isChecked(), cache=self.hp_cache)
             self.commit_patch("Retop Fill", patch.points, patch.faces, patch.bindings)
             self.clear_fill_preview()
         elif mode == "Коллапс":
@@ -2203,38 +2199,6 @@ class Viewport(QtCore.QObject):
                     self.queue_edit(self.create_face)
         self.hover = self.edge = None
 
-    def clear_brush_surface(self):
-        for callback in self.brush_surface_callbacks:
-            try:
-                om.MMessage.removeCallback(callback)
-            except RuntimeError:
-                pass
-        self.brush_surface_callbacks.clear()
-        self.brush_reference = None
-        self.brush_surface = None
-
-    def brush_surface_for(self, path):
-        reference = (om.MDagPath(path), tuple(path.inclusiveMatrix()))
-        if self.brush_reference != reference:
-            self.clear_brush_surface()
-            node = path.node()
-            self.brush_surface_callbacks.append(
-                om.MNodeMessage.addNodeDirtyCallback(node, self.invalidate_brush_surface))
-            self.brush_surface_callbacks.append(
-                om.MNodeMessage.addAttributeChangedCallback(node, self.brush_surface_attribute_changed))
-            self.brush_reference = reference
-        if self.brush_surface is None:
-            self.brush_surface = world_surface(path)
-        return self.brush_surface
-
-    def invalidate_brush_surface(self, *_):
-        self.brush_surface = None
-
-    def brush_surface_attribute_changed(self, message, *_):
-        if message & (om.MNodeMessage.kAttributeSet | om.MNodeMessage.kConnectionMade |
-                      om.MNodeMessage.kConnectionBroken):
-            self.invalidate_brush_surface()
-
     def symmetry_pairs(self, target, points):
         toolbox = getattr(self.panel, 'toolbox', None)
         panel = getattr(toolbox, '_symmetry_panel', None)
@@ -2270,9 +2234,9 @@ class Viewport(QtCore.QObject):
         surface = None
         if snap:
             if hp_hit is not None:
-                surface = self.brush_surface_for(hp_hit.path)
+                surface = self.hp_cache.get(hp_hit.path).surface()
             else:
-                surfaces = [world_surface(path) for path in self.panel.session.references if path.isValid()]
+                surfaces = [self.hp_cache.get(path).surface() for path in self.panel.session.references if path.isValid()]
                 if surfaces:
                     surface = min(surfaces, key=lambda item: (
                         om.MPoint(item[1].getClosestPoint(hit.point).point) - hit.point).length())
@@ -3137,7 +3101,7 @@ class Viewport(QtCore.QObject):
         panel = self.panel
         return smart_mesh(panel.smart_mode.currentText(), self.strokes.guides, panel.session.references,
                           panel.smart_u.value(), panel.smart_v.value(), panel.smart_width.value(),
-                          panel.session.target)
+                          panel.session.target, cache=self.hp_cache)
 
     def update_smart_preview(self):
         panel = self.panel
@@ -3200,7 +3164,7 @@ class Viewport(QtCore.QObject):
             points, faces, bindings = self.build_smart_patch()
         else:
             points, faces, bindings = draft_mesh(self.strokes.guides, session.references,
-                                                 self.panel.ring_segments, session.target)
+                                                 self.panel.ring_segments, session.target, cache=self.hp_cache)
             if not faces:
                 raise ValueError("Штрихи не образуют замкнутые ячейки или кольца с продольным штрихом.")
         self.commit_patch("Smart Retopo" if smart else "Retop Strokes", points, faces, bindings)
@@ -4034,7 +3998,7 @@ class Panel(QtWidgets.QGroupBox):
         if target is None:
             raise ValueError("Назначьте LP перед прилипанием.")
         self.viewport.brush_finish()
-        positions = snap_positions(target, self.session.references)
+        positions = snap_positions(target, self.session.references, self.viewport.hp_cache if self.viewport.mode else None)
         selected = self.selected_vertices()
         if selected is not None:
             positions = {index: point for index, point in positions.items() if index in selected}
@@ -4170,7 +4134,7 @@ class Panel(QtWidgets.QGroupBox):
     def smooth_strokes(self):
         draft = self.viewport.strokes
         if draft is not None and draft.drag is None:
-            self.viewport.queue_edit(lambda: draft.smooth(self.session.references))
+            self.viewport.queue_edit(lambda: draft.smooth(self.session.references, self.viewport.hp_cache))
 
     def native_context_enabled(self, depth=None):
         if depth is None:
