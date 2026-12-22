@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.253-recurve-fastdraft",
+  "tag_name": "v0.1.254-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-22T08:14:55Z",
-  "body": "## Model Pack 0.1.253\n\nReCurve now stores its geometry snapshots under separate hidden history transforms. This prevents disconnected intermediate shapes from being picked up as stale geometry by FBX export. When editing an existing mesh, eligible legacy ReCurve sources move with their connections intact. Referenced, locked, instanced and specially connected shapes are skipped.\n\nVerified on Windows in Maya 2027.1 with interactive Multi-Cut, face deletion and Auto Merge on a copy with history. Reimported FBX counts matched the viewport at each stage. The extracted package also passed ReCurve source migration and undo/redo checks.\n\nDownload ModelPack.zip for manual installation. ExtrudeX is obtained separately.\r\n",
+  "published_at": "2026-12-22T17:46:24Z",
+  "body": "Model Pack 0.1.254 improves Retopo responsiveness on dense HP meshes.\n\n- Reuse world-space surface indices for Auto Snap, brush edits, Cut, Slide, Collapse, Fill and Smart Retopo.\n- Reuse connected-shell indices while rebuilding Quadrangulation previews.\n- Accelerate distant closest-surface queries with bounded searches and a lazy triangle index. Geometry and transform changes invalidate the cache.\n- Reuse the surface index when releasing stroke handles, smoothing strokes and building stroke meshes.\n\nVerified on Windows with Maya 2027 standalone and offscreen Qt. All 32 Retopo regression tests passed against the release source and the extracted ZIP. Separate symmetry and undo/redo checks passed. The extracted package passed installer inventory and SHA-256 validation. Interactive installation and viewport performance on the user's production HP were not tested.\n\nOn a 250,000-quad plane, warm Quadrangulation rebuilds averaged about 1.9 ms. Curved surfaces have smaller gains, and initial index creation still takes time.\n\nDownload ModelPack.zip for manual installation. ExtrudeX is obtained separately.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.253-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.253-recurve-fastdraft/ModelPack_0.1.253-recurve-fastdraft.zip",
-      "size": 3896936,
-      "digest": "sha256:5754d6ea4f65421f7fda71400f9d25efa631ae97c9e61d509badf9e944dbdbcf"
+      "name": "ModelPack_0.1.254-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.254-recurve-fastdraft/ModelPack_0.1.254-recurve-fastdraft.zip",
+      "size": 3899180,
+      "digest": "sha256:f3623cefeb94d5cfcea6abfdd5f066153da331e13766496742cf4daaea254e1f"
     }
   ]
 }
