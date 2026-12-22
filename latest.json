@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.252-recurve-fastdraft",
+  "tag_name": "v0.1.253-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-22T07:21:34Z",
-  "body": "## Model Pack 0.1.252\n\n- Fixed Along Loop and Across Loop in the Selection palette. The direction is now consistent on both initial and repeated clicks.\n- Added left and right arrows to the Selection value field for precise one-unit adjustments, with automatic repetition while holding a button.\n\nVerified in Maya 2027 Standalone on Windows with offscreen Qt, including distinct loop/ring selections, repeat clicks, arrow stepping and fresh archive validation.\n\nDownload **ModelPack.zip** for manual installation. ExtrudeX remains a separately obtained vendor package.\r\n",
+  "published_at": "2026-12-22T08:14:55Z",
+  "body": "## Model Pack 0.1.253\n\nReCurve now stores its geometry snapshots under separate hidden history transforms. This prevents disconnected intermediate shapes from being picked up as stale geometry by FBX export. When editing an existing mesh, eligible legacy ReCurve sources move with their connections intact. Referenced, locked, instanced and specially connected shapes are skipped.\n\nVerified on Windows in Maya 2027.1 with interactive Multi-Cut, face deletion and Auto Merge on a copy with history. Reimported FBX counts matched the viewport at each stage. The extracted package also passed ReCurve source migration and undo/redo checks.\n\nDownload ModelPack.zip for manual installation. ExtrudeX is obtained separately.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.252-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.252-recurve-fastdraft/ModelPack_0.1.252-recurve-fastdraft.zip",
-      "size": 3896465,
-      "digest": "sha256:0c693f7528cce0f37366a75f77b6d80772f608946dcd18fe03658822058541e3"
+      "name": "ModelPack_0.1.253-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.253-recurve-fastdraft/ModelPack_0.1.253-recurve-fastdraft.zip",
+      "size": 3896936,
+      "digest": "sha256:5754d6ea4f65421f7fda71400f9d25efa631ae97c9e61d509badf9e944dbdbcf"
     }
   ]
 }
