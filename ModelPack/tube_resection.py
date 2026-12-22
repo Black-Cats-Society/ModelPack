@@ -1731,7 +1731,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ('Hole', 'Retop Отверстия', self.tool_selection_holes),
             ('Grow', 'Grow', lambda: self.tool_selection_grow()),
             ('Shrink', 'Shrink', lambda: self.tool_selection_grow(shrink=True)),
-            ('Along Loop', 'Along Loop', self.tool_selection_periodic),
+            ('Along Loop', 'Along Loop', lambda: self.tool_selection_periodic(across=False)),
             ('Across Loop', 'Across Ring', lambda: self.tool_selection_periodic(across=True)),
         )
         self.selection_actions = {}
@@ -1766,7 +1766,28 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         self.selection_value.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
         self.selection_value.setAlignment(QtCore.Qt.AlignCenter)
         self.selection_value.setKeyboardTracking(False)
-        self.selection_value.setStyleSheet('QDoubleSpinBox { padding: 0; min-width: 0; border-radius: 10px; }')
+        self.selection_value.setStyleSheet(
+            'QDoubleSpinBox { padding: 0 20px; min-width: 0; border-radius: 10px; }'
+            'QToolButton { border: none; background: transparent; padding: 0; min-width: 0; border-radius: 8px; }'
+            'QToolButton:hover { background: rgba(255,255,255,35); }'
+            'QToolButton:pressed { background: rgba(255,255,255,60); }')
+        self.selection_value.setMinimumWidth(84)
+        steps = QtWidgets.QHBoxLayout(self.selection_value)
+        steps.setContentsMargins(1, 0, 1, 0)
+        steps.setSpacing(0)
+        for direction, label, action in (
+                (QtCore.Qt.LeftArrow, 'Уменьшить', self.selection_value.stepDown),
+                (QtCore.Qt.RightArrow, 'Увеличить', self.selection_value.stepUp)):
+            if direction == QtCore.Qt.RightArrow:
+                steps.addStretch()
+            arrow = QtWidgets.QToolButton(self.selection_value)
+            arrow.setArrowType(direction)
+            arrow.setAccessibleName(label)
+            arrow.setFocusPolicy(QtCore.Qt.NoFocus)
+            arrow.setFixedSize(19, 20)
+            arrow.setAutoRepeat(True)
+            arrow.clicked.connect(action)
+            steps.addWidget(arrow)
         self.selection_slider = QtWidgets.QSlider(QtCore.Qt.Vertical, self.selection_panel)
         self.selection_slider.setStyleSheet(
             'QSlider::groove:vertical { width: 4px; background: #373737; border-radius: 2px; }'
