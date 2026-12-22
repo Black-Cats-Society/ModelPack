@@ -609,6 +609,10 @@ class MeshSource:
             if self.face_materials is not None:
                 om.MFnMeshData(self.before).copyObjectGroups(before)
             self.modifier = None
+            if self._legacy_sources(dag):
+                self.modifier = om.MDagModifier()
+                parent = self._history_holder(self.modifier)
+                self._move_legacy_sources(dag, self.modifier, parent)
             self.connected = False
             self.redo()
             self.write(before)
@@ -621,9 +625,12 @@ class MeshSource:
                 cached = before
             if cached.isNull():cached=before
             self.cached_before = before if cached == before else copy_mesh_data(cached)
-        parent = dag.transform()
+        # Keep snapshots outside the edited transform. Some Maya tools and FBX
+        # can resolve a disconnected intermediate sibling as the actual mesh.
         self.modifier = om.MDagModifier()
-        self.node = self.modifier.createNode('mesh',parent)
+        parent = self._history_holder(self.modifier)
+        self._move_legacy_sources(dag, self.modifier, parent)
+        self.node = self.modifier.createNode('mesh', parent)
         self.modifier.renameNode(self.node,'recurveSource#')
         node_fn = om.MFnDependencyNode(self.node)
         self.modifier.newPlugValueBool(node_fn.findPlug('intermediateObject',False),True)
@@ -637,6 +644,39 @@ class MeshSource:
         self.modifier.connect(self.output,destination)
         self.connected = False
         self.redo()
+
+    @staticmethod
+    def _history_holder(modifier):
+        parent = modifier.createNode('transform')
+        modifier.renameNode(parent, 'recurveHistory#')
+        holder = om.MFnDependencyNode(parent)
+        modifier.newPlugValueBool(holder.findPlug('visibility', False), False)
+        modifier.newPlugValueBool(holder.findPlug('hiddenInOutliner', False), True)
+        return parent
+
+    @staticmethod
+    def _legacy_sources(dag):
+        parent = om.MFnDagNode(dag.transform())
+        sources = []
+        for index in range(parent.childCount()):
+            node = parent.child(index)
+            if not node.hasFn(om.MFn.kMesh):
+                continue
+            fn = om.MFnDagNode(node)
+            if (not fn.isIntermediateObject or fn.isInstanced()
+                    or fn.isFromReferencedFile or fn.isLocked
+                    or not fn.name().split(':')[-1].startswith('recurveSource')):
+                continue
+            # The snapshot's outMesh is object-space data. Other connections
+            # could depend on its DAG parent and must be left intact.
+            if all(plug == fn.findPlug('outMesh', False) for plug in fn.getConnections()):
+                sources.append(node)
+        return sources
+
+    @classmethod
+    def _move_legacy_sources(cls, dag, modifier, parent):
+        for node in cls._legacy_sources(dag):
+            modifier.reparentNode(node, parent)
 
     def redo(self):
         if not self.connected:
