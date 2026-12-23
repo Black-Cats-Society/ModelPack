@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.256-recurve-fastdraft",
+  "tag_name": "v0.1.257-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-23T07:20:26Z",
-  "body": "**Upgrading an older installation blocked by ReCurve?** [Download ModelPack_Update_256.py](https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.256-recurve-fastdraft/ModelPack_Update_256.py), drag the file into the Maya viewport and confirm the destination. Save your work and exit all Maya sessions. The script downloads the verified 0.1.256 package and installs it after exit. No manual extraction is required. Internet access and a writable existing ModelPack or ModelPack_ReCurve installation are required.\r\n\r\nAfter Install is confirmed, updates that need to replace loaded plugins such as ReCurve can now wait for all Maya processes to exit. The background installer verifies the archive again and uses the existing transactional rollback. Obsolete modules are retired only if their bytes match the previous manifest. Separate vendor packages are excluded.\n\nFor manual installation, close Maya and extract ModelPack.zip over the existing ModelPack folder. Subsequent updates can use the new installer. ExtrudeX is obtained separately.\n\nTested with Windows Maya 2027 standalone and offscreen Qt, including worker handoff, archive tampering, module cleanup and rollback. Other running sessions were simulated in the isolated worker test.\r\n",
+  "published_at": "2026-12-23T07:59:12Z",
+  "body": "Edge Flow → Space centers a selected edge loop between its two adjacent quad rows. Multiple parallel loops distribute evenly. Preserve Shape projects back onto the original surface. Use Equal Length for spacing along an open chain.\n\nDocked tool sections now reserve height for all button rows and scroll when space is limited. Checked on Windows with Maya 2027 standalone and offscreen Qt at 100%, 150% and 200% scale, including loop centering and undo/redo.\n\nFor older installations, drag ModelPack_Update_257.py into Maya, confirm the destination, save your work and exit all Maya sessions. ModelPack.zip is also available for manual installation. ExtrudeX is separate.",
   "assets": [
     {
-      "name": "ModelPack_0.1.256-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.256-recurve-fastdraft/ModelPack_0.1.256-recurve-fastdraft.zip",
-      "size": 3901936,
-      "digest": "sha256:ae9fa043e917a5ea2e72b4e73e5b35bd10871beb75ccee31a44532589e26d0b1"
+      "name": "ModelPack_0.1.257-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.257-recurve-fastdraft/ModelPack_0.1.257-recurve-fastdraft.zip",
+      "size": 3902806,
+      "digest": "sha256:07fc6c9e3ab271e02d96c84e4eb70aadc6932f58b1fd88380aa8807b4d8c2e3f"
     }
   ]
 }
