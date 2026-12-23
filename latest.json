@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.254-recurve-fastdraft",
+  "tag_name": "v0.1.255-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-22T17:46:24Z",
-  "body": "Model Pack 0.1.254 improves Retopo responsiveness on dense HP meshes.\n\n- Reuse world-space surface indices for Auto Snap, brush edits, Cut, Slide, Collapse, Fill and Smart Retopo.\n- Reuse connected-shell indices while rebuilding Quadrangulation previews.\n- Accelerate distant closest-surface queries with bounded searches and a lazy triangle index. Geometry and transform changes invalidate the cache.\n- Reuse the surface index when releasing stroke handles, smoothing strokes and building stroke meshes.\n\nVerified on Windows with Maya 2027 standalone and offscreen Qt. All 32 Retopo regression tests passed against the release source and the extracted ZIP. Separate symmetry and undo/redo checks passed. The extracted package passed installer inventory and SHA-256 validation. Interactive installation and viewport performance on the user's production HP were not tested.\n\nOn a 250,000-quad plane, warm Quadrangulation rebuilds averaged about 1.9 ms. Curved surfaces have smaller gains, and initial index creation still takes time.\n\nDownload ModelPack.zip for manual installation. ExtrudeX is obtained separately.\r\n",
+  "published_at": "2026-12-23T06:01:59Z",
+  "body": "Equal Length keeps open chain endpoints and junctions fixed. Interior vertices are spaced along each original path. Preserve Shape additionally anchors turns of 1 degree or more. Fixed spans determine their own spacing, so manual length is disabled for pinned selections. Single isolated edges stay in place. Tested on Windows with Maya 2027 standalone and offscreen Qt, including undo and redo. ExtrudeX is obtained separately.",
   "assets": [
     {
-      "name": "ModelPack_0.1.254-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.254-recurve-fastdraft/ModelPack_0.1.254-recurve-fastdraft.zip",
-      "size": 3899180,
-      "digest": "sha256:f3623cefeb94d5cfcea6abfdd5f066153da331e13766496742cf4daaea254e1f"
+      "name": "ModelPack_0.1.255-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.255-recurve-fastdraft/ModelPack_0.1.255-recurve-fastdraft.zip",
+      "size": 3899809,
+      "digest": "sha256:b6e5535f2bc70244eb3ebc728e130184c3ff97d614f2f11962b3e1629d3f49da"
     }
   ]
 }
