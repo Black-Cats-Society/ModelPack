@@ -404,7 +404,7 @@ class _InstallJob(QtCore.QObject):
             self._finish("scheduled", "Обновление после выхода из Maya",
                          f"Model Pack {version} скачан. Сохраните работу и закройте все сеансы Maya. "
                          "Установка начнётся автоматически. Повторно нажимать Install не нужно.",
-                         detail="\n".join(str(item.get("relative", "")) for item in error.conflicts),
+                         detail="\n".join(str(item.get("process") or item.get("relative", "")) for item in error.conflicts),
                          icon=QtWidgets.QMessageBox.Icon.Information)
         except self._installer.ReleaseBusy as error:
             reason = getattr(error, "reason", "") or "Maya занята"

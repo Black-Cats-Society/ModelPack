@@ -437,7 +437,7 @@ def _other_maya_processes():
             and _is_maya_process_name(item.get("name"))]
 
 
-def _other_maya_reason():
+def _other_maya_reason(*, defer_live=False):
     """None when safe, else a conservative reason to refuse the install."""
     try:
         others = _other_maya_processes()
@@ -451,10 +451,14 @@ def _other_maya_reason():
             live.append(str(item.get("name") or "Maya") + " (pid " + str(pid) + ")")
     if not live:
         return None
-    return ("Another live Maya session may be reading the Model Pack files ("
-            + ", ".join(sorted(set(live)))
-            + "). Close every other Maya session, then press Install again. "
-            "No files were changed.")
+    sessions = sorted(set(live))
+    reason = "Открыты другие сеансы Maya: " + ", ".join(sessions)
+    if defer_live:
+        raise ReleaseRestartRequired(reason, [
+            {"kind": "maya-session", "process": session} for session in sessions
+        ])
+    return reason
+
 
 
 def _batch_maya():
@@ -2151,7 +2155,7 @@ def _commit(package, root, members, staging, journal):
         # An older session cannot cooperate with our lock.  Refuse before the
         # first canonical byte changes instead of letting two Maya processes
         # load/rewrite the same package concurrently.
-        maya_reason = _other_maya_reason()
+        maya_reason = _other_maya_reason(defer_live=True)
         if maya_reason:
             raise ReleaseBusy(maya_reason)
         # Journal retirements as replacements with no new file. The same
@@ -2213,7 +2217,7 @@ def _commit(package, root, members, staging, journal):
             changed.append(relative)
         journal["phase"] = "committed"
         _write_journal(staging, journal)
-    except ReleaseBusy:
+    except (ReleaseBusy, ReleaseRestartRequired):
         raise
     except Exception as error:
         rollback_errors = _rollback(actions, created,
