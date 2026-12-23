@@ -405,7 +405,7 @@ class ToolPanels:
             row=QtWidgets.QHBoxLayout();layout.addLayout(row)
             for label,mode,tip in (
                     ('Relax','relax','Релакс вдоль выбранных контуров или полосы поперечных рёбер. Плоскости границ и крайние точки сохраняются. Ctrl+Z — отменить.'),
-                    ('Space','space','Равномерный шаг вдоль цепочки или между поперечными рёбрами полосы. Крайние точки сохраняются. Ctrl+Z — отменить.')):
+                    ('Space','space','Поместить луп посередине между соседними лупами. Несколько лупов распределяются равномерно. Preserve Shape проецирует результат на исходную поверхность. Ctrl+Z — отменить.')):
                 button=QtWidgets.QPushButton(label,panel);button.setMinimumHeight(32);button.setAutoDefault(False)
                 button.setObjectName('edgeFlow'+label);button.setToolTip(tip)
                 button.clicked.connect(lambda checked=False,value=mode:self._edge_flow_action(value))

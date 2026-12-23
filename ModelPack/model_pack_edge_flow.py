@@ -687,8 +687,69 @@ def _path_positions(fn, points, vertices, closed, mode, surface_vertices=None):
     return positions
 
 
+def _center_loops(fn, points, edges, preserve_shape):
+    """Trace transverse quad edges between fixed, unselected neighbors."""
+    rails = {}
+    edge_it = om.MItMeshEdge(fn.dagPath())
+    message = 'Для Space выберите луп между двумя рядами четырёхугольников без развилок.'
+    for edge in edges:
+        a, b = fn.getEdgeVertices(edge)
+        edge_it.setIndex(edge)
+        faces = edge_it.getConnectedFaces()
+        if len(faces) != 2:
+            raise ValueError(message)
+        for face in faces:
+            quad = list(fn.getPolygonVertices(face))
+            if len(quad) != 4:
+                raise ValueError(message)
+            for vertex, partner in ((a, b), (b, a)):
+                i = quad.index(vertex)
+                side = quad[i-1] if quad[i-1] != partner else quad[(i+1) % 4]
+                rails.setdefault(vertex, set()).add(side)
+    if any(len(pair) != 2 for pair in rails.values()):
+        raise ValueError(message)
+    surface = om.MItMeshVertex(fn.dagPath()) if preserve_shape else None
+    positions = {}
+    remaining = set(rails)
+    for vertex, pair in rails.items():
+        if vertex not in remaining:
+            continue
+        anchors = pair.difference(rails)
+        if not anchors:
+            continue
+        start = min(anchors)
+        previous, current = start, vertex
+        row = []
+        while current in rails:
+            if current not in remaining or previous not in rails[current]:
+                raise ValueError(message)
+            remaining.remove(current)
+            row.append(current)
+            previous, current = current, next(iter(rails[current] - {previous}))
+        delta = points[current] - points[start]
+        if current == start or delta.length() <= 1e-12:
+            raise ValueError(message)
+        for i, v in enumerate(row, 1):
+            target = points[start] + delta * (i / (len(row) + 1))
+            if surface is not None:
+                target = _on_surface(fn, surface, v, target)
+                if target is None:
+                    raise ValueError('Space: не удалось сохранить исходную поверхность.')
+            if (target - points[v]).length() > 1e-10:
+                positions[v] = target
+    if remaining:
+        raise ValueError(message)
+    return positions
+
+
 def positions_for(fn, edges, mode, *, preserve_shape=False):
     points=fn.getPoints(om.MSpace.kWorld);positions={}
+    if mode == 'space':
+        paths = chains(fn, edges)
+        if any(len(path) > 2 for path, _ in paths):
+            if any(len(path) == 2 for path, _ in paths):
+                raise ValueError('Для Space выделите лупы отдельно от одиночных рёбер.')
+            return _center_loops(fn, points, edges, preserve_shape)
     surface_vertices = (om.MItMeshVertex(fn.dagPath())
                         if preserve_shape and mode == 'relax' else None)
     for vertices,closed in flow_paths(fn,edges):

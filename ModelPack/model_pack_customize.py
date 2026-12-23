@@ -99,7 +99,8 @@ class Customization(QtCore.QObject):
             button.installEventFilter(self)
         for body in self.bodies:
             body.setAcceptDrops(True)
-            body.setMinimumHeight(34)
+            # Reserve a drop target even in an empty section. Let Qt sum all rows.
+            body.layout().setRowMinimumHeight(0, 34)
             body.installEventFilter(self)
         saved = read_setting(ORDER)
         mesh_order_revision = 'ModelPack_MeshOrder20261206'
