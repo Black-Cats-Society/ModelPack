@@ -7,8 +7,7 @@ Maya's Qt main thread. The offer, confirmation and download progress are all
 closed before the installer's idle check, because the update bridge treats
 modal dialogs and focused text editors as active user work.
 
-Some releases replace restart-sensitive files.  The installer refuses those
-before changing anything; the user must restart Maya and retry.
+Restart-sensitive releases are applied by an isolated worker after Maya exits.
 """
 
 import importlib
@@ -395,11 +394,18 @@ class _InstallJob(QtCore.QObject):
                 archive, root=self._root, expected_sha256=sha256,
                 expected_version=version or None, reload_ui=True)
         except self._installer.ReleaseRestartRequired as error:
-            self._finish("restart-required", "Нужен перезапуск Maya",
-                         "Обновление не установлено: релиз заменяет загруженный нативный "
-                         "плагин или файл, который нельзя безопасно перезагрузить. "
-                         "Файлы Model Pack не изменены. Перезапустите Maya и установите "
-                         "обновление снова.", detail=str(error))
+            try:
+                self._installer.schedule_exit_install(archive, self._root, sha256, version)
+            except Exception as failure:
+                self._finish("failed", "Не удалось отложить обновление",
+                             "Файлы плагина не изменены. Повторите установку.",
+                             detail=str(failure))
+                return
+            self._finish("scheduled", "Обновление после выхода из Maya",
+                         f"Model Pack {version} скачан. Сохраните работу и закройте все сеансы Maya. "
+                         "Установка начнётся автоматически. Повторно нажимать Install не нужно.",
+                         detail="\n".join(str(item.get("relative", "")) for item in error.conflicts),
+                         icon=QtWidgets.QMessageBox.Icon.Information)
         except self._installer.ReleaseBusy as error:
             reason = getattr(error, "reason", "") or "Maya занята"
             self._finish("busy", "Model Pack Is Busy",
@@ -793,15 +799,9 @@ class _ReleaseCheck(QtCore.QObject):
         tag = release.get("tag_name") or "?"
         box.setText(f"Установить Model Pack {tag}?")
         box.setInformativeText(
-            "Архив релиза будет скачан с GitHub и проверен по SHA-256, затем файлы "
-            "Model Pack будут заменены, а открытая панель попытается "
-            "перезагрузиться. Обычно перезапуск Maya не нужен, но некоторые "
-            "обновления (например, замена загруженного нативного плагина или "
-            "другого чувствительного к перезагрузке файла) требуют перезапуска "
-            "Maya: установщик остановится до изменения файлов, после чего "
-            "перезапустите Maya и повторите установку. Если живая перезагрузка "
-            "панели не удастся, установщик восстановит прежние файлы или попросит "
-            "перезапустить Maya.\n\n"
+            "Архив будет проверен по SHA-256. Если Maya использует файлы плагина, "
+            "обновление установится автоматически после закрытия всех сеансов Maya. "
+            "Устаревшие модули из прежнего пакета будут удалены, если они не изменялись. "
             "Сохраните работу и завершите активные инструменты."
         )
         install = box.addButton("Install", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
@@ -836,6 +836,27 @@ def check(window, manual=False):
     """Request an update check from the Maya Qt thread without blocking it."""
     if window is None or not isValid(window):
         return
+    try:
+        installer = _fresh_installer_for_ui()
+        status = installer.exit_status()
+        state = status.get("state")
+        if state == "waiting":
+            if manual:
+                _show_result("Обновление ожидает выхода", "Закройте все сеансы Maya для установки.",
+                             icon=QtWidgets.QMessageBox.Icon.Information)
+            return
+        if state in ("installed", "failed"):
+            installer._exit_status(installer.ROOT).unlink(missing_ok=True)
+            if state == "failed":
+                _show_result("Обновление не завершено", "Проверьте детали и повторите установку.",
+                             detail=status.get("error"))
+            else:
+                _show_result("Обновление установлено", "Model Pack " + status["version"],
+                             icon=QtWidgets.QMessageBox.Icon.Information)
+            if not manual:
+                return
+    except (OSError, ValueError, AttributeError, _InstallerModuleError):
+        pass
     checker = getattr(window, "_model_pack_release_check", None)
     # A toolbox reload re-executes this module and defines a new _ReleaseCheck
     # class.  Do not reuse an instance made by the previous module generation.

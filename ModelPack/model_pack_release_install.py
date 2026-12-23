@@ -177,7 +177,7 @@ class ReleaseRestartRequired(ReleaseError):
 
     Maya cannot unload a live native plugin (or nodes retained by its undo
     queue), so this release must wait for a Maya restart.  The release dialog
-    should show the message and retry after restart; do not unload anything.
+    may schedule an isolated installer after exit. Never unload live nodes.
     """
 
     def __init__(self, message, conflicts):
@@ -482,6 +482,8 @@ def _idle_reason():
     interactive tools, so the fallback is safe there; every other environment
     fails closed.
     """
+    if __name__ == "__main__" and sys.flags.isolated and sys.flags.no_site:
+        return None
     batch = _batch_maya()
     no_ui = batch is True or _no_ui()
     try:
@@ -2115,6 +2117,24 @@ def _commit_order(members):
     return first + rest + ["package_manifest.json"]
 
 
+def _obsolete_modules(root, members):
+    current = {name.casefold() for name in members}
+    old = _current_manifest(root).get("files", {})
+    if not isinstance(old, dict):
+        return {}
+    obsolete = {}
+    for name, digest in old.items():
+        key = name.casefold()
+        if (key in current or key.startswith("vendor/") or
+                not key.endswith((".py", ".mll", ".bundle", ".so", ".pyd"))):
+            continue
+        _safe_relative(name, package_prefix=False)
+        path = _target_path(root, name)
+        if path.is_file() and _sha256_file(path) == digest:
+            obsolete[name] = digest
+    return obsolete
+
+
 def _commit(package, root, members, staging, journal):
     backup_root = Path(staging) / "backup"
     actions = journal["actions"]
@@ -2134,6 +2154,23 @@ def _commit(package, root, members, staging, journal):
         maya_reason = _other_maya_reason()
         if maya_reason:
             raise ReleaseBusy(maya_reason)
+        # Journal retirements as replacements with no new file. The same
+        # backup recovery works across crashes and failed live reloads.
+        for relative, digest in journal.get("obsolete", {}).items():
+            target = _target_path(root, relative)
+            if _sha256_file(target) != digest:
+                _fail("Obsolete module changed during installation: " + relative)
+            backup = backup_root / relative
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            action = dict(kind="replaced", relative=relative, target=str(target),
+                          backup=str(backup), original_sha256=digest,
+                          installed_sha256=None, status="pending")
+            actions.append(action)
+            _write_journal(staging, journal)
+            _replace_file(target, backup)
+            action["status"] = "done"
+            _write_journal(staging, journal)
+            changed.append(relative)
         for relative in ordered:
             source = Path(package).joinpath(*relative.split("/"))
             target = _target_path(root, relative)
@@ -2206,7 +2243,7 @@ def _commit(package, root, members, staging, journal):
 
 
 def apply_archive(archive, root=ROOT, *, expected_sha256, expected_version=None,
-                  reload_ui=True, progress=None):
+                  reload_ui=True, progress=None, _exit_baseline=None):
     """Install a downloaded release ZIP into the canonical folder.
 
     Must run on Maya's Qt main thread.  The archive is re-hashed before any
@@ -2239,6 +2276,8 @@ def apply_archive(archive, root=ROOT, *, expected_sha256, expected_version=None,
     preserve_staging = False
     try:
         _recover_before_install(root)
+        if _exit_baseline is not None and _sha256_file(root / "package_manifest.json") != _exit_baseline:
+            _fail("Пока Maya закрывалась, версия Model Pack изменилась. Повторите проверку.")
         _current_manifest(root)
         try:
             staging = Path(tempfile.mkdtemp(
@@ -2264,9 +2303,13 @@ def apply_archive(archive, root=ROOT, *, expected_sha256, expected_version=None,
             _fail("Release archive has no package_manifest.json.")
         _verify_installed_members(installed, manifest)
         changed_members = _changed_members(package, root, installed)
+        journal["obsolete"] = _obsolete_modules(root, installed)
+        changed_members.extend(journal["obsolete"])
         native_conflicts = _native_plugin_conflicts(changed_members, root)
         sensitive_conflicts = _reload_sensitive_conflicts(changed_members)
         conflicts = native_conflicts + sensitive_conflicts
+        if _exit_baseline is not None and __name__ == "__main__" and sys.flags.isolated and not _other_maya_reason():
+            conflicts = [item for item in conflicts if item.get("kind") != "bridge"]
         if conflicts:
             labels = []
             for item in conflicts:
@@ -2515,3 +2558,105 @@ def install_release(release, root=ROOT, *, reload_ui=True, progress=None):
         )
     result.update(version=plan["version"], tag=plan["tag"], url=plan["url"])
     return result
+
+
+def _exit_status(root):
+    return root.parent / _STATE_DIR / (root.name + "-after-exit.json")
+
+
+def exit_status(root=ROOT):
+    path = _exit_status(Path(root).resolve())
+    try:
+        job = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if job.get("state") == "waiting" and not _pid_alive(job.get("pid")):
+        job.update(state="failed", error="Установщик был прерван. Повторите обновление.")
+    return job
+
+
+def schedule_exit_install(archive, root, digest, version):
+    """Keep the verified download beyond the dialog's temporary directory."""
+    import subprocess
+    root = _guard_root(root)
+    exe = Path(sys.executable).with_name("mayapy.exe" if os.name == "nt" else "mayapy")
+    if not exe.is_file():
+        _fail("Не найден mayapy рядом с Maya.")
+    lock = _acquire_install_lock(root)
+    try:
+        if exit_status(root).get("state") == "waiting":
+            raise ReleaseBusy("Обновление уже ожидает закрытия Maya.")
+        status = _exit_status(root)
+        status.parent.mkdir(exist_ok=True)
+        if status.parent.is_symlink():
+            _fail("Invalid update state directory.")
+        folder = Path(tempfile.mkdtemp(prefix="exit-", dir=str(status.parent)))
+        try:
+            saved = folder / "release.zip"
+            shutil.copyfile(archive, saved)
+            if _sha256_file(saved) != digest:
+                _fail("Archive checksum mismatch.")
+            baseline = _sha256_file(root / "package_manifest.json")
+            args = [str(exe), "-I", "-S", str(Path(__file__).resolve()), "--after-exit",
+                    str(root), str(saved), digest, version, baseline, str(os.getpid())]
+            options = ({"creationflags": subprocess.CREATE_NO_WINDOW}
+                       if os.name == "nt" else {"start_new_session": True})
+            process = subprocess.Popen(args, cwd=str(folder.parent), stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+            # Detect a missing Python runtime or failed import before confirming.
+            for _ in range(100):
+                if (folder / "ready").exists():
+                    break
+                if process.poll() is not None:
+                    _fail("Не удалось запустить фоновый установщик mayapy.")
+                time.sleep(.025)
+            else:
+                _fail("Фоновый установщик не подтвердил запуск.")
+            job = dict(state="waiting", version=version, pid=process.pid, folder=folder.name)
+            _write_json_atomic(status, job)
+            return job
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+    finally:
+        _release_install_lock(lock)
+
+
+def _after_exit(root, saved, digest, version, baseline, owner):
+    root, saved = Path(root), Path(saved)
+    status = _exit_status(root)
+    if saved.parent.parent != status.parent or not saved.parent.name.startswith("exit-"):
+        _fail("Invalid deferred archive location.")
+    (saved.parent / "ready").touch()
+    # The parent publishes ownership only after the worker starts.
+    for _ in range(100):
+        job = exit_status(root)
+        if job.get("pid") == os.getpid() and job.get("folder") == saved.parent.name:
+            break
+        time.sleep(.1)
+    else:
+        return
+    try:
+        while _pid_alive(owner):
+            time.sleep(.4)
+        while _other_maya_processes():
+            time.sleep(1)
+        if exit_status(root) != job:
+            return
+        apply_archive(saved, root, expected_sha256=digest, expected_version=version,
+                      reload_ui=False, _exit_baseline=baseline)
+        job.update(state="installed")
+    except Exception as error:
+        job.update(state="failed", error=str(error))
+    finally:
+        try:
+            saved.unlink(missing_ok=True)
+            (saved.parent / "ready").unlink(missing_ok=True)
+            saved.parent.rmdir()
+        except OSError:
+            pass
+    _write_json_atomic(status, job)
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--after-exit"]:
+    _after_exit(*sys.argv[2:])
