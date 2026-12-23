@@ -144,10 +144,11 @@ class EdgeFlowLength(QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.button = QtWidgets.QPushButton('Equal Length', self)
+        self.preserve_shape = getattr(panel, 'preserve_shape', None)
         self.button.setObjectName('edgeFlowEqualLength')
         self.button.setMinimumHeight(32)
         self.button.setAutoDefault(False)
-        self.button.setToolTip('Выровнять длину выбранных рёбер по средней. Затем можно задать общую длину.')
+        self.button.setToolTip('Концы открытых цепочек закреплены. Шаг определяется длиной цепочки. Preserve Shape дополнительно фиксирует сгибы от 1°.')
         layout.addWidget(self.button)
         row = QtWidgets.QHBoxLayout()
         layout.addLayout(row)
@@ -188,7 +189,15 @@ class EdgeFlowLength(QtWidgets.QWidget):
         from model_pack_edge_flow import EqualLength
         self.reset()
         try:
-            self.session = EqualLength.capture()
+            preserve = self.preserve_shape is not None and self.preserve_shape.isChecked()
+            self.session = EqualLength.capture(preserve_shape=preserve)
+            if self.session.fixed_ends:
+                try:
+                    self._apply_length(self.session.default_length)
+                finally:
+                    self.reset()
+                    self.spin.clear()
+                return
             length = self.session.default_length
             self.slider_limit = length * 2.0
             value = self._scene_units(length)
@@ -402,7 +411,7 @@ class ToolPanels:
                 button.clicked.connect(lambda checked=False,value=mode:self._edge_flow_action(value))
                 row.addWidget(button);setattr(panel,mode,button)
             panel.preserve_shape = QtWidgets.QCheckBox('Preserve Shape', panel)
-            panel.preserve_shape.setToolTip('При Relax сглаживает контур, удерживая вершины на исходной поверхности меша.')
+            panel.preserve_shape.setToolTip('Relax удерживает вершины на поверхности. Equal Length сохраняет концы и сгибы от 1°, отключая общую длину.')
             layout.addWidget(panel.preserve_shape)
             row=QtWidgets.QHBoxLayout();layout.addLayout(row);panel.reference=None
             panel.set_reference=QtWidgets.QPushButton('Set Reference',panel)
@@ -419,6 +428,7 @@ class ToolPanels:
             panel.reference_hint.setStyleSheet('color:#a4adb7;font-size:10px;')
             layout.addWidget(panel.reference_hint)
             panel.edge_length = EdgeFlowLength(panel)
+            panel.preserve_shape.toggled.connect(panel.edge_length.reset)
             layout.addWidget(panel.edge_length)
         elif kind=='make_planar':
             self._show_planar_controls(panel,layout)

@@ -88,8 +88,35 @@ def _equal_length_components(points, pairs):
     return components
 
 
+def _pinned_spans(points, pairs, preserve_shape):
+    """Keep junctions and profile breaks fixed. Walk each straight run once."""
+    links = {}
+    for a, b in pairs:
+        links.setdefault(a, []).append(b)
+        links.setdefault(b, []).append(a)
+    pins = set()
+    for v, neighbors in links.items():
+        if len(neighbors) != 2:
+            pins.add(v)
+            continue
+        a, b = neighbors
+        if preserve_shape and (points[v]-points[a]).normal() * (points[b]-points[v]).normal() < math.cos(math.radians(1)):
+            pins.add(v)
+    result = {}
+    for start in sorted(pins):
+        for neighbor in links[start]:
+            path = [start, neighbor]
+            while path[-1] not in pins:
+                a, b = links[path[-1]]
+                path.append(b if a == path[-2] else a)
+            if path[-1] >= start:
+                result.update((v, om.MPoint(points[v])) for v in path)
+                result.update(_path_positions(None, points, path, False, 'space'))
+    return result
+
+
 class _LengthMesh:
-    def __init__(self, mesh, edges):
+    def __init__(self, mesh, edges, preserve_shape=False):
         fn = _mesh_fn(mesh)
         self.handle = om.MObjectHandle(fn.object())
         self.topology = topology(fn)
@@ -99,8 +126,9 @@ class _LengthMesh:
         self.lengths = [(points[b] - points[a]).length() for a, b in pairs]
         if any(not math.isfinite(length) or length <= 1e-12 for length in self.lengths):
             raise ValueError('В выделении есть ребро нулевой длины.')
-        self.components = _equal_length_components(points, pairs)
-        self.original = {v: om.MPoint(points[v]) for _, offsets in self.components for v in offsets}
+        self.original = {v: om.MPoint(points[v]) for pair in pairs for v in pair}
+        self.preserved = _pinned_spans(points, pairs, preserve_shape)
+        self.components = _equal_length_components(points, [(a, b) for a, b in pairs if a not in self.preserved])
         self.faces = []
         faces = set()
         vertex = om.MItMeshVertex(fn.dagPath())
@@ -130,8 +158,9 @@ class _LengthMesh:
         raise ValueError('Меш изменился. Запустите Equal Length на текущем выделении заново.')
 
     def positions(self, length):
-        result = {v: center + offset * length for center, offsets in self.components
-                  for v, offset in offsets.items()}
+        result = dict(self.preserved)
+        result.update((v, center + offset * length) for center, offsets in self.components
+                      for v, offset in offsets.items())
         for ids, original, normal in self.faces:
             a, b, c = (result.get(v, point) for v, point in zip(ids, original))
             area = ((b - a) ^ (c - a)) * normal
@@ -143,20 +172,23 @@ class _LengthMesh:
 class EqualLength:
     """Recompute equal-length edges from one captured selection and shape."""
 
-    def __init__(self, targets):
-        self.items = [_LengthMesh(mesh, edges) for mesh, edges in targets.items() if edges]
+    def __init__(self, targets, preserve_shape=False):
+        self.items = [_LengthMesh(mesh, edges, preserve_shape) for mesh, edges in targets.items() if edges]
         lengths = [length for item in self.items for length in item.lengths]
         if not lengths:
             raise ValueError('Выделите рёбра для Equal Length.')
+        self.fixed_ends = any(item.preserved for item in self.items)
         self.default_length = sum(lengths) / len(lengths)
 
     @classmethod
-    def capture(cls):
-        return cls(selected_edges())
+    def capture(cls, preserve_shape=False):
+        return cls(selected_edges(), preserve_shape)
 
     def _jobs(self, length):
         if length is not None and (not math.isfinite(length) or length <= 1e-12):
             raise ValueError('Длина ребра должна быть положительной.')
+        if self.fixed_ends and length is not None and length != self.default_length:
+            raise ValueError('Крайние вершины закреплены. Шаг определяется длиной каждого участка.')
         return [(item.resolve(), item.original if length is None else item.positions(length))
                 for item in self.items]
 
