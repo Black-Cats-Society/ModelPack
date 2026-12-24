@@ -96,6 +96,7 @@ class Panel(QtWidgets.QGroupBox):
         self._preview_busy = False
         self._preview_node = None
         self._hidden_sources = []
+        self._finished_low = None
         self._pending_shading = None
         self._preview_callbacks = []
         self._preview_timer = QtCore.QTimer(self)
@@ -239,11 +240,26 @@ class Panel(QtWidgets.QGroupBox):
         else:
             self.clear_preview()
 
+    def _on_finished_low(self):
+        """The Low just made is not a High for the preview until another mesh is selected."""
+        low = self._finished_low and self._node_path(self._finished_low)
+        if not low:
+            return False  # none yet, or undone: Redo brings the same shape back
+        try:
+            others = {path.fullPathName() for path in selected_meshes()} - {low}
+        except ValueError:
+            return True
+        # Undo and Redo step through old selections while the Low still exists.
+        if others and not (om.MGlobal.isUndoing() or om.MGlobal.isRedoing()):
+            self._finished_low = None
+        return not others
+
     def _schedule_preview(self, *_):
         self._cancel_work()
         self._shade_steps = None
         self._shade_timer.stop()
-        if self._preview_active and self.preview.isChecked() and not self._preview_busy:
+        finished = self._on_finished_low()  # also notes another mesh while the preview is off
+        if self._preview_active and self.preview.isChecked() and not self._preview_busy and not finished:
             if not self.strictness.isSliderDown() or not self._preview_timer.isActive():
                 self._preview_timer.start()
 
@@ -532,6 +548,8 @@ class Panel(QtWidgets.QGroupBox):
             if views:
                 _include_low(views, result["mesh"].rsplit("|", 1)[0])
             cmds.select(result["name"], replace=True)
+            # The shape, not the transform: undoing a replaced High keeps the transform.
+            self._finished_low = om.MObjectHandle(core.dag_path(result["mesh"]).node())
             done = True
         finally:
             try:

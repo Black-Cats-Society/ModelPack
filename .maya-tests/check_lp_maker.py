@@ -585,6 +585,53 @@ class LPMaker(unittest.TestCase):
         self.assertEqual(result["topology"]["vertices"], 8)
         self.assertEqual(result["topology"]["quads"], 6)
 
+    def _open_box(self, crack=False):
+        """Subdivided box without a bottom; crack: one edge is split on one side only."""
+        cube = cmds.polyCube(width=4, height=4, depth=4, subdivisionsX=4, subdivisionsY=4,
+                             subdivisionsZ=4, constructionHistory=False)[0]
+        fn = mesh_fn(cube)
+        points = [om.MPoint(point) for point in fn.getPoints()]
+        faces = [list(face) for face in core._faces(fn)
+                 if any(points[vertex].y > -1.99 for vertex in face)]
+        if crack:
+            top = next(face for face in faces if all(points[v].y > 1.99 and abs(points[v].x) < 1.01
+                                                     and abs(points[v].z) < 1.01 for v in face))
+            points.append(om.MPoint((om.MVector(points[top[0]]) + om.MVector(points[top[1]])) / 2))
+            top.insert(1, len(points) - 1)
+        used = sorted({vertex for face in faces for vertex in face})
+        index = {vertex: number for number, vertex in enumerate(used)}
+        node = cmds.createNode("transform", name="open")
+        om.MFnMesh().create([points[vertex] for vertex in used], [len(face) for face in faces],
+                            [index[vertex] for face in faces for vertex in face],
+                            parent=om.MSelectionList().add(node).getDependNode(0))
+        cmds.sets(node, edit=True, forceElement="initialShadingGroup")
+        cmds.delete(cube)
+        return node
+
+    def test_straight_crack_in_the_high_does_not_block_the_clean_low(self):
+        plain = core.make_lp(self._open_box(), loop_first=False)["topology"]
+        high = self._open_box(crack=True)
+        self.assertEqual(core._surface_topology(core.dag_path(high))[:3], (1, 0, 2))
+        self.assertEqual(core._surface_topology(core.dag_path(high), seal=True)[:3], (1, 1, 1))
+        result = core.make_lp(high, loop_first=False)
+        self.assertEqual(result["topology"], plain)
+        self.assertEqual(core._surface_topology(core.dag_path(result["mesh"]))[:3], (1, 1, 1))
+        # An opening with area is still part of the shape.
+        check = core._ShapeCheck(core.dag_path(high))
+        cmds.delete(high + ".f[0]")
+        self.assertFalse(check.accepts(high))
+
+    def test_low_folded_over_the_flat_high_is_rejected(self):
+        high = cmds.polyPlane(width=4, height=4, subdivisionsX=4, subdivisionsY=4,
+                              constructionHistory=False)[0]
+        low = cmds.duplicate(high)[0]
+        check = core._ShapeCheck(core.dag_path(high))
+        self.assertTrue(check.accepts(low, check_curves=False))
+        cmds.move(1.5, 0, 0, low + ".vtx[12]", relative=True)  # stays on the High, flips its faces
+        self.assertFalse(check.accepts(low, check_curves=False))
+        # The same folds in the High are not a defect of the Low.
+        self.assertTrue(core._ShapeCheck(core.dag_path(low)).accepts(low, check_curves=False))
+
     def test_panel_triangulates_and_replaces_the_high_in_place(self):
         cube = cmds.polyCube(width=4, height=4, depth=4, subdivisionsX=4, subdivisionsY=4,
                              subdivisionsZ=4, name="box", constructionHistory=False)[0]
@@ -608,6 +655,45 @@ class LPMaker(unittest.TestCase):
         np.testing.assert_allclose(after.max(axis=0), before.max(axis=0), atol=1e-5)
         cmds.undo()
         self.assertEqual(mesh_fn(cube).numVertices, len(before))
+
+    def test_replacing_a_high_with_history_removes_its_old_mesh(self):
+        def meshes():
+            return sorted(cmds.ls(type="mesh", long=True))
+
+        panel = Panel(None)
+        panel.duplicate.setChecked(False)
+        self.addCleanup(lambda: panel.duplicate.setChecked(True))
+        for region in (False, True):
+            cmds.file(new=True, force=True)
+            boxes = []
+            for number in range(1 if region else 2):
+                boxes.append(cmds.polyCube(subdivisionsX=6, subdivisionsY=6, subdivisionsZ=6,
+                                           constructionHistory=False)[0])
+                cmds.polyExtrudeFacet(boxes[-1] + ".f[10]", localTranslateZ=0.4)
+                cmds.move(8 * number, 0, 0, boxes[-1])
+            before = meshes()
+            self.assertEqual(len(before), 2 * len(boxes))
+            cmds.select(boxes[0] + ".f[36:71]" if region else boxes, replace=True)
+            result = panel.make_lp()
+            self.assertEqual(meshes(), [result["mesh"]])
+            self.assertFalse([box for box in boxes[1:] if cmds.objExists(box)])
+            cmds.undo()
+            self.assertEqual(meshes(), before)
+            cmds.redo()
+            self.assertEqual(meshes(), [result["mesh"]])
+
+        # An original mesh that still drives another object stays.
+        cmds.file(new=True, force=True)
+        box = cmds.polyCube(subdivisionsX=6, subdivisionsY=6, subdivisionsZ=6, constructionHistory=False)[0]
+        cmds.polyExtrudeFacet(box + ".f[10]", localTranslateZ=0.4)
+        original = next(shape for shape in cmds.listRelatives(box, shapes=True, fullPath=True)
+                        if cmds.getAttr(shape + ".intermediateObject"))
+        user = cmds.createNode("mesh")
+        cmds.connectAttr(original + ".worldMesh[0]", user + ".inMesh")
+        cmds.select(box, replace=True)
+        panel.make_lp()
+        self.assertTrue(cmds.objExists(original))
+        self.assertEqual(cmds.polyEvaluate(user, vertex=True), 218)
 
     def test_repeated_cleanups_of_one_mesh_undo_and_redo_step_by_step(self):
         for in_place in (False, True):
@@ -799,7 +885,10 @@ class LPMaker(unittest.TestCase):
 
     def test_region_of_a_whole_shell_needs_no_seam(self):
         cube, shape, _ = self._region_box()
-        result = core.clean_region(shape, list(range(96)))
+        cmds.group(cube, name="grp")
+        copy = core.clean_region("|grp" + shape, list(range(96)), in_place=False)
+        self.assertEqual(copy["name"], "|grp|box_LP")
+        result = core.clean_region("|grp" + shape, list(range(96)))
         self.assertEqual(result["topology"]["vertices"], 8)
 
     def test_panel_cleans_the_selected_region_in_one_undo_step(self):

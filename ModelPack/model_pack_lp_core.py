@@ -72,6 +72,9 @@ TRANSITION_LEVELS = (98, 95, 92, 88, 84, 80, 75, 72, 70, 68, 66, 64, 62, 60,
 PROJECTIONS = np.array([v for v in product((-1, 0, 1), repeat=3)
                         if next((c for c in v if c), 0) == 1], dtype=float).T
 PROJECTIONS /= np.linalg.norm(PROJECTIONS, axis=0)
+# Neighbouring triangles turned further than 175 degrees are a flap lying back on the surface.
+FOLD_LIMIT = -0.9962
+FOLD_SHARE = 1e-4    # flaps smaller than this part of the area are not worth a denser Low
 
 
 def dag_path(node):
@@ -136,6 +139,8 @@ class _SourceGeometry:
         longest, middle, shortest = sorted(spans, reverse=True)
         self.size = float(np.linalg.norm((min(longest, 2 * middle), middle, shortest)))
         self.topology = _surface_topology(path)
+        self.sealed = _surface_topology(path, seal=True)
+        self.folds = _fold_share(points, triangles)
         self.surface = _surface(source, points, triangles)
         self.curves = _curved_edge_samples(path, points, self.diagonal)
         self.plans = OrderedDict()
@@ -447,8 +452,30 @@ def _topology(shape):
                 tri_faces=sum(count == 3 for count in counts))
 
 
-def _surface_topology(path):
+def _fold_share(points, triangles):
+    """Part of the area folded back onto the surface. Distance to the High cannot show it."""
+    corners = points[triangles]
+    sides = np.roll(corners, -1, axis=1) - corners
+    normals = np.cross(sides[:, 0], sides[:, 1])
+    areas = np.linalg.norm(normals, axis=1)
+    longest = np.linalg.norm(sides, axis=2).max(axis=1)
+    # The normal of a triangle without height is rounding noise.
+    solid = areas > longest * longest.max() * 1e-6
+    normals[solid] /= areas[solid, None]
+    start, end = triangles.ravel(), np.roll(triangles, -1, axis=1).ravel()
+    keys, wanted = start * len(points) + end, end * len(points) + start
+    order = np.argsort(keys)
+    found = order[np.minimum(np.searchsorted(keys, wanted, sorter=order), len(keys) - 1)]
+    first, second = np.arange(len(keys)) // 3, found // 3
+    paired = (keys[found] == wanted) & (start < end) & solid[first] & solid[second]
+    folded = paired & ((normals[first] * normals[second]).sum(axis=1) < FOLD_LIMIT)
+    return np.minimum(areas[first], areas[second])[folded].sum() / areas.sum()
+
+
+def _surface_topology(path, seal=False):
+    """seal: a straight crack without area (a point on the unsplit edge of its neighbour) is closed."""
     fn = om.MFnMesh(path)
+    points = _points(fn) if seal else None
     boundary = defaultdict(list)
     nonmanifold_edges = 0
     iterator = om.MItMeshEdge(path)
@@ -463,7 +490,7 @@ def _surface_topology(path):
         iterator.next()
 
     unvisited = set(boundary)
-    loops = 0
+    loops = cracks = 0
     while unvisited:
         queue = [unvisited.pop()]
         for vertex in queue:
@@ -472,10 +499,13 @@ def _surface_topology(path):
                     unvisited.remove(neighbor)
                     queue.append(neighbor)
         loops += 1
+        if seal:
+            spans = np.linalg.svd(points[queue] - points[queue].mean(axis=0), compute_uv=False)
+            cracks += bool(spans[1] <= spans[0] * 1e-4)
 
     return (cmds.polyEvaluate(path.fullPathName(), shell=True),
-            fn.numVertices - fn.numEdges + fn.numPolygons,
-            loops, sum(len(edges) != 2 for edges in boundary.values()), nonmanifold_edges)
+            fn.numVertices - fn.numEdges + fn.numPolygons + cracks,
+            loops - cracks, sum(len(edges) != 2 for edges in boundary.values()), nonmanifold_edges)
 
 
 def _curved_edge_samples(path, points, diagonal):
@@ -543,9 +573,17 @@ class _ShapeCheck:
                 allowed_typical=None, conservative=False, row_tolerance=None):
         path = dag_path(shape)
         fn = om.MFnMesh(path)
-        if not fn.numPolygons or _surface_topology(path) != self.topology:
+        if not fn.numPolygons:
+            return False
+        topology = _surface_topology(path)
+        # Simplifying a straight border may close a crack of the High, never open a new one.
+        if topology != self.topology and (topology[2] > self.topology[2]
+                                          or _surface_topology(path, seal=True) != self.geometry.sealed):
             return False
         points = _points(fn)
+        folds = _fold_share(points, np.asarray(fn.getTriangles()[1], dtype=int).reshape(-1, 3))
+        if folds > max(FOLD_SHARE, self.geometry.folds):
+            return False
         budget = self.outline_budget
         if allowed_typical is not None:
             # a folded bevel pulls the outline in by as much as it leaves the High
@@ -2064,6 +2102,14 @@ def finish_low(hp, result, triangulate=False, in_place=False):
                           normal=0, preserveNormals=True)
         owners = {om.MFnDagNode(path.transform()).fullPathName() for path in highs}
         cmds.delete([path.fullPathName() for path in highs])
+        # Maya drops the High's history nodes but keeps its original mesh as an unused hidden shape.
+        stale = [shape for owner in owners
+                 for shape in cmds.listRelatives(owner, shapes=True, type="mesh", fullPath=True) or []
+                 if cmds.getAttr(shape + ".intermediateObject")
+                 and not cmds.listConnections(shape + ".outMesh", shape + ".worldMesh",
+                                              source=False, destination=True)]
+        if stale:
+            cmds.delete(stale)
         cmds.parent(dag_path(target).fullPathName(), home, shape=True, relative=True)
         cmds.delete(target)
         for owner in owners - {home}:
@@ -2164,8 +2210,12 @@ def clean_region(shape, faces, strictness=lp_points.DEFAULT_STRICTNESS, triangul
 
     progress("Вшивание участка", 0.8)
     name = om.MFnDagNode(path.transform()).name()
-    piece = holed = united = None
+    piece = holed = united = target = None
+    # Maya cannot redo the stitching, so it runs with undo paused and only the final copy is recorded.
+    recording = cmds.undoInfo(query=True, state=True)
     try:
+        if recording:
+            cmds.undoInfo(stateWithoutFlush=False)
         piece, piece_shape = _rebuild_untextured_mesh(
             path, (shaders, labels if labelled else []), name + "_region", coords, polygons, hard,
             _rebuilt_uv_sets(fn))
@@ -2205,22 +2255,35 @@ def clean_region(shape, faces, strictness=lp_points.DEFAULT_STRICTNESS, triangul
                 # shortcut: seam points sharing one position (coincident rims) are refused, not split
                 raise RuntimeError("Не удалось сшить участок с остальной сеткой.")
             _restore_seam_smoothing(united, fn, set(seam), rest_id)
+        if recording:
+            cmds.undoInfo(stateWithoutFlush=True)
+        source = dag_path(united)
+        target = _new_mesh(source, _materials(om.MFnMesh(source), source.instanceNumber()), name + "_LP")[0]
         if in_place:
-            result = finish_low(shape, dict(name=united), in_place=True)
+            result = finish_low(shape, dict(name=target), in_place=True)
         else:
             parents = cmds.listRelatives(transform, parent=True, fullPath=True) or []
-            target = cmds.rename(united, name + "_LP")
-            if parents:
+            if parents and cmds.listRelatives(target, parent=True, fullPath=True) != parents:
                 target = cmds.parent(target, parents[0])[0]
             target = cmds.ls(target, long=True)[0]
             result = dict(name=target, mesh=dag_path(target).fullPathName(),
                           topology=_topology(dag_path(target).fullPathName()))
-        united = None
+        target = None
         return dict(result, before=len(region), after=after)
     finally:
-        leftovers = [node for node in (united, holed, piece) if node and cmds.objExists(node)]
-        if leftovers:
-            cmds.delete(leftovers)
+        if recording:
+            cmds.undoInfo(stateWithoutFlush=True)
+        if target and cmds.objExists(target):
+            cmds.delete(target)
+        if recording:
+            cmds.undoInfo(stateWithoutFlush=False)
+        try:
+            leftovers = [node for node in (united, holed, piece) if node and cmds.objExists(node)]
+            if leftovers:
+                cmds.delete(leftovers)
+        finally:
+            if recording:
+                cmds.undoInfo(stateWithoutFlush=True)
 
 
 def make_lp(hp, progress=None, strictness=lp_points.DEFAULT_STRICTNESS, loop_first=True):

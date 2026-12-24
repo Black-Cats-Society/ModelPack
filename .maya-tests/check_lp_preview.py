@@ -119,6 +119,35 @@ try:
     wait(350)
     same(second, snapshot(result["mesh"]))
     assert len(cmds.ls(type="mesh",ni=True)) == 2
+    # The new Low is not previewed as a High until another mesh was selected.
+    def previews(*items):
+        cmds.select(items,r=True) if items else cmds.select(clear=True)
+        panel._preview_selection_changed()  # Maya sends the event on idle, not in batch
+        return panel._preview_timer.isActive()
+    low = result["mesh"]
+    cmds.polyDelEdge(low+".e[20]",cv=True)
+    assert not previews(low) and not previews() and not previews(low+".e[5]")
+    panel.loop_first.toggled.emit(True)
+    assert not panel._preview_timer.isActive()
+    assert previews(node) and previews(low)
+    panel.make_lp()
+    low = cmds.ls(sl=True,long=True)[0]
+    assert not previews(low)
+    panel.preview.setChecked(False)
+    assert not previews(node)
+    panel.preview.setChecked(True)
+    assert previews(low)
+    cmds.undo()
+    panel.duplicate.setChecked(False)
+    cmds.select(node,r=True)
+    panel.make_lp()
+    assert not previews(node)
+    cmds.undo()
+    cmds.undo()
+    assert previews(node), "the restored High is previewed again"
+    panel.duplicate.setChecked(True)
+    panel.clear_preview()
+    same(original,snapshot(node))
     cmds.select(node,r=True)
     panel.triangulate.setChecked(True)
     panel.refresh_preview()
