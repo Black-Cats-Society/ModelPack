@@ -1538,6 +1538,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Circulize", None, self.tool_circulize, None),
             ("Clean History", None, self.tool_clean_history, None),
             ("Check Normals", None, self.tool_check_normals, None),
+            ("ReNamer", None, self.tool_renamer, None),
             ("Intersect Curve", "intersect_curve.svg", self.tool_intersect_curve, None),
             ("Nonplanar", None, lambda: model_pack_nonplanar_hp.toggle(self), None),
             ("Retop", None, lambda: model_pack_retop.toggle(self), None),
@@ -1646,6 +1647,9 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
                 btn.setToolTip("Ретопология с привязкой к опорному мешу.")
             if label == "Check Normals":
                 self.check_normals_button = btn
+                btn.setCheckable(True)
+            if label == "ReNamer":
+                self.renamer_button = btn
                 btn.setCheckable(True)
             if label == "Nonplanar":
                 self.nonplanar_hp_button = btn
@@ -1831,7 +1835,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _run_tool(self, name, command):
         if self._symmetry_panel is not None and name != 'Symmetry Edit':
             self._symmetry_panel.options.handles.setChecked(False)
-        if name in ('Duplicator', 'Weld Floater', 'Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'LP Maker', 'Select', 'Retop'):return command()
+        if name in ('Duplicator', 'Weld Floater', 'Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'ReNamer', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease', 'Lattice'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -3062,6 +3066,10 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
 
     def tool_check_normals(self):
         from model_pack_check_normals import toggle
+        return toggle(self)
+
+    def tool_renamer(self):
+        from model_pack_renamer import toggle
         return toggle(self)
 
     def tool_clean_history(self):

@@ -207,6 +207,9 @@ class Panel(QtWidgets.QGroupBox):
                       om.MSceneMessage.kBeforeOpen, om.MSceneMessage.kMayaExiting):
             self._preview_callbacks.append(
                 om.MSceneMessage.addCallback(event, self._preview_scene_changed))
+        # The High is hidden under its preview; a copy would stay hidden for good.
+        self._preview_callbacks.append(
+            om.MModelMessage.addBeforeDuplicateCallback(self._preview_selection_changed))
         self._schedule_preview()
 
     def shutdown_preview(self):

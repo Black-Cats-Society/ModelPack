@@ -148,6 +148,17 @@ try:
     panel.duplicate.setChecked(True)
     panel.clear_preview()
     same(original,snapshot(node))
+    # A copy made while the preview hides the High must be visible.
+    cmds.select(node,r=True)
+    panel.refresh_preview()
+    preview()
+    copy = core.dag_path(cmds.duplicate(node,rr=True)[0]).fullPathName()
+    assert cmds.getAttr(copy+".visibility"), "the copy of a previewed High is hidden"
+    clean()
+    same(original,snapshot(copy))
+    assert panel._preview_timer.isActive(), "the preview returns after duplicating"
+    cmds.undo()
+    assert not cmds.objExists(copy) and cmds.getAttr(shape+".visibility")
     cmds.select(node,r=True)
     panel.triangulate.setChecked(True)
     panel.refresh_preview()
