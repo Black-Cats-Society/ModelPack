@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.259-recurve-fastdraft",
+  "tag_name": "v0.1.260-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-24T12:30:35Z",
-  "body": "LP Maker no longer returns a Low with folded or inverted faces. A High with a zero-width crack (a point lying on a straight neighbour edge without being welded to it) was treated as having an extra opening: the clean result was rejected and a folded fallback was used. Such cracks are now accepted and closed in the Low. Some dense models may get slightly more vertices where the previous Low contained folds.\n\nThe live preview does not start on a Low that has just been created. Select another mesh, and the Low can be previewed again.\n\nReplacing a High that has construction history no longer leaves its old hidden shape behind. Region cleanup can be redone after undo and works on grouped meshes.\n\nVerified on Windows with Maya 2025 and 2027: LP Maker, preview, installation over 0.1.258 and rejection of a damaged download. The existing FBX facet-count test still fails exactly as before this release.\n\nFor older installations, drag ModelPack_Update_259.py into Maya, confirm the destination, save your work and exit all Maya sessions. ModelPack.zip is also available for manual installation. ExtrudeX is separate.\n",
+  "published_at": "2026-12-24T12:52:21Z",
+  "body": "Mesh → ReNamer renames the selected meshes, or the meshes inside a selected group by the group's name, with an LP, HP or custom suffix and optional _01, _02 numbering. The panel lists the new names before you apply them, and one Undo restores the old ones. Referenced and locked meshes are skipped.\n\nLP Maker: duplicating a mesh with Ctrl+D while the live preview was on produced a hidden copy that stayed hidden after the panel was closed. The preview now steps aside before duplicating and returns afterwards. Copies hidden by earlier versions stay hidden: turn on Visibility on their shape.\n\nVerified on Windows with Maya 2025 and 2027: ReNamer, LP Maker preview, toolbox rows, installation over 0.1.258 and 0.1.259, and rejection of a damaged download. The existing FBX facet-count test still fails exactly as before this release.\n\nFor older installations, drag ModelPack_Update_260.py into Maya, confirm the destination, save your work and exit all Maya sessions. ModelPack.zip is also available for manual installation. ExtrudeX is separate.\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.259-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.259-recurve-fastdraft/ModelPack_0.1.259-recurve-fastdraft.zip",
-      "size": 3904235,
-      "digest": "sha256:9c8718d9ff755e8d2d4af724a97436bd69017d93f3afadf597b3d91803001077"
+      "name": "ModelPack_0.1.260-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.260-recurve-fastdraft/ModelPack_0.1.260-recurve-fastdraft.zip",
+      "size": 3907939,
+      "digest": "sha256:d3b3e7d1ccdf526db368d1e10e1eb63c3b95a484e146ee0ff198c70e90ce196a"
     }
   ]
 }
