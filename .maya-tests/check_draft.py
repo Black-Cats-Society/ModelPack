@@ -23,6 +23,16 @@ text=text.replace('maya.standalone.initialize(name="python")','')
 text=text.replace('from fastdraft import ui','')
 text=text.replace('from fastdraft', 'from model_pack_draft')
 text=text.replace('class FakeView:', 'class FakeView:\n            def worldToView(self, point):\n                return (point.x * 10, point.z * 10, True)\n            def viewToWorld(self,x,y,origin,direction):\n                origin.x,origin.y,origin.z=x*.1,20,y*.1\n                direction.x,direction.y,direction.z=0,-1,0\n')
+# Scenes from 0.1.2 kept live Boolean history; cuts are baked by default now.
+legacy='mesh_path(target).fullPathName())\n                cmds.deleteAttr(result + ".fdCutSpec")  # Exactly'
+assert text.count(legacy)==1
+text=text.replace(legacy,legacy.replace('())\n','(), keep_history=True)\n'))
+# The bundled tool deletes the cut source, while the upstream one hides it.
+for hidden,deleted in (('assertFalse(cmds.getAttr(source + ".visibility"))','assertFalse(cmds.objExists(source))'),
+                       ('assertFalse(cmds.getAttr(mesh_path(first).fullPathName() + ".visibility"))','assertFalse(cmds.objExists(first))')):
+    assert hidden in text
+    text=text.replace(hidden,deleted)
+text=text.replace('        self.assertAlmostEqual(volume(target), 1000, places=4)\n        self.assertAlmostEqual(volume(result), 988','        self.assertAlmostEqual(volume(result), 988')
 namespace={'__file__':str(ROOT/'FastDraft_source/tests/maya_integration.py'),'__name__':'upstream_draft_tests'}
 exec(compile(text,'upstream_draft_tests','exec'),namespace)
 Upstream=namespace['MayaIntegration']

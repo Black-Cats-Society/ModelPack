@@ -1,4 +1,5 @@
 import sys,unittest
+from unittest import mock
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'ModelPack'))
 from PySide6 import QtWidgets
@@ -61,16 +62,51 @@ class CleanupChecks(unittest.TestCase):
   self.assertEqual(cmds.polyColorSet(mesh,q=True,allColorSets=True),['keep'])
   self.assertEqual(len(cmds.listHistory(mesh)),1)
   cmds.undo();self.assertEqual(len(cmds.polyColorSet(mesh,q=True,allColorSets=True)),3)
- def test_boolean_keeps_original_and_result(self):
+ def test_boolean_keeps_result(self):
   original=cmds.polyCube(width=10,height=4,depth=10)[0]
   shape=cmds.listRelatives(original,shapes=True,fullPath=True)[0]
   node=core.commit(self.profile(),-1,shape,True)
   before=cmds.xform(node+'.vtx[*]',q=True,ws=True,t=True)
   cleanup.clean_history()
   self.assertEqual(cmds.xform(node+'.vtx[*]',q=True,ws=True,t=True),before)
-  self.assertTrue(cmds.objExists(original));self.assertFalse(cmds.getAttr(shape+'.visibility'))
+  self.assertFalse(cmds.objExists(original))
   self.assertFalse(cmds.ls(cmds.listHistory(node),type='polyCBoolOp'))
   self.assertFalse(cmds.ls('fdSource*',type='transform'))
+ def test_drawn_cut_leaves_no_empty_operands(self):
+  target=cmds.polyCube(width=10,height=4,depth=10)[0]
+  shape=cmds.listRelatives(target,shapes=True,fullPath=True)[0]
+  before=set(cmds.ls(type='transform'));kept=before-{target}
+  with mock.patch.object(tool.SurfaceTool,'activate'):engine=tool.start()
+  tool._active=None
+  for footprint in ('box','cylinder'):
+   profile=self.profile();profile.shape=footprint;profile.segments=8
+   node=core.commit(profile,-1,shape,engine.keep_history).rsplit('|',1)[-1]
+   self.assertEqual(set(cmds.ls(type='transform')),kept|{node})
+   self.assertGreater(cmds.polyEvaluate(node,face=True),6)
+   cmds.undo();self.assertEqual(set(cmds.ls(type='transform')),before)
+   self.assertTrue(cmds.getAttr(shape+'.visibility'))
+   cmds.redo();self.assertEqual(set(cmds.ls(type='transform')),kept|{node})
+   cmds.undo()
+ def test_cut_deletes_source_but_keeps_its_children(self):
+  target=cmds.polyCube(width=10,height=4,depth=10)[0];bolt=cmds.polySphere(name='bolt')[0]
+  cmds.move(8,1,0,bolt);cmds.parent(bolt,target)
+  node=core.commit(self.profile(),-1,target+'|'+cmds.listRelatives(target,shapes=True)[0])
+  self.assertFalse(cmds.listRelatives(target,shapes=True));self.assertEqual(cmds.listRelatives(target,children=True),[bolt])
+  second=core.commit(self.profile(),-2,cmds.listRelatives(node,shapes=True,fullPath=True)[0])
+  self.assertFalse(cmds.objExists(node));self.assertTrue(cmds.objExists(second))
+  cmds.undo();cmds.undo();self.assertTrue(cmds.objExists(target+'|'+bolt));self.assertEqual(cmds.polyEvaluate(target,face=True),6)
+ def test_cut_deletes_a_drafted_cylinder_and_undo_keeps_it_editable(self):
+  base=self.profile();base.shape='cylinder';base.segments=8
+  source=core.commit(base,3);nodes=set(cmds.ls())
+  cut=core.Footprint(core.Frame.make((0,5,0),(0,1,0)),'box',.2,.2,4)
+  result=core.commit(cut,-1,cmds.listRelatives(source,shapes=True,noIntermediate=True,fullPath=True)[0])
+  self.assertFalse(cmds.objExists(source));self.assertGreater(cmds.polyEvaluate(result,face=True),10)
+  cmds.undo();self.assertEqual(nodes-set(cmds.ls()),set())
+  cmds.setAttr(source+'.height',6);self.assertAlmostEqual(cmds.getAttr(source+'.boundingBoxSizeY'),6,places=4)
+ def test_locked_target_is_hidden_because_maya_cannot_delete_it(self):
+  target=cmds.polyCube(width=10,height=4,depth=10)[0];shape=cmds.listRelatives(target,shapes=True,fullPath=True)[0]
+  cmds.lockNode(target,lock=True);self.assertTrue(core.commit(self.profile(),-1,shape))
+  self.assertFalse(cmds.getAttr(shape+'.visibility'));cmds.undo();self.assertTrue(cmds.getAttr(shape+'.visibility'))
  def test_curve_cleanup_bakes_dependent_floater_before_deleting_source(self):
   import model_pack_floater as floater
   uuid=patterns.save(self.profile());name=patterns.path(uuid)

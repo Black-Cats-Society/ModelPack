@@ -241,12 +241,12 @@ def create_primitive(footprint, depth, overlap=0.0, editable=False):
     return cmds.ls(node, long=True)[0]
 
 
-def commit(footprint, depth, target=None, keep_history=True):
+def commit(footprint, depth, target=None, keep_history=False):
     """Positive depth adds a separate primitive; negative depth subtracts a copy.
 
     Open curve profiles extrude a ribbon for either depth sign.
-    Original mesh data and history are preserved. A successful cut hides only
-    the picked original shape; Undo restores visibility and removes the result.
+    A successful cut deletes the picked mesh, or hides one that Maya cannot
+    delete. Undo restores it with its history and removes the result.
     """
     if not footprint.valid or abs(depth) < EPSILON:
         raise ValueError("Draw a nonzero footprint and depth.")
@@ -302,12 +302,18 @@ def commit(footprint, depth, target=None, keep_history=True):
                 from .cylinder_caps import soften_walls
                 soften_walls(result, footprint, depth, history=True)
             if not keep_history:
+                # Live polyCBoolOp history leaves its operands as empty transforms.
                 cmds.delete(result, constructionHistory=True)
             cmds.addAttr(result, longName="fdOriginal", attributeType="message")
             cmds.connectAttr(shape + ".message", result + ".fdOriginal")
             from .cuts import record
             record(result, footprint, depth)
-            cmds.setAttr(shape + ".visibility", False)
+            from model_pack_boolean import split_sources
+            doomed, _ = split_sources([(path, None)])
+            if doomed:
+                cmds.delete(doomed)
+            else:
+                cmds.setAttr(shape + ".visibility", False)
         from .patterns import mark_created
         mark_created(result)
         cmds.select(result, replace=True)

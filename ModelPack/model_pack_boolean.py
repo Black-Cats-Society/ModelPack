@@ -59,7 +59,6 @@ def selected_shapes(selection):
         key = path.fullPathName()
         if any(item.fullPathName() == key for item, _ in shapes):
             continue
-        # Hide only the selected polygon shape. Other shapes and children stay visible.
         visibility = om.MFnDependencyNode(path.node()).findPlug("visibility", False)
         if path.isInstanced() or visibility.isLocked or visibility.isDestination:
             raise ValueError(f"У объекта {parent.partialPathName()} нельзя переключить видимость.")
@@ -67,6 +66,29 @@ def selected_shapes(selection):
     if len(shapes) < 2:
         raise ValueError("Выделите базу первой, затем один или несколько резаков.")
     return shapes
+
+
+def split_sources(selected):
+    """Names to delete, and visibility plugs of sources Maya refuses to delete."""
+    doomed, hidden = [], []
+    # Children first: a base that only holds a selected cutter goes away as well.
+    for path, visibility in sorted(selected, key=lambda item: item[0].length(), reverse=True):
+        shape = path.fullPathName()
+        parent = cmds.listRelatives(shape, parent=True, fullPath=True)[0]
+        if any(cmds.referenceQuery(node, isNodeReferenced=True) or cmds.lockNode(node, q=True, lock=True)[0]
+               for node in (shape, parent)):
+            hidden.append(visibility)
+            continue
+        children = cmds.listRelatives(parent, children=True, fullPath=True)
+        history = [node for node in children if cmds.getAttr(node + ".intermediateObject")]
+        kept = [node for node in children if node not in (shape, *history, *doomed)]
+        if not kept:
+            doomed.append(parent)
+        elif cmds.ls(kept, shapes=True):
+            doomed.append(shape)
+        else:
+            doomed += [shape, *history]
+    return doomed, hidden
 
 
 class Operand:
@@ -310,9 +332,12 @@ class BooleanCommand(om.MPxCommand):
         self.transform = dag.createNode("transform")
         short_name = parent.partialPathName().rsplit("|", 1)[-1].rsplit(":", 1)[-1]
         dag.renameNode(self.transform, f"{short_name}_{operation}#")
-        self.visibility = om.MDGModifier()
-        for _, visibility in selected:
-            self.visibility.newPlugValueBool(visibility, False)
+        doomed, hidden = split_sources(selected)
+        self.sources = om.MDGModifier()
+        for visibility in hidden:
+            self.sources.newPlugValueBool(visibility, False)
+        if doomed:
+            self.sources.commandToExecute("delete " + " ".join(f'"{name}"' for name in doomed))
         self.remove = None
         dag.doIt()
         try:
@@ -346,13 +371,13 @@ class BooleanCommand(om.MPxCommand):
 
     def show_output(self):
         try:
-            self.visibility.doIt()
+            self.sources.doIt()
             output = om.MDagPath.getAPathTo(self.transform)
             om.MGlobal.setActiveSelectionList(om.MSelectionList().add(output))
             self.setResult(output.fullPathName())
         except Exception:
             try:
-                self.visibility.undoIt()
+                self.sources.undoIt()
             finally:
                 self.delete_output()
                 om.MGlobal.setActiveSelectionList(self.selection)
@@ -369,6 +394,6 @@ class BooleanCommand(om.MPxCommand):
         self.show_output()
 
     def undoIt(self):
-        self.visibility.undoIt()
+        self.sources.undoIt()
         self.delete_output()
         om.MGlobal.setActiveSelectionList(self.selection)

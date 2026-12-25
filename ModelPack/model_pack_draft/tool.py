@@ -19,7 +19,7 @@ _active = None
 
 
 def start(shape="box", mode="auto", segments=32, angle=0.0, sensitivity=1.0,
-          keep_history=True, selected_only=False):
+          keep_history=False, selected_only=False):
     global _active
     stop()
     factory = LineSketch if shape == "line" else SurfaceTool
@@ -50,7 +50,7 @@ def configure(changed=None, **settings):
     return True
 
 
-def start_copy(template=None, angle=0.0, keep_history=True, selected_only=False):
+def start_copy(template=None, angle=0.0, keep_history=False, selected_only=False):
     global _active
     from . import cuts
     if template is None:
@@ -565,7 +565,7 @@ class LineSketch(SurfaceTool):
 class StampTool(SurfaceTool):
     """Repeat a captured cutter; one press/release is one undoable cut."""
 
-    def __init__(self, template, angle=0.0, keep_history=True, selected_only=False):
+    def __init__(self, template, angle=0.0, keep_history=False, selected_only=False):
         super().__init__(template.shape, "cut", template.segments, angle, 1.0,
                          keep_history, selected_only)
         self.template = template

@@ -431,8 +431,10 @@ followed by one or more cutters. An open cutter works when its open rim lies
 on the base surface, bends included, or behind it: it leaves a plain hole without walls in an open
 base, and an open cavity in a closed one. A base that cannot be closed into a
 body is cut as an open sheet. A new mesh is selected and the source
-shapes are hidden. Ctrl+Z restores the original shapes and selection. G repeats
-the operation on the current selection.
+objects are deleted. Ctrl+Z restores them with their history and selection.
+Unselected objects parented under a source stay. Referenced and locked sources
+cannot be deleted, so they are hidden. G repeats the operation on the current
+selection.
 
 The tool keeps the original cutter corners on the intersection and reconnects
 nearby base faces to those corners along nearly straight spans. It rebuilds the
@@ -523,6 +525,9 @@ Click **Fast Draft**, choose **Cylinder** or **Cube**, then drag on a visible me
 to draw the footprint. Release, then drag outward along the surface normal to add
 a separate primitive, or inward to subtract from the picked mesh. Release to commit. Each completed
 operation supports native Undo/Redo; the tool remains ready for the next drawing.
+A cut is a baked mesh: it leaves no empty operand objects in the scene. The
+source mesh is deleted and Ctrl+Z restores it with its history. Objects parented
+under it stay. A referenced or locked source cannot be deleted, so it is hidden.
 
 **Привязка к центрам** is enabled by default and remembered. Before the first
 click, move within 12 screen pixels of an edge midpoint or the center of the
