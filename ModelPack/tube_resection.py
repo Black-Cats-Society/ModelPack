@@ -923,6 +923,9 @@ class ModelPackButton(QtWidgets.QPushButton):
         return size
 
     def paintEvent(self, event):
+        if self.property('iconGrid'):
+            from model_pack_icon_view import paint_icon
+            return paint_icon(self)
         if self.objectName() == 'modelPackTool' and self.property('toolIcon'):
             return self._paint_tool()
         option = QtWidgets.QStyleOptionButton()
@@ -2952,19 +2955,13 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
         return model_pack_boolean.run(operation)
 
     def _auto_merge_menu(self):
-        menu=QtWidgets.QMenu(self);widget=QtWidgets.QWidget(menu)
-        row=QtWidgets.QHBoxLayout(widget);row.setContentsMargins(10,5,10,5)
-        row.addWidget(QtWidgets.QLabel('Distance (cm)',widget))
-        spin=QtWidgets.QDoubleSpinBox(widget);spin.setObjectName('autoMergeDistance')
-        spin.setDecimals(3);spin.setRange(.001,10.);spin.setSingleStep(.001)
-        spin.setKeyboardTracking(False);spin.setValue(self._auto_merge.distance)
-        spin.valueChanged.connect(self._auto_merge.set_distance);row.addWidget(spin)
-        action=QtWidgets.QWidgetAction(menu);action.setDefaultWidget(widget);menu.addAction(action)
-        return menu
+        return model_pack_auto_merge.distance_menu(self,self._auto_merge)
 
     def show_auto_merge_menu(self,pos):
         sender=self.sender() or self.auto_merge_button
-        self._auto_merge_menu().exec_(sender.mapToGlobal(pos))
+        menu=self._auto_merge_menu()
+        try:menu.exec(sender.mapToGlobal(pos))
+        finally:menu.deleteLater()
 
     def _set_bevel_mode(self, mode):
         cmds.optionVar(intValue=("ModelPack_BevelOffsetMode", 0 if mode == "relative" else 1))

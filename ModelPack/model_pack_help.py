@@ -240,7 +240,7 @@ class HelpFilter(QtCore.QObject):
         self.windows = []
         import model_pack_events as events
         self._model_pack_routed = True
-        events.listen(self, (QtCore.QEvent.Show, QtCore.QEvent.ToolTip, QtCore.QEvent.Enter))
+        events.listen(self, (QtCore.QEvent.Show, QtCore.QEvent.ToolTip, QtCore.QEvent.Enter, QtCore.QEvent.Leave, QtCore.QEvent.MouseButtonPress, QtCore.QEvent.ApplicationDeactivate))
 
     def owns(self, widget):
         self.windows = [ref for ref in self.windows if ref() is not None and isValid(ref())]
@@ -253,6 +253,18 @@ class HelpFilter(QtCore.QObject):
         return False
 
     def eventFilter(self, obj, event):
+        if event.type() in (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.ApplicationDeactivate):
+            from model_pack_tooltips import hide
+            hide(self)
+        elif event.type()==QtCore.QEvent.Leave and isinstance(obj,QtWidgets.QWidget):
+            from model_pack_tooltips import leave
+            leave(self,obj)
+        if event.type()==QtCore.QEvent.ToolTip and isinstance(obj,QtWidgets.QWidget) and self.owns(obj):
+            describe(obj)
+            from model_pack_tooltips import show
+            show(self,obj)
+            event.accept()
+            return True
         if event.type() in (QtCore.QEvent.Show, QtCore.QEvent.ToolTip, QtCore.QEvent.Enter) and isinstance(obj, QtWidgets.QWidget) and self.owns(obj):
             describe(obj)
         return False

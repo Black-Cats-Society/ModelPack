@@ -1,3 +1,16 @@
+# Model Pack 0.1.262
+
+This release combines the 0.1.261 Boolean and Fast Draft source cleanup with the updated toolbox and Auto Merge.
+
+- Switch between the list and icon grid using the grid button in the header. The chosen view is saved.
+- Right-click Combine/Separate, Detach/Extract Faces, Mirror Cut/Mirror Dup, or Clone Slide/Slide Bevel to switch tools immediately. Shift+right-click opens available settings. Bevel and UnBevel remain separate buttons.
+- Section labels sit on the side when expanded and across the header when collapsed. Symmetry Edit and Curve Mesh are hidden from the toolbox.
+- Icon hover uses rounded enlargement and slight deformation of nearby buttons. Section bounds stay fixed. Captions appear below the hovered icon.
+- Tooltips stay outside the toolbox and remain stable while moving within a button.
+- Auto Merge includes a welded-vertex count, interactive distance adjustment, collapse protection, and Undo/Redo support.
+
+Validated on Windows with Maya 2027 standalone and offscreen Qt. Other Maya versions have not been executed for this release.
+
 # Model Pack + ReCurve + Fast Draft
 
 [Скачать ModelPack.zip](https://github.com/Black-Cats-Society/ModelPack/releases/latest/download/ModelPack.zip)
@@ -5,17 +18,9 @@
 Распакуйте архив в C:/MayaTools. Перетащите ModelPack/install_model_pack.py в окно Maya и сохраните полку. Если старый обновлятор отклоняет имя папки, установите этот выпуск вручную один раз. Перед переносом сохраните копию своей установки.
 
 
-### Symmetry Edit
+### Симметрия
 
-В разделе Mesh нажмите **Symmetry Edit**, выберите X, Y или Z и перемещайте вершины, рёбра или грани обычными манипуляторами Maya. Повторный клик завершает режим и возвращает прежние настройки симметрии. Правки отменяются обычным Undo.
-
-При включении выберите один меш или его компоненты. Режим закрепляется за этим мешем и остаётся включённым при смене инструмента. Пустое выделение, другой меш или смешанное выделение ставят симметрию на паузу. Выберите исходный меш для продолжения с тем же пивотом. Для смены привязки выключите режим и включите его на другом меше. Повторный клик по Symmetry Edit или крестик панели выключает симметрию. Если ручки скрыты, нажмите Edit Pivot.
-
-Пивот ставится в центр габаритов активного меша. Стрелки перемещают его, центр позволяет двигать в плоскости экрана, кольца вращают. Shift при вращении задаёт шаг 5°. **Center Pivot** возвращает пивот на меш. **Object** и **World** задают ориентацию при центрировании. Отключите **Edit Pivot**, чтобы скрыть ручки и оставить плоскость.
-
-**Retop.** Назначьте HP и LP, активируйте кисть и включите Symmetry Edit. Для уже включённой симметрии назначенный LP должен совпадать с закреплённым мешем. Выделение Maya при этом можно снять. На другой LP симметрия не переносится. Поддерживаются движение кистью, сглаживание с Shift, перемещение и скольжение существующих вершин. Маска Retop ограничивает обе стороны, Auto Snap проецирует парную вершину на поверхность. Создание, сварка, удаление и разрезание полигонов не дублируются.
-
-Для произвольной плоскости выделите компоненты с одной стороны активного меша и тяните манипулятор Move, Rotate или Scale мышью. Отражается смещение вершин. **Tolerance** задаёт допуск поиска существующей пары, **Preserve Seam** удерживает шов. Правки из Channel Box и скриптов для произвольной плоскости не отслеживаются.
+Symmetry Edit скрыт из панели. Для симметрии используйте штатные инструменты Maya. Внутренний модуль сохранён для совместимости существующих сцен и скриптов.
 
 ### Настройка панели и кругового меню
 

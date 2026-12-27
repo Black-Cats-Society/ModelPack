@@ -171,12 +171,19 @@ class Customization(QtCore.QObject):
                 layout.takeAt(0)
             for index, name in enumerate(order[group]):
                 widget = self.buttons[name] if isinstance(name, str) else name
-                layout.addWidget(widget, index // 2, index % 2)
+                columns = body.property('gridColumns') or 2
+                if columns > 2:
+                    layout.addWidget(widget, index // columns, index % columns, QtCore.Qt.AlignCenter)
+                else:
+                    layout.addWidget(widget, index // columns, index % columns)
                 widget.show()
         self.window.tool_container.layout().activate()
         for body in self.bodies:
             body.layout().activate()
-        if animate:
+        view=getattr(self.window,'_icon_view',None)
+        if view is not None and view.enabled:
+            view.arrange()
+        elif animate:
             self.animate_buttons(visible)
 
     def animate_buttons(self, visible):
@@ -235,6 +242,14 @@ class Customization(QtCore.QObject):
         if not count:
             return group, 0
         grid = body.layout()
+        columns = body.property('gridColumns') or 2
+        if columns > 2:
+            cells = [(grid.itemAt(i).widget().geometry(), i) for i in range(min(count,grid.count()))]
+            rect, index = min(cells, key=lambda entry: (entry[0].center()-point).manhattanLength())
+            index += int(point.x() >= rect.center().x())
+            source_group, source_index = self.source_position()
+            if group == source_group and index > source_index:index -= 1
+            return group, min(count, index)
         cell = grid.cellRect(0, 0)
         pitch = max(1, cell.height() + grid.verticalSpacing())
         row = max(0, (point.y() - cell.top()) // pitch)

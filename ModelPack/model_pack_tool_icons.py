@@ -94,6 +94,7 @@ PATHS = {
         '<path stroke-width="1.75" d="M17 5 5 19h15"/>'
         '<path d="M10.2 12.9a8 8 0 0 1 2.8 6.1"/>'
     ),
+    '_grid_view': ''.join(f'<rect x="{x}" y="{y}" width="7" height="7" rx="1.5" stroke-width="1.9"/>' for x in (3,14) for y in (3,14)),
     '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
@@ -153,6 +154,7 @@ def icon(name):
  if name not in PATHS:return result
  colors = ('#62c886', '#83dfa2') if name == '_update' else ('#d7a47c', '#e3b38c')
  colors = {
+  '_grid_view': ('#a7abb0', '#80bea0'),
   'Retop Полигоны': ('#00a8ed', '#63d4ff'),
   'Retop Select Vertices': ('#d7a47c', '#314c47'),
   'Retop Select Faces': ('#d7a47c', '#314c47'),
@@ -271,8 +273,31 @@ class SectionHead(QtWidgets.QToolButton):
  def set_color(self,color):
   if color!=self._model_pack_color:self._model_pack_color=color;self.update()
  def paintEvent(self,event):
-  p=QtGui.QPainter(self);p.setFont(self.font());p.setPen(QtGui.QColor(self._model_pack_color))
-  p.drawText(self.rect(),QtCore.Qt.AlignCenter,self.text());p.end()
+  p=QtGui.QPainter(self);p.setRenderHint(QtGui.QPainter.Antialiasing)
+  color=QtGui.QColor(self._model_pack_color)
+  if not self.isChecked():
+   p.setFont(self.font());p.setPen(color)
+   label=self.fontMetrics().elidedText(self.text(),QtCore.Qt.ElideRight,max(0,self.width()-50))
+   width=self.fontMetrics().horizontalAdvance(label)
+   center=self.width()/2;cy=self.height()/2
+   p.drawText(self.rect(),QtCore.Qt.AlignCenter,label)
+   p.setPen(QtGui.QPen(color,3,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap))
+   left=center-width/2-12;right=center+width/2+12
+   if left>8:p.drawLine(QtCore.QPointF(8,cy),QtCore.QPointF(left,cy))
+   if right<self.width()-8:p.drawLine(QtCore.QPointF(right,cy),QtCore.QPointF(self.width()-8,cy))
+   p.end();return
+  label=self.text().split('   · ')[0]
+  length=self.fontMetrics().horizontalAdvance(label)
+  center=self.height()/2;cx=self.width()/2
+  top=center-length/2-12;bottom=center+length/2+12
+  # Both segments need room; compact sections show the centered label alone.
+  if top-5>=16 and self.height()-5-bottom>=16:
+   p.setPen(QtGui.QPen(color,3,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap))
+   p.drawLine(QtCore.QPointF(cx,5),QtCore.QPointF(cx,top))
+   p.drawLine(QtCore.QPointF(cx,bottom),QtCore.QPointF(cx,self.height()-5))
+  p.translate(0,self.height());p.rotate(-90)
+  p.setFont(self.font());p.setPen(color)
+  p.drawText(QtCore.QRectF(0,0,self.height(),self.width()),QtCore.Qt.AlignCenter,label);p.end()
 
 _COMPONENT_SECTIONS=(('polymeshEdge','Edges'),('polymeshFace','Surface'),('polymeshVertex',None),
                      ('controlVertex','Curves'),('editPoint','Curves'))
@@ -292,13 +317,16 @@ def selection_context(cmds):
 def group_tools(window,data):
  layout=window.layout();buttons={w.text():w for w in window.findChildren(QtWidgets.QPushButton) if w.text() in PATHS}
  assert set(buttons)=={x[0] for x in data},'A toolbox button is missing'
+ from model_pack_compact_tools import compact
+ buttons,groups=compact(window,buttons,GROUPS)
  container=QtWidgets.QWidget(window);outer=QtWidgets.QVBoxLayout(container)
  outer.setContentsMargins(0,0,0,0);outer.setSpacing(10);outer.setAlignment(QtCore.Qt.AlignTop)
  window.tool_groups={};window.tool_tubes={}
- for index,(name,labels) in enumerate(GROUPS.items()):
+ for index,(name,labels) in enumerate(groups.items()):
   hue=SECTION_COLORS[name][0]
   row=QtWidgets.QWidget(container);row_layout=QtWidgets.QHBoxLayout(row);row_layout.setContentsMargins(0,0,0,0);row_layout.setSpacing(10)
-  head=SectionHead(row);head.setText(name);head.setCheckable(True);head.setChecked(True)
+  row.setSizePolicy(QtWidgets.QSizePolicy.Preferred,QtWidgets.QSizePolicy.Maximum)
+  head=SectionHead(row);head.setText({'Curves':'Curve','Edges':'Edge'}.get(name,name));head.setCheckable(True);head.setChecked(True)
   head.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly);head.setCursor(QtCore.Qt.PointingHandCursor)
   head.setStyleSheet('QToolButton{background:transparent;border:0;padding:0;min-height:25px;font-size:17px;}')
   font = QtGui.QFont()
@@ -308,18 +336,28 @@ def group_tools(window,data):
   font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, 1.25)
   head.setFont(font)
   tubes = (NeonTube(hue, index, row, reverse=True), NeonTube(hue, index, row))
-  row_layout.addWidget(tubes[0], 1)
+  head.setFixedWidth(26)
+  head.setMinimumHeight(max(90,head.fontMetrics().horizontalAdvance(name)+20))
+  head.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Expanding)
+  row_layout.setSpacing(5)
   row_layout.addWidget(head)
-  row_layout.addWidget(tubes[1], 1)
+  for tube in tubes:tube.hide()
   outer.addWidget(row)
   body=QtWidgets.QWidget(container);grid=QtWidgets.QGridLayout(body);grid.setContentsMargins(0,0,0,0);grid.setSpacing(5)
   # On the body, not the buttons: a button dragged to another section takes that section's colour.
   body.setProperty('sectionColor',hue)
   for i,label in enumerate(labels):
    btn=buttons[label];layout.removeWidget(btn);grid.addWidget(btn,i//2,i%2)
-  grid.setColumnStretch(0,1);grid.setColumnStretch(1,1);outer.addWidget(body)
-  def toggle(checked, body=body, tubes=tubes):
+  grid.setColumnStretch(0,1);grid.setColumnStretch(1,1);row_layout.addWidget(body,1)
+  def toggle(checked, body=body, tubes=tubes, head=head):
+   if checked:
+    head.setMinimumSize(26,max(90,head.fontMetrics().horizontalAdvance(head.text().split('   · ')[0])+20));head.setMaximumSize(26,16777215)
+    head.setSizePolicy(QtWidgets.QSizePolicy.Fixed,QtWidgets.QSizePolicy.Expanding)
+   else:
+    head.setMinimumSize(0,30);head.setMaximumSize(16777215,30)
+    head.setSizePolicy(QtWidgets.QSizePolicy.Expanding,QtWidgets.QSizePolicy.Fixed)
    body.setVisible(checked)
+   head.updateGeometry();head.update()
    for tube in tubes:
     if checked:tube.ignite()
     else:tube.extinguish()
@@ -334,7 +372,7 @@ def group_tools(window,data):
    for tube in window.tool_tubes[name]:
     tube.set_level(level, animate)
    color='#6f737a' if not head.isChecked() else hue if level else mix('#6f737a',hue,.65).name()
-   text=name+(f'   · {live[name]}' if live[name] and not head.isChecked() else '')
+   text={'Curves':'Curve','Edges':'Edge'}.get(name,name)+(f'   · {live[name]}' if live[name] and not head.isChecked() else '')
    if head.text()!=text:head.setText(text)
    head.set_color(color)
  for head,_ in window.tool_groups.values():head.toggled.connect(refresh_sections)
@@ -355,4 +393,6 @@ def group_tools(window,data):
  layout.addWidget(container,1,0,(len(data)+1)//2,2);window.tool_container=container
 
  from model_pack_customize import Customization
- window._customize = Customization(window, buttons, GROUPS)
+ window._customize = Customization(window, buttons, groups)
+ from model_pack_icon_view import IconView
+ window._icon_view = IconView(window)

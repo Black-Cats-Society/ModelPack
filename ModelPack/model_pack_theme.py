@@ -89,8 +89,9 @@ QFrame#modelPackHeader { background: transparent; border: none; }
 QLabel#modelPackTitle { font-family: Bahnschrift, 'Segoe UI'; font-size: 15px; font-weight: 600; color: #ffffff; }
 QPushButton#modelPackClose { background: transparent; color: #a8a8a8; border: none; font-size: 20px; padding: 0; min-height: 24px; }
 QPushButton#modelPackClose:hover { color: white; background: #484848; }
-QToolButton#modelPackMenuSettings, QToolButton#modelPackUpdate, QToolButton#modelPackWindowMode { background: transparent; border: none; padding: 0; min-height: 24px; }
+QToolButton#modelPackGridView, QToolButton#modelPackMenuSettings, QToolButton#modelPackUpdate, QToolButton#modelPackWindowMode { background: transparent; border: none; padding: 0; min-height: 24px; }
 QToolButton#modelPackMenuSettings:hover, QToolButton#modelPackMenuSettings:pressed,
+QToolButton#modelPackGridView:hover, QToolButton#modelPackGridView:pressed,
 QToolButton#modelPackUpdate:hover, QToolButton#modelPackUpdate:pressed,
 QToolButton#modelPackWindowMode:hover, QToolButton#modelPackWindowMode:pressed { background: #484848; }
 """
@@ -106,6 +107,7 @@ class TitleBar(QtWidgets.QFrame):
         self._offset = None
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 7)
+        layout.setSpacing(6)
         title = QtWidgets.QLabel('Model Pack', self)
         title.setObjectName('modelPackTitle')
         title.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
