@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.262-recurve-fastdraft",
+  "tag_name": "v0.1.263-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-27T18:49:53Z",
-  "body": "Model Pack 0.1.262 combines the Boolean and Fast Draft fixes from 0.1.261 with the updated interface and Auto Merge.\n\n- Boolean and Fast Draft delete source meshes in the same Undo step and leave no empty operands. Locked and referenced sources keep the existing fallback behavior.\n- The header switches between the list and an icon grid and remembers the chosen view. Icon hover enlarges and rounds the button, slightly deforms nearby buttons, and shows its caption. Section boundaries stay fixed.\n- Right-click switches paired tools immediately. Bevel and UnBevel remain separate. Expanded sections have side labels, collapsed sections have horizontal labels. Symmetry Edit and Curve Mesh are hidden from the toolbox.\n- Tooltips stay outside the panel and do not flicker on repeated requests within a button.\n- Auto Merge includes a welded-vertex count, interactive distance preview, protection against collapsing geometry, and Undo/Redo support.\n\nDownload and extract **ModelPack.zip**, then run `ModelPack/install_model_pack.py` in Maya. Existing users can use the attached **ModelPack_Update_262.py** migration installer or the built-in update checker. Save work before closing Maya for an update.\n\nValidated on Windows with Maya 2027 standalone and offscreen Qt. All 8 Boolean source tests and 15 Fast Draft cleanup tests passed, together with Auto Merge, icon grid, and tooltip checks. The ZIP was extracted and its hashes and runtime tests verified. The aggregate Fast Draft runner depends on test sources absent from the public repository, so it could not start. Other Maya versions were not executed.\n\nOriginal third-party ExtrudeX sources and binaries are excluded. Existing local vendor installations are separate from this release.\n",
+  "published_at": "2026-12-29T05:17:20Z",
+  "body": "Model Pack 0.1.263 adds animated tool icons throughout the toolbox, Alt + left-drag button swaps with saved layouts, and Clone Slide support for stitched fan topology.\r\n\r\n- Individual hover animations for Mesh, Edge, Curve and Surface, including alternate paired tools.\r\n- Updated icons and stable list/grid switching.\r\n- Button swaps within and between sections, with destination previews.\r\n- Clone Slide fan stitching in uniform/relative modes, multiple rows and Undo.\r\n- Preserves Auto Merge and the merged Boolean/Fast Draft cleanup from 0.1.262.\r\n\r\nTested on Windows with Maya 2027 standalone and offscreen Qt. Other Maya versions were not executed. The aggregate draft runner depends on unshipped upstream test sources. Available targeted tests are used.\r\n\r\nThird-party ExtrudeX source and binaries remain excluded. Install that package separately when needed, following the included documentation.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.262-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.262-recurve-fastdraft/ModelPack_0.1.262-recurve-fastdraft.zip",
-      "size": 3917918,
-      "digest": "sha256:b3a6374235786633aac37cde655dec72faa1e4df6752258440b5a21cb3ffa661"
+      "name": "ModelPack_0.1.263-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.263-recurve-fastdraft/ModelPack_0.1.263-recurve-fastdraft.zip",
+      "size": 3926513,
+      "digest": "sha256:6dd07024e116e16578c627ca192ce77de1a98a5021c7babc6c93ffd4cd43d411"
     }
   ]
 }
