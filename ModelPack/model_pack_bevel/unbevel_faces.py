@@ -209,6 +209,10 @@ def _arc_corner(row, points):
     return target
 
 
+class _InconsistentPlanes(ValueError):
+    pass
+
+
 def _planar_corner(row, supports, fn, points, patch_vertices):
     """Intersect original supporting planes when local edge directions are absent."""
     a,b=points[row[0]],points[row[-1]]
@@ -236,7 +240,7 @@ def _planar_corner(row, supports, fn, points, patch_vertices):
                  +(matrix[0]^matrix[1])*rhs[2])/determinant
         center = midpoint+delta
         if any(abs((center-p)*n)>max(length*1e-4,1e-7) for n,p in constraints):
-            raise ValueError("Соседние поверхности не образуют согласованный угол.")
+            raise _InconsistentPlanes("Соседние поверхности не образуют согласованный угол.")
         return center
     section_vectors = [points[y]-points[x] for x,y in zip(row,row[1:])]
     crosses = [x ^ y for i,x in enumerate(section_vectors) for y in section_vectors[i+1:]]
@@ -377,8 +381,32 @@ def _grid_candidate(rows, closed, pairs, edge_faces, fn, points, blocked):
             normal=tangent-chord*((tangent*chord)/(chord*chord))
             if normal.length()<max(tangent.length()*1e-8,1e-10):raise
             normal.normalize()
-            center = (fn.corner(row,supports,patch_vertices,normal) if isinstance(fn,StripAnalysis)
-                      else _section_corner(row,supports,fn,points,patch_vertices,normal))
+            try:
+                center = (fn.corner(row,supports,patch_vertices,normal) if isinstance(fn,StripAnalysis)
+                          else _section_corner(row,supports,fn,points,patch_vertices,normal))
+            except _InconsistentPlanes:
+                if not closed:raise
+                # A triangulated cap can have no outgoing edge at a rail vertex.
+                # Intersect local support planes in the transverse section.
+                planes=[]
+                axes=[]
+                for side,v in enumerate(row):
+                    ns=[fn.getPolygonNormal(face,om.MSpace.kWorld).normal()
+                        for face in supports[side][v]]
+                    planes.extend((n,points[v]) for n in ns)
+                    axis=sum(ns,om.MVector())
+                    axis-=normal*(axis*normal)
+                    if axis.length()<.1:raise
+                    axes.append(axis.normal())
+                na,nb=axes
+                dot=na*nb
+                if abs(dot)>.96:raise
+                mid=middle(row)
+                da,db=(points[row[0]]-mid)*na,(points[row[-1]]-mid)*nb
+                center=mid+(na*(da-dot*db)+nb*(db-dot*da))/(1-dot*dot)
+                width=chord.length()
+                if (center-mid).length()>width*.85 or any(
+                        abs((center-p)*n)>width*.12 for n,p in planes):raise
         centers.append(center)
     average_length = sum(fn.width(row) if isinstance(fn,StripAnalysis) else
                          sum((points[b]-points[a]).length() for a,b in zip(row,row[1:]))

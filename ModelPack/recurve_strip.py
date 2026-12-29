@@ -371,7 +371,11 @@ def build_rows(source,rows,fits,bands,count,connect,triangulate,curves=None,fixe
             except RuntimeError:ids=[]
             uvcounts[name].append(len(ids));uvids[name].extend(ids)
     normal_transfer.apply(out)
-    from recurve_uv import assign_uv_sets
+    from recurve_uv import assign_uv_sets, collapsed_uvs
+    if len(set(mapping.values()))<len(mapping):
+        for name in uvsets:
+            joins=collapsed_uvs(fn,name,mapping,range(fn.numPolygons))
+            uvids[name]=[joins.get(i,i) for i in uvids[name]]
     data=assign_uv_sets(data,{name:(us,vs,uvcounts[name],uvids[name]) for name,(us,vs) in uvcoords.items()},
                         fn.currentUVSetName())
     from recurve import transfer_face_groups

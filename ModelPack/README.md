@@ -1,3 +1,11 @@
+# Model Pack 0.1.264
+
+- UnBevel restores closed single-segment chamfers with locally inconsistent support planes, using bounded transverse-plane intersections.
+- ReSegments preserves UV seams across periodic quad belts by anchoring the periodic origin to an existing UV cut.
+- UV remapping is independent for each UV set, preserves collapsed UV connectivity and aligns resampling with internal UV cuts.
+
+Validated on Windows using Maya 2027 standalone. See docs/release-0.1.264-validation.md in the repository for coverage and limits.
+
 # Model Pack 0.1.263
 
 - Animated hover icons across Mesh, Edge, Curve and Surface, including paired tools switched with right-click. Animations reflect each operation and stop when the pointer leaves.

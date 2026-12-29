@@ -144,6 +144,26 @@ class SegmentGrid:
             first_vertex = min(v for ring in selected.values() for v in ring)
             first_face = next(face for face, ring in selected.items() if first_vertex in ring)
             x, y = positions[first_face][selected[first_face].index(first_vertex)]
+            # Start periodic resampling on the existing UV cut. Both
+            # exterior rows then keep the two sides of the cut distinct.
+            axis=0 if periods[0] else 1
+            cuts=Counter()
+            for edge,adjacent in uses.items():
+                if len(adjacent)!=2:continue
+                (a,i,_,_),(b,j,_,_)=adjacent
+                start=positions[a][i][axis]
+                if start!=positions[a][(i+1)%4][axis]:continue
+                for name in fn.getUVSetNames():
+                    try:
+                        if any(fn.getPolygonUVid(a,selected[a].index(v),name)!=
+                               fn.getPolygonUVid(b,selected[b].index(v),name) for v in edge):
+                            cuts[start%periods[axis]]+=1
+                    except RuntimeError:
+                        continue
+            if cuts:
+                origin=cuts.most_common(1)[0][0]
+                if axis==0:x=origin
+                else:y=origin
             if periods[0]:
                 xmin = x
             if periods[1]:
@@ -323,6 +343,10 @@ class SegmentGrid:
                 else:
                     replacements[face] = [rebuilt]
 
+        from recurve_uv import seam_samples
+        uv_axes={name:(seam_samples(self,mesh,0,nu,cu,name),
+                       seam_samples(self,mesh,1,nv,cv,name)) for name in mesh.uv_sets}
+        uv_patches={name:[] for name in mesh.uv_sets}
         patch = []
         patch_owners = []
         for v0,v1 in zip(vs,vs[1:]):
@@ -334,6 +358,15 @@ class SegmentGrid:
                     # Prefer the UV side belonging to this cell at exact seams.
                     probe = self.owner(nextafter(x,u),nextafter(y,v))
                     corners.append((vertex(x,y),probe,sample(x,y,probe)))
+                ia,ib=u_index[u0],v_index[v0]
+                for name,(uv_u,uv_v) in uv_axes.items():
+                    uv_part=[]
+                    for a,b in ((ia,ib),(ia+1,ib),(ia+1,ib+1),(ia,ib+1)):
+                        x,y=uv_u[a],uv_v[b]
+                        probe=self.owner(nextafter(x,(uv_u[ia]+uv_u[ia+1])/2),
+                                         nextafter(y,(uv_v[ib]+uv_v[ib+1])/2))
+                        uv_part.append((corners[len(uv_part)][0],probe,sample(x,y,probe)))
+                    uv_patches[name].append(uv_part)
                 patch.append(corners)
                 patch_owners.append(owner)
 
@@ -388,7 +421,7 @@ class SegmentGrid:
             face_counts[face] = len(pieces)
         first_patch = len(out_counts)-len(patch)
         data = self.transfer_attributes(mesh,data,out,points,mapping.tolist(),face_counts,
-                                        polygons,replacements,patch,boundary_coords)
+                                        polygons,replacements,patch,boundary_coords,uv_patches,uv_axes,u_index,v_index)
         if face_remap is not None:
             start = 0
             for face, count in enumerate(face_counts):
@@ -401,7 +434,7 @@ class SegmentGrid:
                       if selected_owners is None or owner in selected_owners]
 
     def transfer_attributes(self, mesh, data, out, points, mapping, face_counts,
-                            polygons, replacements, patch, boundary_coords):
+                            polygons, replacements, patch, boundary_coords, uv_patches, uv_axes, u_index, v_index):
         from recurve_normals import NormalTransfer
         from recurve_colors import ColorTransfer
         from recurve_uv import assign_uv_sets
@@ -435,12 +468,15 @@ class SegmentGrid:
                 for corner,vertex in enumerate(polygons[face]):
                     if vertex in boundary_coords:
                         selected_corners[vertex].append((face,corner))
+        uvsets = {}
+        for name,(us,vs,uv_counts,uv_ids) in mesh.uv_sets.items():
+            uv_patch=uv_patches[name]
+            uv_u,uv_v=uv_axes[name]
             for vertex,(u,v) in boundary_coords.items():
+                u,v=uv_u[u_index[u]],uv_v[v_index[v]]
                 face = self.owner(u,v)
                 uv_samples[vertex] = face,self.sample(u,v,face)
 
-        uvsets = {}
-        for name,(us,vs,uv_counts,uv_ids) in mesh.uv_sets.items():
             values = [us.copy(),vs.copy()]
             cache = {}
             moved_uvs = {}
@@ -484,7 +520,7 @@ class SegmentGrid:
                     return []
                 return output
             changed_uvs = {face:[sample_uvs(part) for part in pieces] for face,pieces in replacements.items()}
-            counts,ids = append_faces(uv_ids,uv_counts,changed_uvs,[sample_uvs(part) for part in patch])
+            counts,ids = append_faces(uv_ids,uv_counts,changed_uvs,[sample_uvs(part) for part in uv_patch])
             uvsets[name] = (*values,native(counts),native(ids))
         data = assign_uv_sets(data,uvsets,fn.currentUVSetName())
 

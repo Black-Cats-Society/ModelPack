@@ -526,6 +526,11 @@ def rebuild(source, chain, count, connect=False, strip=True):
                          [smooth.get(frozenset(out.getEdgeVertices(e)),True) for e in range(out.numEdges)])
     out.cleanupEdgeSmoothing()
     normal_transfer.apply(out)
+    from recurve_uv import collapsed_uvs
+    if len(set(buckets))<len(buckets):
+        for name in uvsets:
+            joins=collapsed_uvs(fn,name,mapping,range(fn.numPolygons))
+            uvout[name]=[[joins.get(i,i) for i in face] for face in uvout[name]]
     from recurve_uv import assign_uv_sets
     data=assign_uv_sets(data,{name:(*uvcoords[name],[len(f) for f in faceuvs],
                                     [v for f in faceuvs for v in f]) for name,faceuvs in uvout.items()},

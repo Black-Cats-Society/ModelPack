@@ -142,6 +142,10 @@ def rebuild_bulk(source,chain,count,connect,interpolate,triangulate):
                 records.append(ids)
             uvparts[f]=records
         uvcounts,uvids=splice(ints(ui),ints(uc),uvparts)
+        if len(set(buckets))<len(buckets):
+            from recurve_uv import collapsed_uvs
+            joins=collapsed_uvs(fn,name,remap,affected)
+            uvids=np.array([joins.get(int(i),i) for i in uvids],dtype=np.int32)
         uvsets[name]=(us,vs,native(uvcounts),native(uvids))
     from recurve_uv import assign_uv_sets
     data=assign_uv_sets(data,uvsets,fn.currentUVSetName())
