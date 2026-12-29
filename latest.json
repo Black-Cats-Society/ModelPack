@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.263-recurve-fastdraft",
+  "tag_name": "v0.1.264-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-29T05:17:20Z",
-  "body": "Model Pack 0.1.263 adds animated tool icons throughout the toolbox, Alt + left-drag button swaps with saved layouts, and Clone Slide support for stitched fan topology.\r\n\r\n- Individual hover animations for Mesh, Edge, Curve and Surface, including alternate paired tools.\r\n- Updated icons and stable list/grid switching.\r\n- Button swaps within and between sections, with destination previews.\r\n- Clone Slide fan stitching in uniform/relative modes, multiple rows and Undo.\r\n- Preserves Auto Merge and the merged Boolean/Fast Draft cleanup from 0.1.262.\r\n\r\nTested on Windows with Maya 2027 standalone and offscreen Qt. Other Maya versions were not executed. The aggregate draft runner depends on unshipped upstream test sources. Available targeted tests are used.\r\n\r\nThird-party ExtrudeX source and binaries remain excluded. Install that package separately when needed, following the included documentation.\r\n",
+  "published_at": "2026-12-29T05:58:23Z",
+  "body": "Fixes UnBevel and ReSegments.\r\n\r\n- UnBevel can remove closed single-segment chamfers when slightly inconsistent support planes prevented reconstruction. The fallback uses local transverse sections with bounds on displacement and plane residuals.\r\n- ReSegments anchors periodic resampling to an existing UV seam, avoiding extra UV splits and inverted UV faces on closed belts.\r\n- Preserves independent UV sets, collapsed-edge UV connectivity and internal UV cuts.\r\n\r\nTested on Windows with Maya 2027 standalone, including copied source geometry, Undo/Redo and multiple UV sets. Other Maya versions and an interactive shelf installation were not executed. The aggregate draft runner still depends on unshipped upstream tests.\r\n\r\nThird-party ExtrudeX source and binaries remain excluded and require separate installation.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.263-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.263-recurve-fastdraft/ModelPack_0.1.263-recurve-fastdraft.zip",
-      "size": 3926513,
-      "digest": "sha256:6dd07024e116e16578c627ca192ce77de1a98a5021c7babc6c93ffd4cd43d411"
+      "name": "ModelPack_0.1.264-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.264-recurve-fastdraft/ModelPack_0.1.264-recurve-fastdraft.zip",
+      "size": 3928493,
+      "digest": "sha256:92a081afc09377f828dab5973f8159c1ebf6152e720b4a687c4ce797aede6c49"
     }
   ]
 }
