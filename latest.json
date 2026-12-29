@@ -1,15 +1,15 @@
 {
-  "tag_name": "v0.1.264-recurve-fastdraft",
+  "tag_name": "v0.1.265-recurve-fastdraft",
   "draft": false,
   "prerelease": false,
-  "published_at": "2026-12-29T05:58:23Z",
-  "body": "Fixes UnBevel and ReSegments.\r\n\r\n- UnBevel can remove closed single-segment chamfers when slightly inconsistent support planes prevented reconstruction. The fallback uses local transverse sections with bounds on displacement and plane residuals.\r\n- ReSegments anchors periodic resampling to an existing UV seam, avoiding extra UV splits and inverted UV faces on closed belts.\r\n- Preserves independent UV sets, collapsed-edge UV connectivity and internal UV cuts.\r\n\r\nTested on Windows with Maya 2027 standalone, including copied source geometry, Undo/Redo and multiple UV sets. Other Maya versions and an interactive shelf installation were not executed. The aggregate draft runner still depends on unshipped upstream tests.\r\n\r\nThird-party ExtrudeX source and binaries remain excluded and require separate installation.\r\n",
+  "published_at": "2026-12-29T06:17:29Z",
+  "body": "Fixes additional UV splits in ReSegments on the adjacent ring of faces when that ring belongs to a separate UV shell.\r\n\r\nExterior UVs now follow their own shell during closed-belt resampling. Includes all fixes from 0.1.264.\r\n\r\nValidated on Windows using Maya 2027 standalone, with 10–32 segments in N-gons and Triangles modes on copied source geometry. Other Maya versions and an interactive shelf installation were not executed.\r\n\r\nThird-party ExtrudeX source and binaries remain excluded and require separate installation.\r\n",
   "assets": [
     {
-      "name": "ModelPack_0.1.264-recurve-fastdraft.zip",
-      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.264-recurve-fastdraft/ModelPack_0.1.264-recurve-fastdraft.zip",
-      "size": 3928493,
-      "digest": "sha256:92a081afc09377f828dab5973f8159c1ebf6152e720b4a687c4ce797aede6c49"
+      "name": "ModelPack_0.1.265-recurve-fastdraft.zip",
+      "browser_download_url": "https://github.com/Black-Cats-Society/ModelPack/releases/download/v0.1.265-recurve-fastdraft/ModelPack_0.1.265-recurve-fastdraft.zip",
+      "size": 3929014,
+      "digest": "sha256:df9ee2ae9381699e1c06917719044c97ff21725d47422f2d0053ad0f80def6e3"
     }
   ]
 }
