@@ -175,6 +175,9 @@ def _screen_guide(plan, anchor):
     starts = [view.worldToView(om.MPoint(*point)) for point in plan.starts]
     ends = [view.worldToView(om.MPoint(*point)) for point in plan.ends]
     nearest = min(range(len(starts)), key=lambda i: math.hypot(starts[i][0] - anchor[0], starts[i][1] - anchor[1]))
+    if len(plan.faces)>len(plan.edge_ids):
+        indices=[i for i,v in enumerate(plan.vertices) if v==plan.vertices[nearest]]
+        return tuple(sum(ends[i][axis]-starts[i][axis] for i in indices)/len(indices) for axis in (0,1))
     return (ends[nearest][0] - starts[nearest][0], ends[nearest][1] - starts[nearest][1])
 
 
@@ -825,7 +828,7 @@ def _publish_session(state):
             def pairs(edit):
                 if edit._child_edits:return [pair for child in edit._child_edits for pair in pairs(child)]
                 vertices=edit._new_vertices
-                return [(vertices[i],vertices[(i+1)%len(vertices)]) for i in range(len(edit.plan.edge_ids))]
+                return [(vertices[i],vertices[(i+1)%len(vertices)]) for i in range(len(edit.plan.faces)) if vertices[i]!=vertices[(i+1)%len(vertices)]]
             fn=_mesh_fn(state['temp'])
             edges = _edges_for_pairs(fn, pairs(live))
             if edges is None:

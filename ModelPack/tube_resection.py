@@ -835,13 +835,41 @@ class ModelPackButton(QtWidgets.QPushButton):
         self._motions[attr] = motion
         motion.start()
 
+    def _paint_tool_motion(self, painter, rect, color):
+        motion = getattr(self, '_tool_motion', None)
+        if not motion or motion.state() != QtCore.QAbstractAnimation.Running:
+            return False
+        from model_pack_tool_icons import paint_tool_motion
+        paint_tool_motion(painter, rect, color, self.property('toolIcon'), motion)
+        return True
+
     def _started(self, checked):
         if checked and self.objectName() == 'modelPackTool':
             self._tween('_glint', 420, None)
 
     def event(self, event):
+        motion = getattr(self, '_tool_motion', None)
+        kind = event.type()
+        if motion is not None:
+            if kind in (QtCore.QEvent.Leave, QtCore.QEvent.Hide,
+                        QtCore.QEvent.EnabledChange, QtCore.QEvent.WindowDeactivate) or (kind == QtCore.QEvent.MouseButtonPress and event.button() == QtCore.Qt.LeftButton):
+                motion.stop()
+                self.update()
+            elif kind == QtCore.QEvent.DynamicPropertyChange and bytes(event.propertyName()) == b'toolIcon':
+                motion.setCurrentTime(0)
         if self.objectName() == 'modelPackTool' and self.isEnabled():
-            if event.type() == QtCore.QEvent.Enter:
+            from model_pack_tool_icons import TOOL_MOTION
+            if self.property('toolIcon') in TOOL_MOTION:
+                if kind == QtCore.QEvent.Enter or (kind == QtCore.QEvent.MouseButtonRelease and self.underMouse()):
+                    if motion is None:
+                        motion = self._tool_motion = QtCore.QVariantAnimation(self)
+                        motion.setStartValue(0.)
+                        motion.setEndValue(1.)
+                        motion.setLoopCount(-1)
+                        motion.setDuration(1600)
+                        motion.valueChanged.connect(lambda _: self.update())
+                    motion.start()
+            elif event.type() == QtCore.QEvent.Enter:
                 self._tween('_draw', 1100, 1.0, QtCore.QEasingCurve.InOutSine)
             elif event.type() == QtCore.QEvent.Leave:
                 motion = self._motions.pop('_draw', None)
@@ -893,6 +921,8 @@ class ModelPackButton(QtWidgets.QPushButton):
         name, ratio = self.property('toolIcon'), self.devicePixelRatioF()
         if not enabled:
             layers = (tool_pixmap(name, '#6b6e73', size, ratio),)
+        elif self._paint_tool_motion(painter, icon_rect, hue.name()):
+            layers = ()
         elif self._draw is not None:
             # Hover: a dashed cage, then the section colour traces the pictogram again.
             layers = (tool_pixmap(name, '#8d9197', size, ratio, ghost=True),

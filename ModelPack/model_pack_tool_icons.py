@@ -31,7 +31,7 @@ PATHS = {
  'Spline Array': '<path d="M3 18C3 3 21 21 21 6M1 17h5v5H1zM10 10h4v4h-4zM18 2h5v5h-5z"/>',
  'Radial Array': '<circle cx="12" cy="12" r="1.5"/><path d="M9 2h6v5H9zM9 17h6v5H9zM2 9h5v6H2zM17 9h5v6h-5z"/>',
  'Duplicator': '<path d="M2 8h5v8H2zM10 8h4v8h-4zM17 8h5v8h-5zM3 4h18m-3-2 3 2-3 2"/>',
- 'Weld Floater': '<path d="M3 2v19h19M3 6Q3 21 18 21M3 11Q5 19 13 21"/>',
+ 'Weld Floater': '<path d="M2 3V21H21M6 3C6 13 11 17 21 17M2 8L6.5 7M2 14L8 11M5 21L11 14M13 21L15 16"/><path d="M2 3H6C6 13 11 17 21 17V21H2Z" fill="currentColor" fill-opacity=".21" stroke="none"/>',
     'Symmetry Edit': '<path d="M12 2v20" stroke-dasharray="2 2"/><path d="M9 7 4 12l5 5m6-10 5 5-5 5M4 12h16"/><circle cx="4" cy="12" r="2" fill="currentColor"/><circle cx="20" cy="12" r="2" fill="currentColor"/>',
     'Boolean': '<circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5" fill="currentColor" fill-opacity=".20"/>',
     'Boolean Union': '<path d="M12 6a6 6 0 1 0 0 12 6 6 0 1 0 0-12Z" fill="currentColor" fill-opacity=".22"/><path d="M12 9v6m-3-3h6"/>',
@@ -62,7 +62,7 @@ PATHS = {
         '<path stroke="#a6b0ba" opacity=".6" d="M4 4h16v16H4zM4 4l4 4m12-4-4 4M4 20l4-4m12 4-4-4"/>'
         '<path stroke="currentColor" stroke-width="1.75" d="M10 7h4l3 3v4l-3 3h-4l-3-3v-4z"/>'
     ),
-    'Retop': '<path d="M3 7 9 3l12 4-2 11-7 3-9-5zM3 7l8 4 10-4M3 16l8-5 8 7M11 11l1 10"/><circle cx="11" cy="11" r="1.5" fill="currentColor"/>',
+    'Retop': '<path d="M2 7Q10 1 21 4L19 18Q10 16 4 21ZM11 4Q13 11 11 18M3 14Q10 9 20 11"/><circle cx="3" cy="14" r="1.65" fill="currentColor" stroke="none"/><circle cx="11.8" cy="11" r="1.65" fill="currentColor" stroke="none"/><circle cx="20" cy="11" r="1.65" fill="currentColor" stroke="none"/>',
     'Region': (
         '<path stroke="#a6b0ba" opacity=".6" d="M4 4h16v16H4zM9.33 4v16m5.34-16v16M4 9.33h16M4 14.67h16"/>'
         '<path fill="currentColor" stroke-width="1.3" d="M9.33 9.33h5.34v5.34H9.33z"/>'
@@ -98,14 +98,14 @@ PATHS = {
     '_settings': '<path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/>',
     '_update': '<path d="M19 7a9 9 0 1 0 2 7" stroke-width="2.6"/><path d="m19.8 2 .9 6.6-6.6-.9z" fill="currentColor" stroke="none"/>',
     '_window_mode': '<rect x="3.5" y="4.5" width="17" height="15" rx="2" stroke-width="2.6"/><path d="M10 5v14" stroke-width="2.6"/>',
-'Check Normals': '<path d="m3 17 7-5 5 4 6-4M10 12V3m-3 3 3-3 3 3m2 10v-5m-2 2 2-2 2 2"/>',
+'Check Normals': '<path d="M8 11L2 15L12 21L22 15L16 11M12 15V2M8 6L12 2L16 6"/><path d="M2 15L12 9L22 15L12 21Z" fill="currentColor" fill-opacity=".21" stroke="none"/><circle cx="12" cy="15" r="1.65" fill="currentColor" stroke="none"/>',
 'Clean History': '<path d="M5 5h14v16H5zM3 3h18M9 8v9m6-9v9"/>',
 'Crease': '<path d="M2.5 8.5 4.5 17 8.5 21h7l4-4 2-8.5M7 11.5 8.5 21m8.5-9.5L15.5 21"/><path d="M4.5 5.5 21.5 8.5M15 3.5l-8 8" stroke-width="0.8" opacity=".55"/><path d="M2.5 8.5 4.5 5.5 9 3.5h6l4.5 2 2 3-4.5 3H7Z" stroke-width="2.4"/>',
 'Make Planar': '<path d="M2 17h20M5 4v9m7-9v9m7-9v9M3 11l2 2 2-2m3 0 2 2 2-2m3 0 2 2 2-2"/>',
 'ReNamer': '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/><path d="M13 20h8" opacity=".65"/>',
 'Nonplanar': '<path d="M3 15 7 7 21 4 17 15 3 15m0 0 18-11"/><path d="m3 19 6 1 7-1 5-2" opacity=".65"/>',
 'Curve Editor': '<path d="M3 19C4 3 20 21 21 5M2 18h3v3H2zM19 3h3v3h-3z"/>',
-'Intersect Curve': '<path d="M3 4l18 16M3 20L21 4M12 3v18"/>',
+'Intersect Curve': '<path d="M2 8L22 1.8V17L2 22Z" opacity=".43" stroke-width="1.25"/><path d="M5 2L19 8V22L5 17Z" opacity=".68" stroke-width="1.25"/><path d="M12 5V19.5" stroke-width="2.1"/>',
 'Floater Pattern': '<path d="M3 3h5v5H3zM16 3h5v5h-5zM3 16h5v5H3zM16 16h5v5h-5zM9 12h6m-3-3v6"/>',
 
     "Curve Mesh": '<path d="M2 7Q12 1 22 7v10Q12 11 2 17zM2 12q10-6 20 0M9 4v10m6-10v10"/>',
@@ -116,7 +116,7 @@ PATHS = {
     'Mirror Cut': '<g transform="translate(12 12) scale(0.714286) translate(-48.8 -122)"><path d="M44.6 112 L37.67 112 C36.858 112 36.2 112.658 36.2 113.47 L36.2 130.13 C36.2 130.942 36.858 131.6 37.67 131.6 L44.6 131.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M53 112 L59.93 112 C60.742 112 61.4 112.658 61.4 113.47 L61.4 130.13 C61.4 130.942 60.742 131.6 59.93 131.6 L53 131.6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="48.8" y1="108" x2="48.8" y2="136" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.8 2.8" /></g>',
     'Mirror Dup': '<g transform="translate(12 12) scale(0.714286) translate(-241.8 -121.8)"><line x1="241.8" y1="107.8" x2="241.8" y2="135.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2.8 2.8" /><path d="M229.2 112 L236.2 112 C236.973 112 237.6 112.627 237.6 113.4 L237.6 130.2 C237.6 130.973 236.973 131.6 236.2 131.6 L229.2 131.6 C228.427 131.6 227.8 130.973 227.8 130.2 L227.8 113.4 C227.8 112.627 228.427 112 229.2 112 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M247.4 112 L254.4 112 C255.173 112 255.8 112.627 255.8 113.4 L255.8 130.2 C255.8 130.973 255.173 131.6 254.4 131.6 L247.4 131.6 C246.627 131.6 246 130.973 246 130.2 L246 113.4 C246 112.627 246.627 112 247.4 112 Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Bevel': '<g transform="translate(12 12) scale(0.714286) translate(-49.509 -218.473)"><path d="M39.696 209.829 L49.5 204.382 L59.304 209.829 C61.03 210.788 62.1 212.607 62.1 214.581 L62.1 226.782 L49.5 232.382 L36.9 226.782 L36.9 214.581 C36.9 212.607 37.97 210.788 39.696 209.829 Z M49.418 214.652 L49.5 232.382" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="36.902" y1="214.423" x2="48.904" y2="219.303" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="49.99" y1="219.303" x2="62.1" y2="214.077" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="60.177" y1="209.829" x2="48.904" y2="214.882" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="49.99" y1="214.882" x2="38.546" y2="210.265" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /></g>',
-    'UnBevel': '<g transform="translate(12 12) scale(0.587684) translate(-242.728 -217.328)"><path d="M231.996 209.829 L241.8 204.382 L251.604 209.829 C253.33 210.788 254.4 212.607 254.4 214.581 L254.4 226.782 L241.8 232.382 L229.2 226.782 L229.2 214.581 C229.2 212.607 230.27 210.788 231.996 209.829 Z M241.718 214.652 L241.8 232.382" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /><line x1="229.202" y1="214.423" x2="241.204" y2="219.303" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="242.29" y1="219.303" x2="254.4" y2="214.077" fill="none" stroke="currentColor" stroke-width="2.8" stroke-miterlimit="10" /><line x1="252.477" y1="209.829" x2="241.204" y2="214.882" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="242.29" y1="214.882" x2="230.846" y2="210.265" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" /><line x1="232.847" y1="201.618" x2="253.535" y2="233.066" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /><line x1="230.212" y1="202.658" x2="250.9" y2="234.107" fill="none" stroke="#2f3135" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /><line x1="235.451" y1="200.55" x2="256.139" y2="231.998" fill="none" stroke="#2f3135" stroke-width="2.8" stroke-linecap="round" stroke-miterlimit="10" /></g>',
+    'UnBevel': '<path d="M3 18V8.95L4.56 5.95L12 2L19.44 5.95L21 8.95V18L12 22ZM4.56 5.95L12 9.95L19.44 5.95M3 8.95L12 12.95L21 8.95M12 9.95V22"/><path d="M2 2L22 22" stroke="#303338" stroke-width="3.7"/><path d="M2 2L22 22" stroke-width="1.9"/>',
     'Clone Slide': '<g transform="translate(12 12) scale(0.714286) translate(-436.39 -216.745)"><line x1="436.221" y1="204.382" x2="436.221" y2="229.582" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="427.8" y1="203.186" x2="427.8" y2="230.305" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" /><line x1="440.08" y1="218" x2="445.68" y2="218" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="442.88,220.8 445.68,218 442.88,215.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Slide Bevel': '<g transform="translate(12 12) scale(0.58651) translate(-629.401 -217.203)"><path d="M620.847 204.84 L620.847 230.04 M637.647 204.84 L637.647 230.04" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="629.226" y1="203.644" x2="629.226" y2="230.762" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" /><line x1="641.506" y1="218.458" x2="647.106" y2="218.458" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="644.306,221.258 647.106,218.458 644.306,215.658" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="617.296" y1="218.458" x2="611.696" y2="218.458" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="614.496,215.658 611.696,218.458 614.496,221.258" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Hard Edges': '<g transform="translate(12 12) scale(0.714286) translate(-48.8 -276.888)"><path d="M36.2 269.8 L48.8 262.8 L61.4 269.8 L61.4 285.2 L48.8 290.8 L36.2 285.2 Z M36.2 269.8 L48.8 276.8 L61.4 269.8 M48.8 276.8 L48.8 290.8" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" /></g>',
@@ -128,13 +128,13 @@ PATHS = {
     'Pencil Curve': '<g transform="translate(12 12) scale(0.626181) translate(-437.235 -372.737)"><path d="M430.259 376.577 L447.059 359.777 L454.059 366.777 L437.259 383.577 L428.859 384.977 Z M442.859 363.977 L449.859 370.977 M420.8 366.777 C434.459 365.659 414.47 386.58 426.376 385.348" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Reset Tube': '<g transform="translate(12 12) scale(0.714286) translate(-627.8 -372.8)"><ellipse cx="627.8" cy="363" rx="11.2" ry="4.2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M616.6 363 L616.6 382.6 C616.6 388.2 639 388.2 639 382.6 L639 363 M622.2 367.2 L622.2 385.4 M633.4 367.2 L633.4 385.4 M616.6 372.8 C622.2 378.4 633.4 378.4 639 372.8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Fast Draft': '<g transform="translate(12 12) scale(0.602558) translate(-48.8 -528.476)"><path d="M36.2 524.681 L48.8 517.681 L61.4 524.681 L61.4 541.481 L48.8 545.681 L36.2 541.481 Z M36.2 524.681 L48.8 530.281 L61.4 524.681 M48.8 530.281 L48.8 545.681" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="49.086" cy="514.567" rx="4.926" ry="1.847" fill="none" stroke="#2f3135" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.16 514.567 L44.16 523.188 C44.16 525.651 54.012 525.651 54.012 523.188 L54.012 514.567 M46.623 516.414 L46.623 524.419 M51.549 516.414 L51.549 524.419 M44.16 518.877 C46.623 521.34 51.549 521.34 54.012 518.877" fill="none" stroke="#2f3135" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="49.086" cy="515.078" rx="4.926" ry="1.847" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M44.16 515.078 L44.16 523.699 C44.16 526.162 54.012 526.162 54.012 523.699 L54.012 515.078 M46.623 516.926 L46.623 524.931 M51.549 516.926 L51.549 524.931 M44.16 519.389 C46.623 521.852 51.549 521.852 54.012 519.389" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
-    'Plane Deform': '<g transform="translate(12 12) scale(0.659032) translate(-241.304 -528.828)"><line x1="247.744" y1="519.214" x2="247.744" y2="513.614" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><polyline points="250.544,516.414 247.744,513.614 244.944,516.414" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.4 534.751 L240.039 527.8 L257.479 535.007 L243.7 542.778 Z M231.078 532.598 L247.744 540.169 M236.315 529.989 L252.223 537.054" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.23 534.903 L237.43 519.503 L254.23 526.503 L243.03 543.303 Z M230.108 530.004 L246.267 537.828 M234.417 524.191 L249.817 531.391" fill="none" stroke="#2f3135" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" /><path d="M226.4 534.967 L237.6 519.567 L254.4 526.567 L243.2 543.367 Z M230.277 530.069 L246.437 537.892 M234.587 524.255 L249.987 531.455" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="234.417" y1="528" x2="247.031" y2="534.311" fill="none" stroke="#2f3135" stroke-width="4" stroke-miterlimit="10" /><line x1="229.659" y1="533.127" x2="243.191" y2="539.737" fill="none" stroke="#2f3135" stroke-width="4" stroke-miterlimit="10" /></g>',
+    'Plane Deform': '<g stroke-width="1.3"><path d="M2 16L11 11L22 16L13 21ZM5 14.33L16 19.33M8 12.67L19 17.67"/><path d="M2 16L6.48 4.84L17.48 9.84L13 21Z" fill="#303338"/><path d="M18 7.1V2.3M16 4.3L18 2.3L20 4.3"/></g>',
     'Offset': '<g transform="translate(12 12) scale(0.714286) translate(-436.221 -527.481)"><path d="M423.621 514.881 L448.821 514.881 L448.821 540.081 L423.621 540.081 Z M429.221 520.481 L443.221 520.481 L443.221 534.481 L429.221 534.481 Z M423.621 514.881 L429.221 520.481 M448.821 514.881 L443.221 520.481 M423.621 540.081 L429.221 534.481 M448.821 540.081 L443.221 534.481" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Quad Dome': '<g transform="translate(12 12) scale(0.667177) translate(-627.975 -527.929)"><path d="M613.975 530.692 C613.975 520.64 620.243 512.492 627.975 512.492 C635.707 512.492 641.975 520.64 641.975 530.692 M613.975 530.692 C613.975 537.692 641.975 537.692 641.975 530.692 M627.975 512.492 L627.975 534.892 M622.405 513.989 C618.205 520.989 619.021 530.692 620.421 534.892 M633.575 514.056 C637.775 521.056 636.92 530.995 635.52 535.195 M616.775 520.892 C622.375 525.092 633.575 525.092 639.175 520.892" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="615.825" y1="527.054" x2="615.525" y2="530.563" fill="none" stroke="#2f3135" stroke-linecap="round" stroke-miterlimit="10" /><line x1="616.105" y1="525.702" x2="615.637" y2="529.845" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="640.108" y1="526.961" x2="640.43" y2="530.664" fill="none" stroke="#2f3135" stroke-linecap="round" stroke-miterlimit="10" /><line x1="639.778" y1="525.292" x2="640.325" y2="529.426" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="617.893" y1="525.577" x2="617.893" y2="527.892" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="620.766" y1="525.092" x2="620.74" y2="527.407" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="635.173" y1="525.161" x2="635.235" y2="527.475" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><line x1="638.089" y1="525.577" x2="638.082" y2="527.892" fill="none" stroke="#2f3135" stroke-width="0.75" stroke-linecap="round" stroke-miterlimit="10" /><path d="M613.975 530.549 L613.975 538.11 C613.975 545.119 641.972 545.119 641.972 538.11 L641.972 530.549" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Floater': '<g transform="translate(12 12) scale(0.714286) translate(-48.7972 -586.594)"><path d="M36.2 599.4 L36.2 574.2 L61.4 574.2 L61.4 599.4 M44.16 579.8 L53 579.8 L53 599.4 L44.16 599.4 Z M36.2 574.2 L44.434 579.939 M61.4 574.2 L52.543 580.112 M36.2 599.4 L43.914 599.4 M61.4 599.4 L51.941 599.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /></g>',
     'Floater Fit': '<g transform="translate(12 12) scale(0.713881) translate(-241.8 -586.17)"><path d="M227.8 598 C234.8 584 248.8 584 255.8 598" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="#2f3135" stroke-width="3" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="#2f3135" stroke-width="3" /><ellipse cx="241.821" cy="576.684" rx="6.005" ry="2.252" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><path d="M235.817 576.684 L234.942 589.022 M234.942 589.022 C234.942 592.024 248.494 592.279 248.494 589.277 L247.826 576.684 M238.819 578.935 L238.437 590.762 M244.824 578.935 L244.999 590.762 M235.817 583.766 C238.819 586.768 244.824 586.887 247.826 583.885" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" /><line x1="236.963" y1="586.286" x2="236.749" y2="589.231" fill="none" stroke="#2f3135" stroke-miterlimit="10" /><line x1="246.65" y1="586.414" x2="246.778" y2="589.433" fill="none" stroke="#2f3135" stroke-miterlimit="10" /><line x1="239.907" y1="587.758" x2="243.577" y2="587.705" fill="none" stroke="#2f3135" stroke-miterlimit="10" /><line x1="239.843" y1="588.473" x2="243.577" y2="588.473" fill="none" stroke="#2f3135" stroke-miterlimit="10" /></g>',
     'Lattice': '<path d="M4 8c5-3 11-3 16 0M4 13c5-3 11-3 16 0M4 18c5-3 11-3 16 0M4 8v10M9.3 6v10M14.7 6v10M20 8v10"/>',
-    'LP Maker': '<path d="M3 17 7 8l6-3 8 5-2 9-9 2z"/><path d="m7 8 7 4 7-2m-7 4 1 7" opacity=".65"/>',
+    'LP Maker': '<path d="M2 14L7 5L16 3L22 12L17 20L7 21ZM7 5L14 12L16 3M2 14L14 12L17 20M14 12H22L16 3M7 21L14 12"/><path d="M7 5L14 12L2 14ZM14 12H22L17 20Z" fill="currentColor" fill-opacity=".21" stroke="none"/>',
 }
 SELECTION_ICON_COLORS = {
     'Region': ('#f3bc6d', '#35564b'),
@@ -204,6 +204,469 @@ def tool_pixmap(name,color,size,ratio=1.0,progress=None,ghost=False):
  pix.setDevicePixelRatio(ratio)
  if len(_TOOL_CACHE)>4000:_TOOL_CACHE.clear()
  _TOOL_CACHE[key]=pix;return pix
+
+MESH_MOTION = frozenset(GROUPS['Mesh']) - {'Symmetry Edit'}
+CURVE_MOTION = frozenset(GROUPS['Curves']) - {'Curve Mesh'}
+TOOL_MOTION = MESH_MOTION.union(GROUPS['Edges'], CURVE_MOTION, GROUPS['Surface'])
+
+def paint_tool_motion(p, rect, color, name, motion):
+    """Draw a hover frame in the same 24-unit coordinates as PATHS."""
+    from math import cos, sin, pi, acos, degrees
+    t = motion.currentLoopTime() / motion.duration()
+    def ease(a,b):
+        return .5-.5*cos(pi*max(0.,min(1.,(t-a)/(b-a))))
+    travel = ease(.10,.70)
+    fade = (1-ease(.74,1)) * (ease(0,.12) if motion.currentLoop() else 1.)
+    pulse = .5-.5*cos(2*pi*t)
+    point = QtCore.QPointF
+    box = QtCore.QRectF
+    ink = QtGui.QColor(color)
+    def line(*points):
+        p.drawPolyline(QtGui.QPolygonF([point(*xy) for xy in points]))
+    def dot(x,y):
+        p.setBrush(ink)
+        p.drawEllipse(point(x,y),.9,.9)
+        p.setBrush(QtCore.Qt.NoBrush)
+    def pen(width=1.5,style=QtCore.Qt.SolidLine):
+        p.setPen(QtGui.QPen(ink,width,style,QtCore.Qt.RoundCap,QtCore.Qt.RoundJoin))
+    p.save()
+    p.setRenderHint(QtGui.QPainter.Antialiasing)
+    p.translate(QtCore.QRectF(rect).topLeft())
+    p.scale(rect.width()/24.,rect.height()/24.)
+    p.setBrush(QtCore.Qt.NoBrush)
+    pen()
+    if name in ('Combine','Separate'):
+        separate = name == 'Separate'
+        p.setOpacity(fade)
+        p.translate(12,12)
+        offset = 3.74+4.35*travel if separate else 7.96-4.86*travel
+        width,height = (3.92,11.03) if separate else (4.68,13.18)
+        pen(1.18 if separate else 1.4)
+        for sign in (-1,1):
+            p.save()
+            p.scale(sign,1)
+            p.drawRoundedRect(box(offset-width/2,-height/2,width,height),1,1.5)
+            shrink = 1-travel
+            if shrink > .01:
+                p.translate(offset+width/2 if separate else offset-width/2,0)
+                p.scale(shrink if separate else -shrink,shrink)
+                head = 1.57 if separate else 1.87
+                line((4.7-2*head,0),(4.7,0))
+                line((4.7-head,-head),(4.7,0),(4.7-head,head))
+            p.restore()
+    elif name.startswith('Mirror'):
+        for y in range(2,22,4):
+            line((12,y),(12,y+2))
+        d = 3-2.2*pulse
+        for sign in (-1,1):
+            p.save()
+            p.translate(12,0)
+            p.scale(sign,1)
+            if name=='Mirror Dup':
+                p.drawRoundedRect(box(d,5,6,14),1,1)
+            else:
+                line((d,5),(d+6,5),(d+6,19),(d,19))
+            p.restore()
+    elif name in ('Detach Faces','Extract Faces'):
+        detach = name=='Detach Faces'
+        p.setOpacity(fade)
+        if detach:
+            pen(1.35,QtCore.Qt.DashLine)
+        line((2.5,15),(13,19),(21.5,13),(11,9),(2.5,15))
+        pen()
+        p.translate(0,-(3 if detach else 4.5)*travel)
+        p.setBrush(QtGui.QColor('#303338'))
+        p.drawPolygon(QtGui.QPolygonF([point(2.5,12),point(13,16),point(21.5,10),point(11,6)]))
+    elif name=='Boolean':
+        angle = degrees(acos(3/5.5))
+        for x,start in ((9,angle),(15,180+angle)):
+            circle = box(x-5.5,6.5,11,11)
+            p.setOpacity(1.)
+            p.drawArc(circle,round(start*16),round((360-2*angle)*16))
+            p.setOpacity(1-travel+ease(.74,1))
+            p.drawArc(circle,round((start-2*angle)*16),round(2*angle*16))
+    elif name=='Retop':
+        rim = QtGui.QPainterPath(point(2,7))
+        rim.quadTo(10,1,21,4)
+        rim.lineTo(19,18)
+        rim.quadTo(10,16,4,21)
+        rim.closeSubpath()
+        p.drawPath(rim)
+        dim = 1-ease(.02,.27)
+        for vertical in (False,True):
+            u = ease(.61,.95) if vertical else ease(.29,.61)
+            p.setOpacity(dim if t<.29 else 1.)
+            p.save()
+            if t>=.29:
+                p.setClipRect(box(0,0,24,21*u) if vertical else box(0,0,23*u,24))
+            path=QtGui.QPainterPath(point(11,4) if vertical else point(3,14))
+            path.quadTo(*( (13,11,11,18) if vertical else (10,9,20,11) ))
+            p.drawPath(path)
+            if not vertical:
+                dot(3,14);dot(11.8,11);dot(20,11)
+            p.restore()
+    elif name=='LP Maker':
+        line((2,14),(7,5),(16,3),(22,12),(17,20),(7,21),(2,14))
+        line((2,14),(14,12),(22,12))
+        p.setOpacity(1-travel+ease(.74,1))
+        line((7,5),(14,12),(16,3))
+        line((7,21),(14,12),(17,20))
+    elif name=='Check Normals':
+        line((8,11),(2,15),(12,21),(22,15),(16,11))
+        dot(12,15)
+        p.setOpacity(fade)
+        for sign in (-1,1):
+            p.save()
+            p.translate(12,15)
+            p.rotate(sign*34*travel)
+            line((0,0),(0,-13))
+            line((-4,-9),(0,-13),(4,-9))
+            p.restore()
+    elif name=='Nonplanar':
+        a,b,c,d=(3,15),(7,7),(21,4),(17,15)
+        line(a,b,c,d,a)
+        line((3+4*pulse,a[1]*(1-pulse)+b[1]*pulse),(21-4*pulse,c[1]*(1-pulse)+d[1]*pulse))
+        p.setOpacity(.65)
+        line((3,19),(9,20),(16,19),(21,17))
+    elif name=='Clean History':
+        p.drawRect(box(5,5,14,16))
+        for x in (9,15):
+            line((x,8),(x,17))
+        lift = 1.9*sin(pi*min(3.,t*4.5))**2
+        line((3,3-lift),(21,3-lift))
+    elif name=='ReNamer':
+        p.setOpacity(.65)
+        line((13,20),(21,20))
+        p.setOpacity(1.)
+        angle=2*pi*ease(0,1)
+        p.translate(3.2*sin(angle),1.6*(cos(angle)-1))
+        line((4,20),(8,20),(19,9),(15,5),(4,16),(4,20))
+        line((13,7),(17,11))
+    elif name=='Duplicator':
+        dim=1-ease(0,.2)
+        for x,w,start in ((2,5,.22),(10,4,.46),(17,5,.72)):
+            p.setOpacity(dim+ease(start,start+.15))
+            p.drawRect(box(x,8,w,8))
+        p.setOpacity(dim+ease(.22,.37))
+        tip=21 if t<.21 else 7+14*ease(.32,.83)
+        line((3,4),(tip,4))
+        line((tip-3,2),(tip,4),(tip-3,6))
+    elif name in ('Bevel','UnBevel'):
+        undo = name=='UnBevel'
+        cut = ease(.12,.48)-ease(.72,1)
+        w = 3*(1-cut) if undo else 3+3*pulse
+        inset = w*.52
+        y = 7-w*.35
+        line((3,18),(3,7+w*.65),(3+inset,y),(12,2),(21-inset,y),
+             (21,7+w*.65),(21,18),(12,22),(3,18))
+        line((3+inset,y),(12,11-w*.35),(21-inset,y))
+        line((3,7+w*.65),(12,11+w*.65),(21,7+w*.65))
+        line((12,11-w*.35),(12,22))
+        if undo:
+            mark=((2+cut,2+5*cut),(12,12-cut),(22-cut,22-15*cut))
+            p.save()
+            p.setOpacity(1-cut)
+            p.setPen(QtGui.QPen(QtGui.QColor('#303338'),3.7,QtCore.Qt.SolidLine,
+                                QtCore.Qt.RoundCap,QtCore.Qt.RoundJoin))
+            line(*mark)
+            p.restore()
+            pen(1.9)
+            line(*mark)
+    elif name in ('Clone Slide','Slide Bevel','Auto Merge'):
+        p.setOpacity(fade)
+        clone = name=='Clone Slide'
+        merge = name=='Auto Merge'
+        if not merge:
+            x = 6 if clone else 12
+            line((x,3),(x,21))
+        for sign in ((1,) if clone else (-1,1)):
+            p.save()
+            p.translate(12,12)
+            p.scale(sign,1)
+            if merge:
+                x = 8.4*(1-travel)
+                p.setBrush(ink)
+                p.drawEllipse(point(x,0),1.85,1.85)
+                p.translate(x,0)
+                p.scale(-1,1)
+            else:
+                x = 5.2*travel if clone else 4.2+2.25*travel
+                line((x,-8),(x,8))
+                p.translate(x,0)
+            if not merge or travel<.995:
+                if merge:
+                    p.scale(1-travel,1-travel)
+                tip = 7.5 if merge else 5.8 if clone else 4.65
+                h = 2.5 if merge else 1.65 if clone else 1.45
+                line((tip-2*h,0),(tip,0))
+                line((tip-h,-h),(tip,0),(tip-h,h))
+            p.restore()
+    elif name=='Select':
+        x,y=5+8*pulse,3+9*pulse
+        if pulse>.02:
+            pen(1.1,QtCore.Qt.DashLine)
+            p.setOpacity(min(1.,pulse*5))
+            fill=QtGui.QColor(color)
+            fill.setAlpha(45)
+            p.setBrush(fill)
+            p.drawRect(box(5,3,x-5,y-3))
+            p.setOpacity(1.)
+            pen()
+        p.translate(x,y)
+        p.scale(1-.4*pulse,1-.4*pulse)
+        p.setBrush(QtGui.QColor('#303338'))
+        line((0,0),(14,10),(7,11),(4,18),(0,0))
+    elif name=='Edge Flow':
+        for y in (7,12,17):
+            line(*[(2+i*.5,y-2.25*sin(2*pi*(i/40-t))) for i in range(41)])
+    elif name=='Reset Tube':
+        # Keep the four visible rails attached to the front of each ring.
+        def ring(y,segments):
+            result=[]
+            for i in range(segments*10+1):
+                k,j=divmod(i,10)
+                u=j/10
+                a=(k*72-18)*pi/180
+                b=a+2*pi/5
+                theta=pi*(i/30 if i<=30 else 1+(i-30)/20)
+                def coord(fn):
+                    chord=fn(a)*(1-u)+fn(b)*u
+                    return (1-pulse)*fn(theta)+pulse*chord
+                result.append((12+8*coord(cos),y+3*coord(sin)))
+            return result
+        top=ring(5,5)
+        bottom=ring(19,3)
+        line(*top)
+        line(*ring(12,3))
+        line(*bottom)
+        for i in (0,10,20,30):
+            line(top[i],bottom[i])
+    elif name=='ReSegments':
+        def curve(u):
+            return 2+20*u,20-16*u+1.25*sin(2*pi*u)
+        line(*[curve(i/40) for i in range(41)])
+        for i in range(1,8):
+            scale=1 if i%2==0 else max(0.,min(1.,pulse*2-abs(i-4)*.3))
+            if not scale:continue
+            u=i/8
+            x,y=curve(u)
+            slope=(16-2.5*pi*cos(2*pi*u))/20
+            dy=scale*3.2/(1+slope*slope)**.5
+            p.setOpacity(scale)
+            line((x-slope*dy,y-dy),(x+slope*dy,y+dy))
+    elif name=='Circulize':
+        for radius,style in ((8,QtCore.Qt.DashLine),(5,QtCore.Qt.SolidLine)):
+            pen(1.3 if radius==8 else 1.5,style)
+            blob=[]
+            for i in range(81):
+                a=2*pi*i/80
+                r=radius+pulse*(1.4*sin(3*a)+.8*cos(5*a+.6))
+                blob.append((12+r*cos(a),12+r*sin(a)))
+            line(*blob)
+    elif name=='Crease':
+        corners=[(2.5,8.5),(4.5,5.5),(9,3.5),(15,3.5),(19.5,5.5),(21.5,8.5),(17,11.5),(7,11.5)]
+        rim=[]
+        angles=(165,210,250,290,330,375,420,480,525)
+        for i,(x,y) in enumerate(corners):
+            nx,ny=corners[(i+1)%8]
+            for j in range(8):
+                u=j/8
+                a=(angles[i]+u*(angles[i+1]-angles[i]))*pi/180
+                rim.append(((x+(nx-x)*u)*(1-pulse)+(12+9.5*cos(a))*pulse,
+                            (y+(ny-y)*u)*(1-pulse)+(7.5+4*sin(a))*pulse))
+        for i,x in ((0,4.5),(5,19.5)):
+            line(rim[i*8],(x,17))
+        base=[]
+        for i in range(49):
+            u=i/48
+            x=4.5+15*u
+            y=min(21,17+15*min(u,1-u))
+            a=pi*(1-u)
+            base.append((x+(12+7.5*cos(a)-x)*pulse,y+(17+4*sin(a)-y)*pulse))
+        line(*base)
+        p.setOpacity(max(0.,1-1.6*pulse))
+        line(rim[48],base[35])
+        line(rim[56],base[13])
+        p.setOpacity(1.)
+        pen(2.4-.9*pulse)
+        line(*rim,rim[0])
+    elif name=='Make Planar':
+        bend=ease(.03,.38)-ease(.56,.82)
+        press=ease(.46,.60)-ease(.82,.98)
+        line((2,17-4*bend),(12,17+4*bend),(22,17-4*bend))
+        for sign in (-1,0,1):
+            p.save()
+            p.translate(12+7*sign,13+(4-5*abs(sign))*bend+2*press)
+            p.rotate(-sign*17*bend)
+            line((0,-9+2*bend*abs(sign)),(0,0))
+            line((-2,-2),(0,0),(2,-2))
+            p.restore()
+
+    elif name in ('Control Curve','Curve Editor'):
+        control = name=='Control Curve'
+        lift = 14*pulse if control else 0
+        left,right = 19.5-lift,4.5+lift
+        curve = QtGui.QPainterPath(point(3.5,left))
+        if control:
+            curve.cubicTo(6.5,4+12*pulse,17.5,20-12*pulse,20.5,right)
+        else:
+            curve.cubicTo(4+(31/6)*pulse,3+11.5*pulse,20-(31/6)*pulse,21-11.5*pulse,20.5,right)
+        p.drawPath(curve)
+        p.setBrush(QtGui.QColor('#303338'))
+        half=1.8 if control else 1.5
+        for x,y in ((3.5,left),(20.5,right)):
+            p.drawRect(box(x-half,y-half,half*2,half*2))
+        if control:
+            p.drawEllipse(point(12,12),1.85,1.85)
+    elif name=='Pencil Curve':
+        pen(1.32)
+        p.setOpacity(fade)
+        stroke=QtGui.QPainterPath(point(1.71,8.27))
+        stroke.cubicTo(10.27,7.57,-2.24,20.68,5.2,19.9)
+        p.drawPath(stroke)
+        path=QtGui.QPainterPath(point(6.76,19.66))
+        path.cubicTo(10,19.5,8,13,14,15)
+        u=path.percentAtLength(path.length()*travel)
+        if travel>0:
+            pts=[path.pointAtPercent(u*i/32) for i in range(33)]
+            line((5.2,19.9),(5.2+1.56*min(1,travel*12),19.9-.24*min(1,travel*12)))
+            line(*[(pt.x(),pt.y()) for pt in pts])
+        p.translate(path.pointAtPercent(u))
+        p.rotate(-24*travel)
+        p.scale(1-.32*travel,1-.32*travel)
+        line((0,0),(.88,-5.26),(11.4,-15.78),(15.78,-11.4),(5.26,-.88),(0,0))
+        line((8.77,-13.15),(13.15,-8.77))
+    elif name=='Intersect Curve':
+        pen(1.25)
+        p.setOpacity(.43)
+        line((2,8),(22,1.8),(22,17),(2,22),(2,8))
+        p.setOpacity(.68)
+        line((5,2),(19,8),(19,22),(5,17),(5,2))
+        pen(2.1)
+        p.setOpacity(1-ease(.08,.44)+ease(.56,.92))
+        line((12,5),(12,19.5))
+    elif name=='Fast Draft':
+        h=5.3*(1-ease(.03,.38)+ease(.55,.95))
+        pen(1.25)
+        line((4,10),(12,5.5),(20,10),(20,20),(12,22.5),(4,20),(4,10),(12,13),(20,10))
+        line((12,13),(12,22.5))
+        p.drawEllipse(point(12,9),3.2,1.3)
+        if h>.02:
+            p.setBrush(QtGui.QColor('#303338'))
+            p.setPen(QtCore.Qt.NoPen)
+            p.drawRect(box(8.8,9-h,6.4,h))
+            pen(1.25)
+            for x in (8.8,15.2):
+                line((x,9-h),(x,9))
+            p.drawEllipse(point(12,9-h),3.2,1.3)
+            if h>1.5:
+                line((12,10.3-h),(12,10.3))
+    elif name=='Plane Deform':
+        pen(1.3)
+        a,b=(2,16),(13,21)
+        line(a,(11,11),(22,16),b,a)
+        for u in (.33,.67):
+            line((2+9*u,16-5*u),(13+9*u,21-5*u))
+        angle=1.05*(1-pulse)
+        dx=9*cos(angle)
+        dy=-5*cos(angle)-10*sin(angle)
+        p.setBrush(QtGui.QColor('#303338'))
+        p.drawPolygon(QtGui.QPolygonF([point(*a),point(2+dx,16+dy),point(13+dx,21+dy),point(*b)]))
+        p.translate(18,4.7+4*pulse)
+        p.scale(1,-1 if t<.5 else 1)
+        line((0,2.4),(0,-2.4))
+        line((-2,-.4),(0,-2.4),(2,-.4))
+    elif name=='Offset':
+        r=5-3*pulse
+        p.drawRect(box(3,3,18,18))
+        p.drawRect(box(12-r,12-r,2*r,2*r))
+        for x in (-1,1):
+            for y in (-1,1):
+                line((12+9*x,12+9*y),(12+r*x,12+r*y))
+    elif name=='Quad Dome':
+        h=12*(1-pulse)
+        pen(1.3)
+        line((3,14),(3,19))
+        line((21,14),(21,19))
+        line(*[(12+9*cos(i*pi/32),19+3*sin(i*pi/32)) for i in range(33)])
+        height=(h*h+9)**.5
+        line(*[(12+9*cos(i*pi/40),14-height*sin(i*pi/40)) for i in range(41)])
+        line(*[(12+9*cos(i*pi/40),14+3*sin(i*pi/40)) for i in range(41)])
+        p.setOpacity(min(1.,h/4))
+        for x in (-.58,0,.58):
+            c=(1-x*x)**.5
+            line((12+9*x,14-height*c),(12+9*x,14+3*c))
+        for u in (.5,.85):
+            r=(1-u*u)**.5
+            line(*[(12+9*r*cos(i*pi/32),14-h*u+3*r*sin(i*pi/32)) for i in range(33)])
+    elif name=='Lattice':
+        bend=-2.25*cos(2*pi*t)
+        for y in (8,13,18):
+            line(*[(4+i/2,y+bend*i*(32-i)/256) for i in range(33)])
+        for i in range(4):
+            x=4+16*i/3
+            y=8+bend*4*i*(3-i)/9
+            line((x,y),(x,y+10))
+    elif name=='Floater':
+        close=ease(.05,.46)-ease(.54,.95)
+        r=3.15*(1-close)
+        # On the return stroke every corner starts on the central seam.
+        growth=ease(.54,.95)
+        outer=9*growth if t>=.5 else 9
+        top=7-4*growth if t>=.5 else 3
+        if t<.5:
+            p.setOpacity(1-min(1.,close*1.6))
+        if outer>0:
+            p.drawRect(box(12-outer,top,2*outer,21-top))
+            for side in (-1,1):
+                line((12+side*outer,top),(12+side*r,7))
+        p.setOpacity(1.)
+        line((12-r,7),(12+r,7),(12+r,21),(12-r,21),(12-r,7))
+    elif name=='Floater Fit':
+        from math import atan,degrees
+        line(*[(12+x,13+.072*x*x) for x in (i/2 for i in range(-20,21))])
+        x=4.2*sin(2*pi*t)
+        p.translate(12+x,13+.072*x*x)
+        p.rotate(degrees(atan(.144*x)))
+        pen(1.3)
+        p.setBrush(QtGui.QColor('#303338'))
+        p.drawPolygon(QtGui.QPolygonF([point(-4,-8),point(4,-8),point(4.5,0),point(-4.5,0)]))
+        p.drawEllipse(point(0,-8),4,1.5)
+        for y in (-4,0):
+            line(*[(4.5*cos(i*pi/24),y+1.6*sin(i*pi/24)) for i in range(25)])
+        for x in (-2,2):
+            line((x,-6.7),(x,1.3))
+    elif name=='Floater Pattern':
+        line((9,12),(15,12))
+        line((12,9),(12,15))
+        for i,(x,y) in enumerate(((-1,-1),(1,-1),(1,1),(-1,1))):
+            start=.2+.15*i
+            u=1-ease(0,.18)+ease(start,start+.26)
+            if u>.01:
+                p.setOpacity(u)
+                p.drawRect(box(12+(6.5*x-2.5)*u,12+(6.5*y-2.5)*u,5*u,5*u))
+    elif name=='Weld Floater':
+        collapse=ease(.02,.31)-ease(.69,.98)
+        gap=6*(ease(.32,.48)-ease(.52,.68))
+        line((2,3),(2,21-gap))
+        line((2+gap,21),(21,21))
+        if collapse<1:
+            w=4*(1-collapse)
+            profile=QtGui.QPainterPath(point(2+w,3))
+            radius=15*(1-collapse)
+            profile.lineTo(2+w,21-w-radius)
+            profile.cubicTo(2+w,21-w-radius*.34,2+w+radius*.34,21-w,2+w+radius,21-w)
+            profile.lineTo(21,21-w)
+            p.drawPath(profile)
+            p.setOpacity(1-collapse)
+            for i,base in enumerate(((2,8),(2,14),(5,21),(13,21))):
+                end=profile.pointAtPercent((.16,.33,.55,.78)[i])
+                line(base,(end.x(),end.y()))
+
+
+    p.restore()
+
+
 
 class NeonTube(QtWidgets.QWidget):
  """Section rule that lights outward from the title."""
@@ -314,6 +777,13 @@ def selection_context(cmds):
  hits={section for flag,section in _COMPONENT_SECTIONS if cmds.selectType(q=True,**scope,**{flag:True})}
  return next(iter(hits)) if len(hits)==1 else None
 
+class ToolGridLayout(QtWidgets.QGridLayout):
+ # A caption change can trigger a geometry pass even on a disabled layout.
+ # IconView owns the button rectangles until list mode resumes.
+ def setGeometry(self,rect):
+  if self.isEnabled() and self.parentWidget().property('gridColumns') != 5:
+   super().setGeometry(rect)
+
 def group_tools(window,data):
  layout=window.layout();buttons={w.text():w for w in window.findChildren(QtWidgets.QPushButton) if w.text() in PATHS}
  assert set(buttons)=={x[0] for x in data},'A toolbox button is missing'
@@ -343,7 +813,7 @@ def group_tools(window,data):
   row_layout.addWidget(head)
   for tube in tubes:tube.hide()
   outer.addWidget(row)
-  body=QtWidgets.QWidget(container);grid=QtWidgets.QGridLayout(body);grid.setContentsMargins(0,0,0,0);grid.setSpacing(5)
+  body=QtWidgets.QWidget(container);grid=ToolGridLayout(body);grid.setContentsMargins(0,0,0,0);grid.setSpacing(5)
   # On the body, not the buttons: a button dragged to another section takes that section's colour.
   body.setProperty('sectionColor',hue)
   for i,label in enumerate(labels):

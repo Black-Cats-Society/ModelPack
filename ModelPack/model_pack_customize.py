@@ -152,53 +152,70 @@ class Customization(QtCore.QObject):
         gap.setMinimumSize(100, 34)
         gap.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
         if border:
-            gap.setStyleSheet(f"border: 1px dashed {border}; border-radius: 6px;")
+            gap.setStyleSheet(f"border: 1px dashed {border}; border-radius: 6px; background: rgba(119,151,134,35);")
         gap.hide()
         return gap
 
     def render(self, order, animate=True):
+        widgets=list(self.buttons.values())+[self.source_gap,self.target_gap]
+        visible={w:(w.parentWidget(),QtCore.QRect(w.geometry())) for w in widgets if w.isVisible()}
         if self.animation is not None:
-            self.animation.stop()
-            self.animation.deleteLater()
-            self.animation = None
-        visible = {button: (button.parentWidget(), button.geometry())
-                   for button in self.buttons.values() if button.isVisible()}
-        self.source_gap.hide()
-        self.target_gap.hide()
-        for body, group in self.bodies.items():
-            layout = body.layout()
-            while layout.count():
-                layout.takeAt(0)
-            for index, name in enumerate(order[group]):
-                widget = self.buttons[name] if isinstance(name, str) else name
-                columns = body.property('gridColumns') or 2
-                if columns > 2:
-                    layout.addWidget(widget, index // columns, index % columns, QtCore.Qt.AlignCenter)
-                else:
-                    layout.addWidget(widget, index // columns, index % columns)
-                widget.show()
-        self.window.tool_container.layout().activate()
-        for body in self.bodies:
-            body.layout().activate()
+            self.animation.stop();self.animation.deleteLater();self.animation=None
+        self.window._layout_animating=False
         view=getattr(self.window,'_icon_view',None)
-        if view is not None and view.enabled:
-            view.arrange()
-        elif animate:
-            self.animate_buttons(visible)
+        grid_mode=view is not None and view.enabled
+        self.source_gap.hide();self.target_gap.hide()
+        self.rendered_order={group:list(labels) for group,labels in order.items()}
+        for body,group in self.bodies.items():
+            layout=body.layout();layout.setEnabled(not grid_mode)
+            while layout.count():layout.takeAt(0)
+            for index,name in enumerate(order[group]):
+                widget=self.buttons[name] if isinstance(name,str) else name
+                columns=body.property('gridColumns') or 2
+                if not isinstance(name,str):widget.setMinimumSize(0,0) if grid_mode else widget.setMinimumSize(100,34)
+                layout.addWidget(widget,index//columns,index%columns,QtCore.Qt.AlignCenter if grid_mode else QtCore.Qt.Alignment())
+                widget.show()
+            layout.invalidate()
+        self.window.tool_container.layout().invalidate()
+        self.window.tool_container.layout().activate()
+        for body in self.bodies:body.layout().activate()
+        if grid_mode:view.arrange()
+        # Hit testing uses destination slots, so moving buttons cannot make the
+        # insertion index oscillate while the cursor is stationary.
+        self.slot_rects={group:[QtCore.QRect((self.buttons[n] if isinstance(n,str) else n).geometry())
+                               for n in labels] for group,labels in order.items()}
+        if animate:self.animate_buttons(visible)
 
     def animate_buttons(self, visible):
-        motion = QtCore.QParallelAnimationGroup(self)
-        for button, (parent, start) in visible.items():
-            finish = button.geometry()
-            if parent is button.parentWidget() and button.isVisible() and start != finish:
-                step = QtCore.QPropertyAnimation(button, b"geometry", motion)
-                step.setDuration(140)
-                step.setEasingCurve(QtCore.QEasingCurve.OutCubic)
-                step.setStartValue(start)
-                step.setEndValue(finish)
-                motion.addAnimation(step)
-        self.animation = motion
-        motion.start()
+        changes=[]
+        for widget,(parent,start) in visible.items():
+            if parent is widget.parentWidget() and widget.isVisible() and start!=widget.geometry():
+                changes.append((widget,start,QtCore.QRect(widget.geometry())))
+        if not changes:return
+        enabled={body:body.layout().isEnabled() for body in self.bodies}
+        for body in enabled:body.layout().setEnabled(False)
+        self.window._layout_animating=True
+        motion=QtCore.QVariantAnimation(self)
+        motion.setDuration(180);motion.setStartValue(0.);motion.setEndValue(1.)
+        motion.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+        def frame(t):
+            for widget,start,end in changes:
+                widget.setGeometry(QtCore.QRect(*(round(a+(b-a)*t) for a,b in
+                    zip((start.x(),start.y(),start.width(),start.height()),(end.x(),end.y(),end.width(),end.height())))))
+        def finish():
+            frame(1.)
+            self.window._layout_animating=False
+            for body,active in enabled.items():
+                body.layout().setEnabled(active)
+                if active:body.layout().invalidate();body.layout().activate()
+            QtCore.QTimer.singleShot(0,self.refresh_slot_rects)
+        motion.valueChanged.connect(frame);motion.finished.connect(finish)
+        self.animation=motion;frame(0.);motion.start()
+
+    def refresh_slot_rects(self):
+        if getattr(self.window,'_layout_animating',False):return
+        self.slot_rects={group:[QtCore.QRect((self.buttons[n] if isinstance(n,str) else n).geometry())
+                               for n in names] for group,names in self.rendered_order.items()}
 
     def source_position(self):
         return next((group, labels.index(self.drag_source)) for group, labels in self.order.items()
@@ -214,12 +231,27 @@ class Customization(QtCore.QObject):
         source_group, source_index = self.source_position()
         order = {group: labels[:] for group, labels in self.order.items()}
         self.buttons[self.drag_source].hide()
+        if position is not False and position[0]=='swap':
+            target=position[1]
+            group,index=next((g,names.index(target)) for g,names in self.order.items() if target in names)
+            order[source_group][source_index]=target
+            order[group][index]=self.target_gap
+            self.render(order)
+            return
         order[source_group].pop(source_index)
         if position is not False:
-            group, index = position
-            order[group].insert(index, self.target_gap)
-        order[source_group].insert(source_index, self.source_gap)
+            group,index=position
+            order[group].insert(index,self.target_gap)
+        else:order[source_group].insert(source_index,self.source_gap)
         self.render(order)
+
+    def swap_tool(self,target):
+        source_group,source_index=self.source_position()
+        group,index=next((g,names.index(target)) for g,names in self.order.items() if target in names)
+        self.order[source_group][source_index],self.order[group][index]=target,self.drag_source
+        self.drop_position=None
+        self.render(self.order)
+        write_setting(ORDER,self.order)
 
     def move_tool(self, group, index):
         source_group, source_index = self.source_position()
@@ -236,31 +268,25 @@ class Customization(QtCore.QObject):
         return None
 
     def insert_position(self, body, point):
-        group = self.bodies[body]
-        labels = self.order[group]
-        count = len(labels)
-        if not count:
-            return group, 0
-        grid = body.layout()
-        columns = body.property('gridColumns') or 2
-        if columns > 2:
-            cells = [(grid.itemAt(i).widget().geometry(), i) for i in range(min(count,grid.count()))]
-            rect, index = min(cells, key=lambda entry: (entry[0].center()-point).manhattanLength())
-            index += int(point.x() >= rect.center().x())
-            source_group, source_index = self.source_position()
-            if group == source_group and index > source_index:index -= 1
-            return group, min(count, index)
-        cell = grid.cellRect(0, 0)
-        pitch = max(1, cell.height() + grid.verticalSpacing())
-        row = max(0, (point.y() - cell.top()) // pitch)
-        first_center = cell.center().x()
-        second_center = first_center + cell.width() + grid.horizontalSpacing()
-        column = int(point.x() >= first_center) + int(point.x() >= second_center)
-        index = min(count, 2 * row + column)
-        source_group, source_index = self.source_position()
-        if group == source_group and index > source_index:
-            index -= 1
-        return group, index
+        group=self.bodies[body]
+        # Occupied slots keep their identity throughout the preview. The target
+        # moves to the source slot, but dragging over its original slot must
+        # continue to select the same swap instead of toggling back and forth.
+        for name,rect in getattr(self,'_drag_slots',{}).get(group,[]):
+            if rect.contains(point):
+                return ('swap',name) if name!=self.drag_source else False
+        labels=getattr(self,'rendered_order',self.order)[group]
+        slots=self.slot_rects[group]
+        candidates=[];index=0
+        for name,rect in zip(labels,slots):
+            if name is self.target_gap:
+                if rect.adjusted(-3,-3,3,3).contains(point):return group,index
+                continue
+            if name is self.source_gap or name==self.drag_source:continue
+            candidates.append((rect,index));index+=1
+        if not candidates:return group,0
+        rect,index=min(candidates,key=lambda item:(item[0].center()-point).manhattanLength())
+        return group,index+int(point.x()>=rect.center().x())
 
     def filter_group(self, body, event):
         kind = event.type()
@@ -273,7 +299,9 @@ class Customization(QtCore.QObject):
             return False
         position = self.insert_position(body, event.position().toPoint())
         if kind == QtCore.QEvent.Drop:
-            self.move_tool(*position)
+            if position is False:self.preview(None)
+            elif position[0]=='swap':self.swap_tool(position[1])
+            else:self.move_tool(*position)
         else:
             self.preview(position)
         # Modifier keys still held by the user can propose Copy or Link.
@@ -282,8 +310,22 @@ class Customization(QtCore.QObject):
         return True
 
     def start_drag(self, button, hotspot):
-        label = button.property("toolIcon")
+        # Paired buttons change their visible caption and toolIcon on RMB.
+        # Ordering and drag MIME always use the permanent catalog key.
+        label = next((name for name, widget in self.buttons.items() if widget is button), None)
+        if label is None:return
         self.drag_source = label
+        view=getattr(self.window,'_icon_view',None)
+        if view is not None and view.enabled:
+            for motion in view.motions.values():motion.stop()
+            view.motions.clear();view.levels.clear();view.hovered=None
+            for widget in self.buttons.values():widget.setProperty('iconGridHover',False)
+            view.arrange()
+        for body in self.bodies:
+            body._drag_min_height=body.height()
+            if view is None or not view.enabled:body.setMinimumHeight(body.height())
+        self._drag_slots={group:[(name,QtCore.QRect(self.buttons[name].geometry())) for name in names]
+                          for group,names in self.order.items()}
         mime = QtCore.QMimeData()
         mime.setData(TOOL_MIME, label.encode())
         # The button is hidden during the preview, so keep the native drag
@@ -298,8 +340,13 @@ class Customization(QtCore.QObject):
         try:
             drag.exec(QtCore.Qt.MoveAction | QtCore.Qt.CopyAction, QtCore.Qt.MoveAction)
         finally:
+            self.drop_position=False
+            for body in self.bodies:
+                body._drag_min_height=0
+                if view is None or not view.enabled:body.setMinimumHeight(0)
             self.preview(None)
             self.drag_source = None
+            self._drag_slots={}
 
     def animate_pickup(self, button, pixmap):
         ghost = QtWidgets.QLabel(button.parentWidget())
@@ -322,8 +369,8 @@ class Customization(QtCore.QObject):
             return self.filter_group(button, event)
         kind = event.type()
         if kind == QtCore.QEvent.MouseButtonPress and event.button() == QtCore.Qt.LeftButton:
-            modifiers = QtCore.Qt.ShiftModifier | QtCore.Qt.ControlModifier
-            if event.modifiers() == modifiers:
+            legacy = QtCore.Qt.ShiftModifier | QtCore.Qt.ControlModifier
+            if event.modifiers() in (QtCore.Qt.AltModifier, legacy):
                 self.press = button, event.position().toPoint()
                 return True
         if self.press and self.press[0] is button:

@@ -63,7 +63,7 @@ class IconView(QtCore.QObject):
         cmds.optionVar(intValue=(OPTION,int(enabled)))
 
     def arrange(self):
-        if not self.enabled or self.arranging:return
+        if not self.enabled or self.arranging or getattr(self.window,'_layout_animating',False):return
         self.arranging=True
         try:
             for name,(head,body) in self.window.tool_groups.items():
@@ -77,6 +77,7 @@ class IconView(QtCore.QObject):
                 width=5*pitch-gap
                 span=rows*pitch-gap
                 height=max(span+14,head.minimumHeight(),head.fontMetrics().horizontalAdvance(head.text().split('   · ')[0])+70 if rows>1 else 0)
+                height=max(height,getattr(body,'_drag_min_height',0))
                 body.setFixedHeight(height)
                 weights=[self.levels.get(widget,0.) for widget in widgets]
                 for i,widget in enumerate(widgets):
@@ -132,6 +133,7 @@ class IconView(QtCore.QObject):
             if button in [body for _,body in self.window.tool_groups.values()]:
                 if event.type() in (QtCore.QEvent.Resize,QtCore.QEvent.Show):self.arrange()
                 return False
+            if self.window._customize.drag_source is not None:return False
             if event.type()==QtCore.QEvent.Enter:
                 if self.hovered is not None and self.hovered is not button:self.animate(self.hovered,False)
                 self.hovered=button
@@ -185,9 +187,11 @@ def paint_icon(button):
     side=max(8,min(round(30+(1 if multiline else 7)*level),button.width()-10))
     size=QtCore.QSize(side,side)
     color=hue.name() if button.isChecked() else mix('#c3c6cb',hue,level).name() if button.isEnabled() else '#6b6e73'
-    pix=tool_pixmap(button.property('toolIcon'),color,size,button.devicePixelRatioF())
     iy=round((button.height()-side)/2-(11 if multiline else 9)*level)
-    painter.drawPixmap(QtCore.QRect((button.width()-side)//2,iy,side,side),pix)
+    bounds=QtCore.QRect((button.width()-side)//2,iy,side,side)
+    if not button._paint_tool_motion(painter,bounds,color):
+        pix=tool_pixmap(button.property('toolIcon'),color,size,button.devicePixelRatioF())
+        painter.drawPixmap(bounds,pix)
     if level>.35:
         painter.setOpacity((level-.35)/.65)
         painter.setFont(font);painter.setPen(QtGui.QColor('#e5e7ea'))

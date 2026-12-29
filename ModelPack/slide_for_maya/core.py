@@ -474,6 +474,57 @@ def _analyze_chain(mesh, fn, edge_ids, side, edge_faces, collapsed=()):
         if patch_plan is not None:
             return patch_plan
 
+    try:
+        return _regular_strip(mesh,fn,edges,vertices,cyclic,first_faces,side,edge_faces)
+    except SlideError as error:
+        if collapsed:
+            raise
+        return _fan_strip(mesh,fn,edges,vertices,cyclic,first_faces[side],edge_faces,error)
+
+
+def _fan_strip(mesh,fn,edges,vertices,cyclic,seed,edge_faces,error):
+    """Walk every spoke in the chosen sector, keeping original selection IDs."""
+    selected=set(edges)
+    source=set(vertices)
+    rails=[]; origins=[]; targets=[]; faces=[]
+    face=seed
+    def add(rail,v):
+        a,b=fn.getEdgeVertices(rail)
+        other=b if a==v else a
+        if rail in selected or other in source or rail in used:
+            raise error
+        used.add(rail)
+        rails.append(rail);origins.append(v);targets.append(other)
+    used=set()
+    add(_other_face_edge(fn,seed,vertices[0],edges[0]),vertices[0])
+    for i,edge in enumerate(edges):
+        v=vertices[(i+1)%len(vertices)]
+        following=edges[(i+1)%len(edges)] if cyclic or i+1<len(edges) else None
+        incoming=edge
+        while True:
+            faces.append(face)
+            rail=_other_face_edge(fn,face,v,incoming)
+            if cyclic and i==len(edges)-1 and rail==rails[0]:
+                if len(edge_faces[rail])!=2 or seed not in edge_faces[rail]:raise error
+                break
+            add(rail,v)
+            if following is None:break
+            neighbors=edge_faces[rail]
+            if len(neighbors)!=2:raise error
+            face=next(f for f in neighbors if f!=face)
+            if following in _polygon_edges(fn,face):
+                if cyclic and i==len(edges)-1:raise error
+                break
+            incoming=rail
+    if len(faces)<=len(edges) or len(set(faces))!=len(faces):raise error
+    def point(v):return tuple(fn.getPoint(v,om.MSpace.kWorld))[:3]
+    plan=Plan(mesh,edges,tuple(origins),tuple(faces),tuple(rails),tuple(targets),
+              (-1,)*len(rails),tuple(map(point,origins)),tuple(map(point,targets)),fn.numVertices,cyclic)
+    if min(_normal_distances(plan))<=_EPS:raise error
+    return plan
+
+
+def _regular_strip(mesh,fn,edges,vertices,cyclic,first_faces,side,edge_faces):
     faces = [first_faces[side]]
     for index in range(1, len(edges)):
         previous = faces[-1]
@@ -552,8 +603,21 @@ def _normal_distances(plan: Plan):
     for index, (start, end) in enumerate(zip(plan.starts, plan.ends)):
         guide = om.MVector(*(b - a for a, b in zip(start, end)))
         distances = []
-        adjacent = ((index - 1) % len(plan.edge_ids), index % len(plan.edge_ids)) if plan.cyclic else (
-            tuple(i for i in (index - 1, index) if 0 <= i < len(plan.edge_ids)))
+        if len(plan.faces)>len(plan.edge_ids):
+            # Intermediate spokes share the pole. Measure width against the
+            # two real chain segments, never a zero-length virtual segment.
+            lo=hi=index
+            while lo and plan.vertices[lo-1]==plan.vertices[index]:lo-=1
+            while hi+1<len(plan.vertices) and plan.vertices[hi+1]==plan.vertices[index]:hi+=1
+            neighbors=[j%len(plan.vertices) for j in (lo-1,hi+1)
+                       if plan.cyclic or 0<=j<len(plan.vertices)]
+            for j in neighbors:
+                tangent=om.MVector(*(b-a for a,b in zip(start,plan.starts[j])))
+                if tangent.length()>_EPS:distances.append((guide ^ tangent.normal()).length())
+            results.append(min(distances,default=0.))
+            continue
+        adjacent = ((index - 1) % len(plan.faces), index % len(plan.faces)) if plan.cyclic else (
+            tuple(i for i in (index - 1, index) if 0 <= i < len(plan.faces)))
         for edge_index in adjacent:
             a = om.MVector(*plan.starts[edge_index])
             next_index = (edge_index + 1) % len(plan.vertices)
@@ -594,15 +658,15 @@ def _fraction_limits(plan: Plan, mode: str):
     for indices in opposing:
         limit = _MAX_FRACTION / sum(1.0 / max(spans[i], _EPS) for i in indices)
         for index in indices:
-            adjacent = ((index - 1) % len(plan.edge_ids), index % len(plan.edge_ids)) if plan.cyclic else (
-                tuple(i for i in (index - 1, index) if 0 <= i < len(plan.edge_ids)))
+            adjacent = ((index - 1) % len(plan.faces), index % len(plan.faces)) if plan.cyclic else (
+                tuple(i for i in (index - 1, index) if 0 <= i < len(plan.faces)))
             for edge in adjacent:
                 face = plan.faces[edge]
                 face_limits[face] = min(face_limits.get(face, math.inf), limit)
     results = []
     for index, span in enumerate(spans):
-        adjacent = ((index - 1) % len(plan.edge_ids), index % len(plan.edge_ids)) if plan.cyclic else (
-            tuple(i for i in (index - 1, index) if 0 <= i < len(plan.edge_ids)))
+        adjacent = ((index - 1) % len(plan.faces), index % len(plan.faces)) if plan.cyclic else (
+            tuple(i for i in (index - 1, index) if 0 <= i < len(plan.faces)))
         limit = min((face_limits.get(plan.faces[edge], math.inf) for edge in adjacent), default=math.inf)
         results.append(min(_MAX_FRACTION, limit / span) if span > _EPS else 0.0)
     return tuple(results)
@@ -657,8 +721,8 @@ def preview_points(plan: Plan, amount: float, mode: Literal["relative", "distanc
     corner_limits = None
     for index, (start, end, fraction) in enumerate(zip(plan.starts, plan.ends, fractions)):
         if mode == "uniform" and not plan.patch_faces and plan.guide_faces[index] >= 0:
-            adjacent = ((index - 1) % len(plan.edge_ids), index % len(plan.edge_ids)) if plan.cyclic else (
-                tuple(i for i in (index - 1, index) if 0 <= i < len(plan.edge_ids)))
+            adjacent = ((index - 1) % len(plan.faces), index % len(plan.faces)) if plan.cyclic else (
+                tuple(i for i in (index - 1, index) if 0 <= i < len(plan.faces)))
             if len(adjacent) == 2 and plan.faces[adjacent[0]] == plan.faces[adjacent[1]]:
                 guide = om.MVector(*(b - a for a, b in zip(start, end)))
                 normals = []
@@ -677,6 +741,13 @@ def preview_points(plan: Plan, amount: float, mode: Literal["relative", "distanc
                     points.append(tuple(om.MVector(*start) + shift)[:3])
                     continue
         points.append(tuple(a + (b - a) * fraction for a, b in zip(start, end)))
+    if len(plan.faces)>len(plan.edge_ids):
+        # The two outer spokes define the new junction independently of
+        # how densely the interior of the fan was triangulated.
+        for indices in _fan_groups(plan).values():
+            a,b=points[indices[0]],points[indices[-1]]
+            center=tuple((x+y)*.5 for x,y in zip(a,b))
+            for i in indices:points[i]=center
     return tuple(points), actual
 
 
@@ -769,9 +840,49 @@ def _soften_vertex_edges(mesh, first_vertex, undoable=False):
     _soften_new_edges(mesh, edges, undoable)
 
 
+def _fan_groups(plan):
+    groups={}
+    for i,v in enumerate(plan.vertices):groups.setdefault(v,[]).append(i)
+    for indices in groups.values():
+        if plan.cyclic and indices[0]==0 and indices[-1]==len(plan.vertices)-1:
+            indices.insert(0,indices.pop())
+            while len(indices)>1 and indices[-1]==indices[0]-1:indices.insert(0,indices.pop())
+    return {v:indices for v,indices in groups.items() if len(indices)>1}
+
+
+def _stitch_fans(plan):
+    # Only new intersections on spokes from the same original pole are
+    # allowed to weld. Never include old vertices or a neighbouring pole.
+    groups=_fan_groups(plan)
+    fn=_mesh_fn(plan.mesh)
+    expected=fn.numVertices
+    for pole,indices in groups.items():
+        fn=_mesh_fn(plan.mesh)
+        it=om.MItMeshVertex(fn.dagPath())
+        it.setIndex(pole)
+        ids=[v for v in it.getConnectedVertices() if v>=plan.original_vertex_count]
+        if len(ids)!=len(indices):raise SlideError("Не удалось определить лучи веера.")
+        points=[fn.getPoint(v,om.MSpace.kWorld) for v in ids]
+        span=max((x-y).length() for x in points for y in points)
+        distance=om.MDistance(span*1.1+_EPS,om.MDistance.kCentimeters).asUnits(om.MDistance.uiUnit())
+        cmds.polyMergeVertex([f"{plan.mesh}.vtx[{v}]" for v in ids],distance=distance,
+                             worldSpace=True,texture=False,constructionHistory=True)
+        expected-=len(ids)-1
+        if _mesh_fn(plan.mesh).numVertices!=expected:raise SlideError("Не удалось сшить веер.")
+    fn=_mesh_fn(plan.mesh)
+    it=om.MItMeshVertex(fn.dagPath())
+    result=[]
+    for pole in plan.vertices:
+        it.setIndex(pole)
+        ids=[v for v in it.getConnectedVertices() if v>=plan.original_vertex_count]
+        if len(ids)!=1:raise SlideError("Не удалось восстановить сшитый контур.")
+        result.append(ids[0])
+    return tuple(result)
+
+
 def _select_connected_chain(plan: Plan, fn: om.MFnMesh, new_vertices: tuple[int, ...]):
     pairs = ((new_vertices[i], new_vertices[(i + 1) % len(new_vertices)])
-             for i in range(len(plan.edge_ids)))
+             for i in range(len(plan.faces)) if new_vertices[i]!=new_vertices[(i+1)%len(new_vertices)])
     new_edges = _edges_for_pairs(fn, pairs)
     if new_edges is None:
         raise SlideError("Новые рёбра не образовали ожидаемую цепочку.")
@@ -868,6 +979,9 @@ def _select_new_edges(plan: Plan, fractions: tuple[float, ...]) -> tuple[tuple[i
             new_vertices[index] = closest
             unused.remove(closest)
     new_vertices = tuple(new_vertices)
+    if len(plan.faces)>len(plan.edge_ids):
+        new_vertices=_stitch_fans(plan)
+        fn=_mesh_fn(plan.mesh)
     return _select_connected_chain(plan, fn, new_vertices)
 
 
@@ -888,7 +1002,7 @@ def _connect_face_corners(plan: Plan, new_vertices: tuple[int, ...]) -> tuple[in
 
 def _plan_vertex_pairs(plan):
     return tuple((plan.vertices[index], plan.vertices[(index + 1) % len(plan.vertices)])
-                 for index in range(len(plan.edge_ids)))
+                 for index in range(len(plan.faces)) if plan.vertices[index]!=plan.vertices[(index+1)%len(plan.vertices)])
 
 
 def _select_vertex_pairs(mesh, pairs):
@@ -950,6 +1064,7 @@ def apply(
     given topology, but its visual direction depends on edge and face indexing.
     """
     plan = analyze_selection(side)
+    if not clone and len(plan.faces)>len(plan.edge_ids):raise SlideError("На веере доступен только Clone Slide.")
     if plan.children:
         return _apply_children(plan, amount, clone, mode, _undo)
     fractions, actual = _fractions(plan, amount, mode)
@@ -990,9 +1105,11 @@ def apply(
                 _soften_new_edges(plan.mesh, new_edges, undoable=True)
             _soften_vertex_edges(plan.mesh, plan.original_vertex_count, undoable=True)
             _harden_segments(plan.mesh, hard_segments, undoable=True)
-            if not inset and (mode == "uniform" or plan.normal_rails):
+            if not inset and (mode == "uniform" or plan.normal_rails or len(plan.faces)>len(plan.edge_ids)):
                 for vertex, point in zip(new_vertices, preview_points(plan, amount, mode)[0]):
                     cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)
+            if len(plan.faces)>len(plan.edge_ids):
+                _select_connected_chain(plan,_mesh_fn(plan.mesh),new_vertices)
         else:
             for vertex, point in zip(plan.vertices, points):
                 cmds.xform(f"{plan.mesh}.vtx[{vertex}]", worldSpace=True, translation=point)
@@ -1016,6 +1133,7 @@ class LiveEdit:
     def __init__(self, plan: Plan, *, clone: bool,
                  mode: Literal["relative", "distance", "uniform"], preview: bool = False,
                  _undo: bool = True):
+        if not clone and len(plan.faces)>len(plan.edge_ids):raise SlideError("На веере доступен только Clone Slide.")
         self.plan = plan
         self.clone = clone
         self.mode = mode
@@ -1050,6 +1168,10 @@ class LiveEdit:
                         live.update(amount)
                 else:
                     for child, live in zip(self.plan.children, self._child_edits):
+                        if len(child.faces)>len(child.edge_ids):
+                            live.plan=replace(live.plan,starts=child.starts,ends=child.ends)
+                            live.update(amount)
+                            continue
                         guides = dict(zip(child.vertices, zip(child.starts, child.ends)))
                         live.plan = replace(live.plan,
                                             starts=tuple(guides[v][0] for v in live.plan.vertices),
@@ -1061,7 +1183,7 @@ class LiveEdit:
                 for live in self._child_edits:
                     vertices = live._new_vertices if self.clone else live.plan.vertices
                     pairs.extend((vertices[i], vertices[(i + 1) % len(vertices)])
-                                 for i in range(len(live.plan.edge_ids)))
+                                 for i in range(len(live.plan.faces)) if vertices[i]!=vertices[(i+1)%len(vertices)])
                 if building:
                     _select_vertex_pairs(self.plan.mesh, pairs)
                 self.actual = max(live.actual for live in self._child_edits)
@@ -1096,6 +1218,8 @@ class LiveEdit:
                     _soften_new_edges(self.plan.mesh, new_edges, undoable)
                 _soften_vertex_edges(self.plan.mesh, self.plan.original_vertex_count, undoable)
                 _harden_segments(self.plan.mesh, hard_segments, undoable)
+                if len(self.plan.faces)>len(self.plan.edge_ids):
+                    _select_connected_chain(self.plan,_mesh_fn(self.plan.mesh),self._new_vertices)
             if self._extrude_node and self.mode == "uniform":
                 cmds.setAttr(self._extrude_node + ".offset", actual)
                 self._modified = True

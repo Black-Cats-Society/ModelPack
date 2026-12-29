@@ -1,3 +1,14 @@
+# Model Pack 0.1.263
+
+- Animated hover icons across Mesh, Edge, Curve and Surface, including paired tools switched with right-click. Animations reflect each operation and stop when the pointer leaves.
+- Refined Retop, LP Maker, Check Normals, Intersect Curve, Weld Floater and Plane Deform icons.
+- Alt + left-drag reorders main toolbox buttons. Dropping onto another button swaps their positions, including between sections. Animated previews show the destination and the layout is saved.
+- Stable icon-grid geometry when switching paired tools and display modes.
+- Clone Slide supports fan-shaped topology and stitches newly created vertices at shared poles, with uniform/relative width and Undo support.
+- Includes the previous compact toolbox, Auto Merge, Boolean and Fast Draft source cleanup.
+
+Validated on Windows using Maya 2027 standalone and offscreen Qt. See docs/release-0.1.263-validation.md in the repository for coverage and limits.
+
 # Model Pack 0.1.262
 
 This release combines the 0.1.261 Boolean and Fast Draft source cleanup with the updated toolbox and Auto Merge.
