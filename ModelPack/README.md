@@ -1,3 +1,11 @@
+# Model Pack 0.1.265
+
+- ReSegments preserves UV connectivity on adjacent faces belonging to a separate UV shell when resampling a closed quad belt.
+- Exterior UV samples follow the exterior shell independently of the selected belt.
+- Includes the UnBevel and ReSegments fixes from 0.1.264.
+
+Validated on Windows using Maya 2027 standalone. See docs/release-0.1.265-validation.md in the repository for coverage and limits.
+
 # Model Pack 0.1.264
 
 - UnBevel restores closed single-segment chamfers with locally inconsistent support planes, using bounded transverse-plane intersections.

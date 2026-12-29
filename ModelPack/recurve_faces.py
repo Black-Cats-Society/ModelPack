@@ -482,6 +482,42 @@ class SegmentGrid:
             moved_uvs = {}
             sampled_uvs = {}
 
+            # Follow the outside shell independently along a split ring.
+            outside={}
+            if any(self.periods) and boundary_coords:
+                axis=0 if self.periods[0] else 1
+                period=self.periods[axis]
+                for f in replacements:
+                    if f in self.polygons or not uv_counts[f]:continue
+                    poly=polygons[f]
+                    for j,v in enumerate(poly):
+                        other=poly[j-1]
+                        if v not in self.vertex_coords or other not in self.vertex_coords:continue
+                        a,b=self.vertex_coords[v],self.vertex_coords[other]
+                        if a[1-axis]!=b[1-axis]:continue
+                        step=(b[axis]-a[axis])%period
+                        if step not in (1,period-1):continue
+                        direction=1 if step==1 else -1
+                        left=fn.getPolygonUVid(f,j,name)
+                        right=fn.getPolygonUVid(f,(j-1)%len(poly),name)
+                        outside[v,left,direction]=(other,right)
+                        outside[other,right,-direction]=(v,left)
+
+            def exterior_sample(v,idx):
+                if not outside:return [(idx,1.)]
+                delta=boundary_coords[v][axis]-self.vertex_coords[v][axis]
+                delta=(delta+period/2)%period-period/2
+                direction=1 if delta>0 else -1
+                distance=abs(delta)
+                while distance>1e-10:
+                    target=outside.get((v,idx,direction))
+                    if target is None:break
+                    if distance<1-1e-10:
+                        return [(idx,1-distance),(target[1],distance)]
+                    v,idx=target
+                    distance-=1
+                return [(idx,1.)]
+
             def sample_uvs(corners):
                 output = []
                 try:
@@ -501,7 +537,7 @@ class SegmentGrid:
                                 if key not in moved_uvs:
                                     # A welded UV follows the same seam sample; a
                                     # UV split on the exterior keeps its own ID.
-                                    moved_uvs[key] = ids
+                                    moved_uvs[key] = exterior_sample(old_vertex,old_uv)
                                     for donor,corner in selected_corners[old_vertex]:
                                         try:
                                             if fn.getPolygonUVid(donor,corner,name)==old_uv:
