@@ -391,6 +391,57 @@ def action(label):
         mc.undoInfo(closeChunk=True)
 
 
+ASSET_TAG = 'mpLibraryAsset'
+PART_TAG = 'mpLibraryPart'
+
+
+def asset_parts(root):
+    children = mc.listRelatives(root,children=True,fullPath=True,type='transform') or []
+    if mc.attributeQuery(ASSET_TAG,node=root,exists=True):
+        return [c for c in children if mc.attributeQuery(PART_TAG,node=c,exists=True)]
+    # Placements saved before the library started tagging transforms.
+    if re.fullmatch(r'MP_Placement[0-9]+',root.split('|')[-1]):
+        return [c for c in children if re.match(r'MP_Asset[0-9]*:',c.split('|')[-1])]
+    return []
+
+
+def selected_assets():
+    roots = []
+    for path in mc.ls(sl=True,long=True) or []:
+        if not path.startswith('|') or '.' in path:
+            return []
+        while path:
+            if mc.nodeType(path)=='transform' and asset_parts(path):
+                if path not in roots:
+                    roots.append(path)
+                break
+            path = path.rsplit('|',1)[0]
+        if not path:
+            return []
+    return roots
+
+
+def mark_asset(root,name):
+    if not mc.attributeQuery(ASSET_TAG,node=root,exists=True):
+        mc.addAttr(root,longName=ASSET_TAG,dataType='string',hidden=True)
+    mc.setAttr(root+'.'+ASSET_TAG,name,type='string')
+
+
+def replace_assets(roots,base,name):
+    # Keep the original root, pivot, parent, connections and unrelated siblings.
+    old = [part for root in roots for part in asset_parts(root)]
+    for i,root in enumerate(roots):
+        temp = base if i==len(roots)-1 else mc.duplicate(base,rr=True,name='MP_Placement#')[0]
+        parts = asset_parts(temp)
+        if not parts:
+            raise ValueError('Не удалось подготовить новую модель')
+        mc.parent(*parts,root,relative=True)
+        mark_asset(root,name)
+        mc.delete(temp)
+    mc.delete(old)
+    mc.select(roots,replace=True)
+
+
 def place_nodes(nodes,points,scale):
     transforms = mc.ls(nodes,type='transform',long=True) or []
     roots = [t for t in transforms if t.count('|')==1 and
@@ -405,6 +456,9 @@ def place_nodes(nodes,points,scale):
     mc.xform(base,ws=True,pivots=(0,0,0))
     children = mc.listRelatives(base,children=True,fullPath=True,type='transform')
     mc.move(*[-v for v in pivot],*children,relative=True,worldSpace=True)
+    for child in children:
+        if not mc.attributeQuery(PART_TAG,node=child,exists=True):
+            mc.addAttr(child,longName=PART_TAG,attributeType='bool',hidden=True,defaultValue=True)
     placed = []
     for i,(center,normal) in enumerate(points or [(om.MVector(),UP)]):
         node = base if not i else mc.duplicate(base,rr=True,name='MP_Placement#')[0]
@@ -530,10 +584,11 @@ class Tabs(W.QTabBar):
 
 
 class Placement(C.QObject):
-    def __init__(self,owner,roots):
+    def __init__(self,owner,roots,editing=False):
         super().__init__(owner)
         self.owner = owner
         self.roots = roots
+        self.original = [mc.xform(r,q=True,matrix=True,os=True) for r in roots] if editing else None
         self.canvas = self.drag = None
         self.last_surface = None
         self.handles = []
@@ -547,6 +602,17 @@ class Placement(C.QObject):
 
     def active(self):
         return bool(self.roots) and set(mc.ls(sl=True,long=True) or [])==set(self.roots)
+
+    def cancel(self):
+        roots = self.roots[:]
+        self.owner.finish()
+        if self.original is None:
+            mc.delete(roots)
+        else:
+            with action('Restore asset placement'):
+                for root,matrix in zip(roots,self.original):
+                    mc.xform(root,os=True,matrix=matrix)
+            self.owner.sync_scale(roots[0])
 
     def stop(self):
         self.end()
@@ -687,11 +753,10 @@ class Placement(C.QObject):
         if t==C.QEvent.KeyPress and not e.isAutoRepeat() and e.key() in (Qt.Key_Return,Qt.Key_Enter,Qt.Key_Escape):
             if isinstance(W.QApplication.focusWidget(),(W.QLineEdit,W.QAbstractSpinBox)) or W.QApplication.activeModalWidget():
                 return False
-            roots = self.roots[:]
-            cancel = e.key()==Qt.Key_Escape and self.active()
-            self.owner.finish()
-            if cancel:
-                mc.delete(roots)
+            if e.key()==Qt.Key_Escape and self.active():
+                self.cancel()
+            else:
+                self.owner.finish()
             return True
         if not self.canvas or t not in (C.QEvent.MouseButtonPress,C.QEvent.MouseMove,C.QEvent.MouseButtonRelease):
             return False
@@ -849,6 +914,7 @@ class Library(W.QFrame):
         self.factor.setToolTip('Масштаб при импорте')
         self.factor.setFixedWidth(134)
         line.addWidget(self.factor)
+        button(left,'Редактировать выделенное',self.edit_selected)
         button(left,'+   Добавить в библиотеку',self.begin)
         panel = page()
         self.preview = W.QLabel('Выделите меш в Maya')
@@ -887,6 +953,22 @@ class Library(W.QFrame):
         outer.addWidget(self.status)
         self.refresh()
 
+    def sync_scale(self,root):
+        with C.QSignalBlocker(self.factor):
+            self.factor.setValue(abs(mc.getAttr(root+'.scaleX')))
+
+    @guard
+    def edit_selected(self):
+        self.dismiss()
+        self.finish()
+        roots = selected_assets()
+        if len(roots)!=1:
+            raise ValueError('Выделите один меш из библиотеки в сцене')
+        mc.select(roots,replace=True)
+        self.sync_scale(roots[0])
+        self.session = Placement(self,roots,editing=True)
+        self.status.setText('Правка   ·   Enter — готово   ·   Esc — отменить')
+
     def live_scale(self,k):
         mc.optionVar(fv=(SCALE_KEY,k))
         if self.session and self.session.active():
@@ -897,7 +979,7 @@ class Library(W.QFrame):
         session,self.session = self.session,None
         if session:
             session.stop()
-            self.status.setText('Двойной клик — импорт   ·   ПКМ — формат')
+            self.status.setText('Двойной клик — добавить или заменить')
 
     def showEvent(self,event):
         super().showEvent(event)
@@ -1009,7 +1091,7 @@ class Library(W.QFrame):
         self.pages.setCurrentIndex(0)
         self.menu_btn.show()
         self.heading.setText('Asset Library')
-        self.status.setText('Двойной клик — импорт   ·   ПКМ — формат')
+        self.status.setText('Двойной клик — добавить или заменить')
 
     def zoom(self,n):
         self.grid.setIconSize(C.QSize(n,n))
@@ -1111,10 +1193,13 @@ class Library(W.QFrame):
         self.dismiss()
         self.finish()
         points = targets()
-        with action('Asset Library import'):
-            self.insert(points)
+        replace = [] if points else selected_assets()
+        if any(mc.referenceQuery(r,isNodeReferenced=True) or mc.lockNode(r,q=True,lock=True)[0] for r in replace):
+            raise ValueError('Нельзя заменить заблокированный меш или ссылку')
+        with action('Asset Library replace' if replace else 'Asset Library import'):
+            self.insert(points,replace)
 
-    def insert(self,points):
+    def insert(self,points,replace=()):
         item = self.grid.currentItem()
         if not item or not self.format.count():
             return
@@ -1137,6 +1222,15 @@ class Library(W.QFrame):
         if not mc.ls(nodes,type='mesh'):
             raise ValueError('Файл не добавил полигональную геометрию')
         placed = place_nodes(nodes,points,self.factor.value())
+        if replace:
+            mark_asset(placed[0],file.stem)
+            replace_assets(replace,placed[0],file.stem)
+            self.sync_scale(replace[0])
+            self.session = Placement(self,replace,editing=True)
+            self.status.setText('Замена · Ctrl+Z — вернуть прежний меш')
+            return
+        for root in placed:
+            mark_asset(root,file.stem)
         self.session = Placement(self,placed)
         self.status.setText(f'{len(placed)} шт.   ·   Enter — готово   ·   Esc — отменить')
 
