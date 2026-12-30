@@ -12,7 +12,7 @@ def style_palette_button(button):
 
 
 GROUPS={
- 'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','Symmetry Edit','LP Maker','Retop','Boolean','Nonplanar','Clean History','Check Normals','ReNamer','Duplicator'),
+ 'Mesh':('Combine','Separate','Detach Faces','Extract Faces','Mirror Cut','Mirror Dup','Symmetry Edit','LP Maker','Retop','Boolean','Nonplanar','Clean History','Check Normals','ReNamer','Duplicator','Asset Library'),
  'Edges':('Bevel','UnBevel','Clone Slide','Slide Bevel','Select','Auto Merge','Edge Flow','Crease','ReSegments','Reset Tube','Make Planar','Circulize'),
  'Curves':('Control Curve','Curve Mesh','Pencil Curve','Curve Editor','Intersect Curve'),
  'Surface':('Fast Draft','Plane Deform','Offset','Quad Dome','Lattice','Floater','Floater Fit','Floater Pattern','Weld Floater')}
@@ -30,6 +30,7 @@ def settings_icon():
 PATHS = {
  'Spline Array': '<path d="M3 18C3 3 21 21 21 6M1 17h5v5H1zM10 10h4v4h-4zM18 2h5v5h-5z"/>',
  'Radial Array': '<circle cx="12" cy="12" r="1.5"/><path d="M9 2h6v5H9zM9 17h6v5H9zM2 9h5v6H2zM17 9h5v6h-5z"/>',
+ 'Asset Library': '<path d="M2 7V4h7l3 3h10v13H2ZM8 12l4-2 4 2v4l-4 2-4-2zM8 12l4 2 4-2m-4 2v4"/>',
  'Duplicator': '<path d="M2 8h5v8H2zM10 8h4v8h-4zM17 8h5v8h-5zM3 4h18m-3-2 3 2-3 2"/>',
  'Weld Floater': '<path d="M2 3V21H21M6 3C6 13 11 17 21 17M2 8L6.5 7M2 14L8 11M5 21L11 14M13 21L15 16"/><path d="M2 3H6C6 13 11 17 21 17V21H2Z" fill="currentColor" fill-opacity=".21" stroke="none"/>',
     'Symmetry Edit': '<path d="M12 2v20" stroke-dasharray="2 2"/><path d="M9 7 4 12l5 5m6-10 5 5-5 5M4 12h16"/><circle cx="4" cy="12" r="2" fill="currentColor"/><circle cx="20" cy="12" r="2" fill="currentColor"/>',
@@ -205,7 +206,7 @@ def tool_pixmap(name,color,size,ratio=1.0,progress=None,ghost=False):
  if len(_TOOL_CACHE)>4000:_TOOL_CACHE.clear()
  _TOOL_CACHE[key]=pix;return pix
 
-MESH_MOTION = frozenset(GROUPS['Mesh']) - {'Symmetry Edit'}
+MESH_MOTION = frozenset(GROUPS['Mesh']) - {'Symmetry Edit','Asset Library'}
 CURVE_MOTION = frozenset(GROUPS['Curves']) - {'Curve Mesh'}
 TOOL_MOTION = MESH_MOTION.union(GROUPS['Edges'], CURVE_MOTION, GROUPS['Surface'])
 

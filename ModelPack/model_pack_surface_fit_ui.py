@@ -396,13 +396,19 @@ class Canvas(OccludedCanvas):
         p.setCompositionMode(QtGui.QPainter.CompositionMode_SourceOver);p.setRenderHint(QtGui.QPainter.Antialiasing)
         p.setClipRegion(self.sync_occlusion());m=self.manager
         try:
-            projection=overlay.Projection(m.view,self.width(),self.height());c,n,u,v=contact(m.node)
-            c=c+n*cmds.getAttr(m.node+'.offset')
-            radius=m.radius()*cmds.getAttr(m.node+'.scale')
+            projection=overlay.Projection(m.view,self.width(),self.height())
+            if hasattr(m,'asset_frame'):
+                c,n,u,v,radius=m.asset_frame()
+                valid=True
+            else:
+                c,n,u,v=contact(m.node)
+                c=c+n*cmds.getAttr(m.node+'.offset')
+                radius=m.radius()*cmds.getAttr(m.node+'.scale')
+                valid=cmds.getAttr(m.node+'.valid')
             def point(value):
                 x,y,visible=projection.point(om.MPoint(value));return QtCore.QPointF(x,self.height()-1-y)
             corners=[point(c+u*a*radius+v*b*radius) for a,b in ((-1,-1),(1,-1),(1,1),(-1,1))]
-            colour=QtGui.QColor('#b3ed85' if cmds.getAttr(m.node+'.valid') else '#ed766f')
+            colour=QtGui.QColor('#b3ed85' if valid else '#ed766f')
             fill=QtGui.QColor(colour);fill.setAlpha(30);p.setPen(QtGui.QPen(colour,1.5));p.setBrush(fill)
             polygon=QtGui.QPolygonF(corners);p.drawPolygon(polygon);center=point(c)
             m.handles=[('scale',QtCore.QRectF(center.x()-7,center.y()-7,14,14))];m.plane=polygon

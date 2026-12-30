@@ -59,6 +59,7 @@ from model_pack_theme import create_tool_palette, show_cursor_panel
 import model_pack_curve_editor
 import model_pack_floater_pattern
 import model_pack_duplicator
+import model_pack_assets
 import model_pack_intersection_curve as weld_tool
 import model_pack_offset
 import model_pack_quad_dome
@@ -1561,6 +1562,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
             ("Lattice", None, lambda: model_pack_conform_lattice.toggle(self), None),
             ("Floater", "floater.svg", self.tool_floater, None),
             ("Floater Fit", "surface_fit.svg", self.tool_surface_fit, None),
+            ("Asset Library", None, lambda: model_pack_assets.show(self), None),
             ("Duplicator", None, lambda: model_pack_duplicator.toggle(self), None),
             ("Weld Floater", None, self.tool_weld_floater, None),
             ("Curve Mesh", "", lambda: model_pack_curve_mesh.toggle(self), None),
@@ -1868,7 +1870,7 @@ class ModelPackToolbox(ToolPanels,ModelPackDialog):
     def _run_tool(self, name, command):
         if self._symmetry_panel is not None and name != 'Symmetry Edit':
             self._symmetry_panel.options.handles.setChecked(False)
-        if name in ('Duplicator', 'Weld Floater', 'Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'ReNamer', 'LP Maker', 'Select', 'Retop'):return command()
+        if name in ('Asset Library', 'Duplicator', 'Weld Floater', 'Symmetry Edit', 'Boolean', 'Floater Fit', 'Curve Mesh', 'Nonplanar', 'Check Normals', 'ReNamer', 'LP Maker', 'Select', 'Retop'):return command()
         if name in ('ReSegments', 'Control Curve', 'Fast Draft', 'Auto Merge', 'Pencil Curve', 'Offset', 'Quad Dome', 'Floater', 'Curve Editor', 'Floater Pattern', 'Crease', 'Lattice'):
             return command()
         kind = {"Clone Slide":"clone","Slide Bevel":"slide_bevel","Bevel":"bevel",
@@ -3337,7 +3339,7 @@ def launch_toolbox():
     selection_ui.shutdown()
     linear_shift_ui.shutdown()
     for name in ("model_pack_bevel.junctions","model_pack_bevel_junctions","model_pack_bevel.session","model_pack_bevel.unbevel_regions","model_pack_bevel.unbevel_triangles","model_pack_bevel.unbevel_faces","model_pack_bevel.search_cache","model_pack_bevel.unbevel","model_pack_bevel.bevel_detection","model_pack_bevel.seeded_detection",
-                 "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_duplicator","model_pack_spline_array","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
+                 "model_pack_selection.core","model_pack_selection.path_mode","model_pack_selection.repeat","model_pack_selection.ui","model_pack_hard_edges","model_pack_edge_flow","model_pack_curve_bevel_geometry","model_pack_curve_editor","model_pack_intersection_curve","model_pack_pattern_lattice","model_pack_pattern_waves","model_pack_assets","model_pack_duplicator","model_pack_spline_array","model_pack_floater_pattern_geometry","model_pack_floater_pattern",
                  "model_pack_paths","model_pack_mirror_geometry","model_pack_legacy_mesh","model_pack_mirror_plane","model_pack_mirror_snap","model_pack_mirror_viewport","model_pack_modifiers","model_pack_mirror_session","model_pack_tube","model_pack_tube_viewport","model_pack_tool_panels","model_pack_nonplanar_hp","model_pack_retop_edit","model_pack_retop","model_pack_lp_profile","model_pack_lp_radial","lp_native","model_pack_lp_shading","model_pack_lp_join","model_pack_lp_core","model_pack_lp_maker","model_pack_tool_icons","model_pack_pie","model_pack_customize","model_pack_release_check",
                  "model_pack_linear_shift.core","model_pack_linear_shift.components","model_pack_linear_shift.planar","model_pack_linear_shift.overlay","model_pack_linear_shift.ui","recurve_colors","model_pack_recurve",
                  "model_pack_draft.core","model_pack_draft.curve_profile","model_pack_draft.cuts","model_pack_draft.cylinder_caps","model_pack_draft.cap_menu",
