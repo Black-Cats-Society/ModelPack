@@ -21,7 +21,7 @@ def checked(value):
     if (not name or name.endswith('.') or len(name)>100 or
             re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.startswith('.') or
             re.fullmatch(r'(?i)(con|prn|aux|nul|com\d|lpt\d)', name.split('.')[0])):
-        raise ValueError('Недопустимое имя файла или папки')
+        raise ValueError('Invalid file or folder name')
     return name
 
 
@@ -44,37 +44,47 @@ def scan(path):
             yield files['.ma'].stem.rstrip('.'), files
 
 
-def paths():
-    selected = mc.ls(sl=True, long=True, objectsOnly=True) or []
+def paths(group=None):
+    selected = [group] if group else mc.ls(sl=True, long=True, objectsOnly=True) or []
     meshes = sorted(set(mc.ls(selected, dag=True, type='mesh', long=True, noIntermediate=True) or [])) if selected else []
     if not meshes:
-        raise ValueError('Выделите меш или группу в Maya')
+        raise ValueError('Select a mesh or group in Maya')
     for mesh in meshes:
         s = om.MSelectionList()
         s.add(mesh)
         yield s.getDagPath(0)
 
 
-def rotation(mode):
-    if mode != 3:
-        return om.MQuaternion()
-    it = om.MGlobal.getActiveSelectionList()
-    if it.length()!=1:
-        raise ValueError('Выделите одну опорную грань')
-    dag, comp = it.getComponent(0)
-    if comp.apiType()!=om.MFn.kMeshPolygonComponent or om.MFnSingleIndexedComponent(comp).elementCount!=1:
-        raise ValueError('Выделите одну опорную грань')
-    face = om.MItMeshPolygon(dag,comp)
-    return face.getNormal(om.MSpace.kWorld).rotateTo(om.MVector(0,-1,0))
+ALIGN_KEY = 'mpAssetAlignment'
+
+
+def support_frame():
+    selection = om.MGlobal.getActiveSelectionList()
+    normal,center = om.MVector(),om.MVector()
+    count = 0
+    for i in range(selection.length()):
+        dag,comp = selection.getComponent(i)
+        if comp.isNull() or comp.apiType()!=om.MFn.kMeshPolygonComponent:
+            raise ValueError('Select one or more support faces in Maya')
+        mesh = om.MFnMesh(dag)
+        faces = om.MItMeshPolygon(dag,comp)
+        while not faces.isDone():
+            normal += mesh.getPolygonNormal(faces.index(),om.MSpace.kWorld)
+            center += om.MVector(faces.center(om.MSpace.kWorld))
+            count += 1
+            faces.next()
+    if not count or normal.length()<1e-6*count:
+        raise ValueError('No average direction. Select faces pointing to the same side.')
+    return normal.normal().rotateTo(om.MVector(0,-1,0)),center/count
 
 
 class MeshSnapshot(list):
     pass
 
 
-def snapshot(mode, scale=1.0):
-    meshes = list(paths())
-    q = rotation(mode)
+def snapshot(mode, scale=1.0, group=None):
+    meshes = list(paths(group))
+    q,anchor = support_frame() if mode==3 else (om.MQuaternion(),None)
     data = MeshSnapshot()
     data.rotation = q
     box = om.MBoundingBox()
@@ -82,7 +92,7 @@ def snapshot(mode, scale=1.0):
         fn = om.MFnMesh(dag)
         pts = fn.getPoints(om.MSpace.kWorld)
         if not fn.numPolygons:
-            raise ValueError('Пустой меш ' + dag.fullPathName())
+            raise ValueError('Empty mesh ' + dag.fullPathName())
         for i,p in enumerate(pts):
             v = om.MVector(p).rotateBy(q) * scale
             pts[i] = om.MPoint(v)
@@ -91,8 +101,20 @@ def snapshot(mode, scale=1.0):
     offset = om.MVector(box.center)
     if mode==0:
         offset = om.MVector()
-    elif mode in (2,3):
+    elif mode==3:
+        offset = anchor.rotateBy(q)*scale
+    elif mode==2:
         offset.y = box.min.y
+    data.pivot = (0,0,0)
+    if mode==0:
+        selected = [group] if group else mc.ls(sl=True,long=True,objectsOnly=True) or []
+        if len(selected)==1:
+            source = selected[0]
+            if mc.nodeType(source)=='mesh':
+                source = source.rsplit('|',1)[0]
+            data.pivot = tuple(x*scale for x in mc.xform(source,q=True,ws=True,rp=True))
+        else:
+            data.pivot = tuple(box.center[i]*units() for i in range(3))
     data.offset = offset
     for dag,pts in data:
         for i,p in enumerate(pts):
@@ -115,30 +137,44 @@ def camera_basis(camera=None):
                      for axis in ((1,0,0),(0,-1,0),(0,0,1))]).T
 
 
-def apply_alignment(mode):
-    data,_ = snapshot(mode)
+def apply_alignment(mode,group=None):
+    data,_ = snapshot(mode,group=group)
     if not mode:
         return
     roots = set()
     for dag,_ in data:
         path = dag.fullPathName().rsplit('|',1)[0]
         if dag.isInstanced():
-            raise ValueError('Сначала сделайте инстанс независимым')
-        roots.add(path)
+            raise ValueError('Make the instance unique first')
+        roots.add(group or path)
     transforms = []
     for path in roots:
         if any(path.startswith(other+'|') for other in roots if other!=path):
             continue
         if any(mc.getAttr(path+'.'+attr+axis, settable=True) is False
                for attr in ('translate','rotate') for axis in 'XYZ'):
-            raise ValueError('Заблокированы каналы '+path)
+            raise ValueError('Locked channels '+path)
         matrix = om.MMatrix(mc.xform(path,q=True,ws=True,matrix=True))*data.rotation.asMatrix()
         for i,value in enumerate(data.offset):
             matrix[12+i] -= om.MDistance(value).asUnits(om.MDistance.uiUnit())
         transforms.append((path,list(matrix)))
     with action('Asset Library alignment'):
         for path,matrix in transforms:
+            mc.xform(path,zeroTransformPivots=True)
             mc.xform(path,ws=True,matrix=matrix)
+            mc.xform(path,ws=True,pivots=(0,0,0),preserve=True)
+
+
+def preview_geometry(dag):
+    fn = om.MFnMesh(dag)
+    if mc.getAttr(dag.fullPathName()+'.displaySmoothMesh'):
+        smooth = fn.findPlug('outSmoothMesh',False).asMObject()
+        if not smooth.isNull():
+            fn = om.MFnMesh(smooth)
+    matrix = dag.inclusiveMatrix()
+    points = [pt*matrix for pt in fn.getPoints(om.MSpace.kObject)]
+    normals = [om.MVector(n).transformAsNormal(matrix).normal() for n in fn.getNormals(om.MSpace.kObject)]
+    return fn,points,normals
 
 
 def render(data, size=640):
@@ -146,16 +182,24 @@ def render(data, size=640):
     basis = camera_basis()
     triangles = []
     corner_normals = []
-    rotation = getattr(data,'rotation',om.MQuaternion())
-    for dag,pts in data:
-        fn = om.MFnMesh(dag)
+    view = None
+    if not mc.about(batch=True):
+        from maya.api import OpenMayaUI as ui
+        view = ui.M3dView.active3dView()
+        projection = view.modelViewMatrix()*view.projectionMatrix()
+    # Frame the source as seen in the viewport. Alignment only affects export.
+    for dag,_ in data:
+        fn,points,normals = preview_geometry(dag)
         indices = np.asarray(fn.getTriangles()[1]).reshape(-1,3)
-        xyz = np.array([(v.x,v.y,v.z) for v in pts]) @ basis
+        xyz = np.array([(v.x,v.y,v.z) for v in points]) @ basis
+        if view is not None:
+            clip = np.array([tuple(v*projection) for v in points])
+            if np.all(clip[:,3]>1e-8):
+                xyz[:,:2] = clip[:,:2]/clip[:,3,None]*[view.portWidth(),-view.portHeight()]
         triangles.append(xyz[indices])
         offsets = np.asarray(fn.getTriangleOffsets()[1]).reshape(-1,3)
         ids = np.asarray(fn.getNormalIds()[1])[offsets]
-        normals = np.array([tuple(om.MVector(n).rotateBy(rotation)) for n in fn.getNormals(WORLD)])
-        corner_normals.append((normals @ basis)[ids])
+        corner_normals.append((np.array([tuple(n) for n in normals]) @ basis)[ids])
     shading = np.concatenate(corner_normals)
     tri = np.concatenate(triangles)
     lo,hi = tri.min(axis=(0,1)),tri.max(axis=(0,1))
@@ -165,8 +209,9 @@ def render(data, size=640):
     # Rasterize projected bounding boxes in bounded batches. Depth is tested
     # per sample, so intersecting parts and long triangles occlude correctly.
     depth = np.full(size*size,-np.inf)
-    pixels = np.empty((size*size,3),dtype=np.uint8)
-    pixels[:] = [38,41,46]
+    pixels = np.zeros((size*size,4),dtype=np.uint8)
+    half = key + [0.,0.,1.]
+    half /= np.linalg.norm(half)
     low = np.floor(tri[:,:,:2].min(axis=1)).astype(int).clip(0,size-1)
     high = np.ceil(tri[:,:,:2].max(axis=1)).astype(int).clip(0,size-1)
     widths,heights = (high-low+1).T
@@ -200,10 +245,15 @@ def render(data, size=640):
         normal /= np.maximum(1e-12,np.linalg.norm(normal,axis=1))[:,None]
         diffuse = np.clip((normal*key).sum(axis=1),0,1)
         rim = (1-np.abs(normal[:,2]))**3
-        levels = np.clip(90+134*diffuse+30*rim,0,239).astype(int)
-        pixels[idx[front]] = levels[:,None]+[0,7,15]
+        # Glossy key light and a narrower studio reflection on the right.
+        gloss = np.clip((normal*half).sum(axis=1),0,1)
+        highlight = 34*gloss**18 + 56*gloss**95
+        reflection = np.clip(normal[:,0]*.78-normal[:,1]*.16+normal[:,2]*.605,0,1)
+        levels = 98+115*diffuse+38*rim+highlight+45*reflection**48
+        pixels[idx[front],:3] = np.clip(levels[:,None]+[0,7,19],0,255).astype(np.uint8)
+        pixels[idx[front],3] = 255
         first = stop
-    return G.QImage(pixels.data,size,size,size*3,G.QImage.Format_RGB888).copy()
+    return G.QImage(pixels.data,size,size,size*4,G.QImage.Format_RGBA8888).copy()
 
 
 @contextmanager
@@ -223,6 +273,8 @@ def copies(data, neutral, triangulate):
             fn = om.MFnMesh(obj)
             fn.setPoints(pts)
             shape = om.MFnDagNode(obj).fullPathName()
+            for attr in ('smoothLevel','displaySmoothMesh'):
+                mc.setAttr(shape+'.'+attr,mc.getAttr(dag.fullPathName()+'.'+attr))
             mc.sets(shape,e=True,forceElement='initialShadingGroup')
             if not neutral:
                 shaders,ids = om.MFnMesh(dag).getConnectedShaders(dag.instanceNumber())
@@ -233,6 +285,9 @@ def copies(data, neutral, triangulate):
                         mc.sets(shape if len(faces)==len(ids) else faces,e=True,forceElement=sg)
             if triangulate:
                 mc.polyTriangulate(shape,ch=False)
+        mc.addAttr(root,longName='mpAuthoredPivot',attributeType='bool',defaultValue=True,hidden=True)
+        for node in [root]+(mc.listRelatives(root,ad=True,type='transform',f=True) or []):
+            mc.xform(node,ws=True,pivots=data.pivot,preserve=True)
         mc.select(root,r=True,hierarchy=True)
         yield
     finally:
@@ -247,11 +302,11 @@ def copies(data, neutral, triangulate):
 def save_asset(folder,name,data,image,neutral):
     name = checked(name)
     if any(p.stem.casefold()==name.casefold() for p in folder.iterdir()):
-        raise ValueError('Имя уже занято. Укажите новую версию.')
+        raise ValueError('Name taken. Choose a new name.')
     with tempfile.TemporaryDirectory(dir=folder,prefix='.mp-') as tmp:
         base = Path(tmp)
         if not image.save(str(base/(name+'.png'))):
-            raise IOError('Не удалось записать PNG')
+            raise IOError('Could not save PNG')
         with copies(data,neutral,False):
             mc.file((base/(name+'.ma')).as_posix(),es=True,force=True,type='mayaAscii',
                     constructionHistory=False,channels=False,constraints=False,expressions=False)
@@ -344,9 +399,15 @@ WORLD = om.MSpace.kWorld
 UP = om.MVector(0,1,0)
 
 
+class Targets(list):
+    def __init__(self):
+        super().__init__()
+        self.parents = []
+
+
 def targets():
     active = om.MGlobal.getActiveSelectionList()
-    result = []
+    result = Targets()
     for i in range(active.length()):
         try:
             path,comp = active.getComponent(i)
@@ -361,7 +422,7 @@ def targets():
                 it = om.MItMeshPolygon(path)
                 it.setIndex(index)
                 center = it.center(WORLD)
-                normal = it.getNormal(WORLD)
+                normal = fn.getPolygonNormal(index,WORLD)
             elif kind==om.MFn.kMeshVertComponent:
                 center = fn.getPoint(index,WORLD)
                 normal = fn.getVertexNormal(index,True,WORLD)
@@ -371,10 +432,11 @@ def targets():
                 center = it.center(WORLD)
                 normal = sum((fn.getPolygonNormal(face,WORLD) for face in it.getConnectedFaces()),om.MVector())
             else:
-                raise ValueError('Выберите грани, вершины или рёбра')
+                raise ValueError('Select faces, vertices or edges')
             if normal.length()<1e-8:
-                raise ValueError('У компонента нет однозначной нормали')
+                raise ValueError('Component has no unique normal')
             result.append((om.MVector(center),normal.normal()))
+            result.parents.append(path.fullPathName().rsplit('|',2)[0])
     return result
 
 
@@ -398,7 +460,8 @@ PART_TAG = 'mpLibraryPart'
 def asset_parts(root):
     children = mc.listRelatives(root,children=True,fullPath=True,type='transform') or []
     if mc.attributeQuery(ASSET_TAG,node=root,exists=True):
-        return [c for c in children if mc.attributeQuery(PART_TAG,node=c,exists=True)]
+        shapes = mc.listRelatives(root,shapes=True,noIntermediate=True,fullPath=True,type='mesh') or []
+        return [c for c in shapes+children if mc.attributeQuery(PART_TAG,node=c,exists=True)]
     # Placements saved before the library started tagging transforms.
     if re.fullmatch(r'MP_Placement[0-9]+',root.split('|')[-1]):
         return [c for c in children if re.match(r'MP_Asset[0-9]*:',c.split('|')[-1])]
@@ -434,49 +497,103 @@ def replace_assets(roots,base,name):
         temp = base if i==len(roots)-1 else mc.duplicate(base,rr=True,name='MP_Placement#')[0]
         parts = asset_parts(temp)
         if not parts:
-            raise ValueError('Не удалось подготовить новую модель')
-        mc.parent(*parts,root,relative=True)
+            raise ValueError('Could not prepare replacement')
+        anchor = om.MVector(mc.xform(root,q=True,ws=True,rp=True))
+        origin = om.MVector(mc.xform(root,q=True,ws=True,matrix=True)[12:15])
+        if (anchor-origin).length()>1e-9:
+            inverse = om.MMatrix(mc.xform(root,q=True,ws=True,matrix=True)).inverse()
+            offset = (anchor-origin)*inverse
+            for part in parts:
+                if mc.nodeType(part)=='transform':
+                    mc.move(*list(offset),part,relative=True,localSpace=True)
+                else:
+                    mc.move(*list(offset),part+'.vtx[*]',relative=True,objectSpace=True)
+        for part in parts:
+            mc.parent(part,root,shape=mc.nodeType(part)=='mesh',relative=True)
         mark_asset(root,name)
         mc.delete(temp)
     mc.delete(old)
     mc.select(roots,replace=True)
 
 
-def place_nodes(nodes,points,scale):
+def place_nodes(nodes,points,scale,name="Asset",parent=""):
     transforms = mc.ls(nodes,type='transform',long=True) or []
     roots = [t for t in transforms if t.count('|')==1 and
              mc.listRelatives(t,ad=True,type='mesh',fullPath=True)]
     if not roots:
-        raise ValueError('Нет импортированных мешей')
+        raise ValueError('No imported meshes')
     bounds = mc.exactWorldBoundingBox(roots)
     pivot = mc.xform(roots[0],q=True,ws=True,rp=True)
-    if len(roots)>1 or any(pivot[i]<bounds[i]-1e-5 or pivot[i]>bounds[i+3]+1e-5 for i in range(3)):
+    authored = mc.attributeQuery('mpAuthoredPivot',node=roots[0],exists=True)
+    outside = any(pivot[i]<bounds[i]-1e-5 or pivot[i]>bounds[i+3]+1e-5 for i in range(3))
+    if len(roots)>1 or (outside and not authored):
         pivot = [(bounds[0]+bounds[3])/2,bounds[1],(bounds[2]+bounds[5])/2]
     base = mc.group(roots,absolute=True,world=True,name='MP_Placement#')
     mc.xform(base,ws=True,pivots=(0,0,0))
     children = mc.listRelatives(base,children=True,fullPath=True,type='transform')
     mc.move(*[-v for v in pivot],*children,relative=True,worldSpace=True)
-    for child in children:
-        if not mc.attributeQuery(PART_TAG,node=child,exists=True):
-            mc.addAttr(child,longName=PART_TAG,attributeType='bool',hidden=True,defaultValue=True)
+    # Bake imported transforms, keeping separate parts editable under one root.
+    mc.delete(children,constructionHistory=True)
+    mc.makeIdentity(children,apply=True,t=True,r=True,s=True,preserveNormals=True)
+    shapes = mc.listRelatives(base,ad=True,fullPath=True,type='mesh',noIntermediate=True) or []
+    for shape in shapes:
+        owner = base
+        if len(shapes)>1:
+            part_name = shape.rsplit('|',2)[-2].split(':')[-1]
+            created = mc.createNode('transform',name=part_name,parent=base,skipSelect=True)
+            owner = '|'+base.lstrip('|')+'|'+created.split('|')[-1]
+        attached = mc.parent(shape,owner,shape=True,relative=True)[0]
+        part = owner if len(shapes)>1 else attached
+        if not mc.attributeQuery(PART_TAG,node=part,exists=True):
+            mc.addAttr(part,longName=PART_TAG,attributeType='bool',hidden=True,defaultValue=True)
+    mc.delete(children)
+    label = re.sub('[^a-zA-Z0-9_]', '_', name)
+    if not label or label[0].isdigit():
+        label = 'Asset_'+label
+    base = mc.rename(base,label+'#')
     placed = []
-    for i,(center,normal) in enumerate(points or [(om.MVector(),UP)]):
-        node = base if not i else mc.duplicate(base,rr=True,name='MP_Placement#')[0]
+    destinations = points or [(om.MVector(),UP)]
+    bases = [base]+[mc.duplicate(base,rr=True,name=label+'#')[0] for _ in destinations[1:]]
+    for i,(center,normal) in enumerate(destinations):
+        node = '|'+bases[i].lstrip('|')
         rot = UP.rotateTo(normal).asEulerRotation()
         mc.xform(node,translation=list(center*units()),rotation=[math.degrees(v) for v in rot],
                  scale=(scale,)*3)
-        placed.append('|' + node.lstrip('|'))
+        dest = points.parents[i] if isinstance(points,Targets) and points else parent
+        if dest:
+            new = mc.parent(node,dest,absolute=True)[0]
+            node = dest+'|'+new.split('|')[-1]
+        placed.append(node)
     mc.select(placed,replace=True)
     return placed
 
 
 class ScaleLabel(W.QLabel):
     def __init__(self,owner):
-        super().__init__('Масштаб')
+        super().__init__('Scale')
         self.owner = owner
         self.setCursor(Qt.SizeHorCursor)
-        self.setToolTip('Тяните ЛКМ для изменения масштаба')
+        self.setToolTip('Drag left or right to scale')
         self.start = None
+
+    def enterEvent(self,e):
+        super().enterEvent(e)
+        if not getattr(self,'override',False):
+            W.QApplication.setOverrideCursor(Qt.SizeHorCursor)
+            self.override = True
+
+    def release_cursor(self):
+        if getattr(self,'override',False):
+            W.QApplication.restoreOverrideCursor()
+            self.override = False
+
+    def leaveEvent(self,e):
+        self.release_cursor()
+        super().leaveEvent(e)
+
+    def hideEvent(self,e):
+        self.release_cursor()
+        super().hideEvent(e)
 
     def mousePressEvent(self,e):
         if e.button()==Qt.LeftButton:
@@ -584,6 +701,20 @@ class Tabs(W.QTabBar):
 
 
 class Placement(C.QObject):
+    NATIVE_TOOLS = ('moveSuperContext','rotateSuperContext','scaleSuperContext','ShowManips')
+
+    def hide_native_tool(self):
+        if len(self.roots)==1:
+            tool = mc.currentCtx()
+            if tool in self.NATIVE_TOOLS:
+                mc.setToolTo('selectSuperContext')
+                self.previous_tool = tool
+
+    def restore_native_tool(self):
+        previous,self.previous_tool = self.previous_tool,None
+        if previous and mc.currentCtx()=='selectSuperContext':
+            mc.setToolTo(previous)
+
     def __init__(self,owner,roots,editing=False):
         super().__init__(owner)
         self.owner = owner
@@ -591,11 +722,14 @@ class Placement(C.QObject):
         self.original = [mc.xform(r,q=True,matrix=True,os=True) for r in roots] if editing else None
         self.canvas = self.drag = None
         self.last_surface = None
+        self.hover_edge = None
         self.handles = []
         self.plane = G.QPolygonF()
         self.timer = C.QTimer(self)
         self.timer.timeout.connect(self.tick)
+        self.previous_tool = None
         if not mc.about(batch=True):
+            self.hide_native_tool()
             self.timer.start(40)
             W.QApplication.instance().installEventFilter(self)
             self.tick()
@@ -624,12 +758,15 @@ class Placement(C.QObject):
             self.canvas.deleteLater()
             self.canvas = None
         self.roots = []
+        self.restore_native_tool()
         self.deleteLater()
 
     def asset_frame(self):
         m = mc.xform(self.roots[0],q=True,matrix=True,ws=True)
         u,n,v = [om.MVector(m[i:i+3]).normal() for i in (0,4,8)]
-        c = om.MVector(m[12:15])/units()
+        if not self.drag:
+            self.drag_axes = [om.MVector(m[i:i+3]) for i in (0,4,8)]
+        c = om.MVector(mc.xform(self.roots[0],q=True,ws=True,rp=True))/units()
         from model_pack_linear_shift.overlay import Projection
         proj = Projection(self.view,self.canvas.width(),self.canvas.height())
         x,y,_ = proj.point(om.MPoint(c))
@@ -641,7 +778,8 @@ class Placement(C.QObject):
         from maya.api import OpenMayaUI as ui
         from shiboken6 import wrapInstance,isValid
         from model_pack_surface_fit_ui import Canvas
-        if self.owner.session is not None and not self.active():
+        if self.owner.session is not None and (not self.active() or
+                (len(self.roots)==1 and mc.currentCtx() in self.NATIVE_TOOLS)):
             self.owner.finish()
             return
         if len(self.roots)!=1:
@@ -659,6 +797,9 @@ class Placement(C.QObject):
             self.canvas.setGeometry(C.QRect(parent.mapToGlobal(C.QPoint()),parent.size()))
             self.canvas.setVisible(parent.isVisible())
             self.canvas.sync_occlusion()
+            if not self.drag:
+                pt = parent.mapFromGlobal(G.QCursor.pos())
+                self.hover_edge = self.edge_at(C.QPointF(pt)) if parent.rect().contains(pt) else None
             self.canvas.update()
         except RuntimeError:
             return
@@ -696,6 +837,32 @@ class Placement(C.QObject):
                 result = om.MVector(hit[0].x,hit[0].y,hit[0].z),fn.getPolygonNormal(hit[2],WORLD).normal()
         return result
 
+    def edge_at(self,pt):
+        if len(self.plane)!=4 or (self.handles and self.handles[0][1].contains(pt)):
+            return None
+        from model_pack_mirror_viewport import distance
+        corners = [(p.x(),p.y()) for p in self.plane]
+        gap,index = min((distance((pt.x(),pt.y()),corners[i],corners[(i+1)%4]),i)
+                        for i in range(4))
+        return index if gap<=6 else None
+
+    def height_axis(self,frame):
+        # Freeze the on-screen positive normal and its projection at mouse down.
+        from model_pack_linear_shift.overlay import Projection
+        c,n,_,_,radius = frame
+        proj = Projection(self.view,self.canvas.width(),self.canvas.height())
+        x,y,_ = proj.point(om.MPoint(c))
+        a,b,_ = proj.point(om.MPoint(c+n*radius))
+        length = math.hypot(a-x,y-b)
+        if length<24:
+            return C.QPointF(1,-1)/math.sqrt(2),radius/68,0.
+        depth = 0.
+        if proj.matrix is not None:
+            w = proj.clip_point(c)[3]
+            if w>1e-10:
+                depth = (proj.clip_point(c+n*radius)[3]/w-1)/radius
+        return C.QPointF(a-x,y-b)/length,radius/(length*max(.01,1+radius*depth)),depth
+
     def update_drag(self,pt):
         kind,start,frame,k,initial = self.drag
         c,n,u,v,radius = frame
@@ -712,10 +879,23 @@ class Placement(C.QObject):
             else:
                 angle = delta.x()*.01
             q = om.MQuaternion(angle,n)
+        elif kind=='edge':
+            direction = self.edge_direction
+            point = self.plane_point(pt,c,n)
+            if initial is not None and point is not None:
+                shift = (point-initial)*direction
+            else:
+                axis,step,depth = self.height_drag
+                shift = (delta.x()*axis.x()+delta.y()*axis.y())*step
+                shift /= max(.1,1-shift*depth)
+            mc.move(*list((c+direction*shift)*units()-om.MVector(
+                mc.xform(self.roots[0],q=True,ws=True,rp=True))),self.roots[0],relative=True,worldSpace=True)
+            return
         elif kind.startswith('offset'):
-            a,b = next(shape for key,shape in self.handles if key==kind)
-            axis = (b-a)/54
-            c += n*((delta.x()*axis.x()+delta.y()*axis.y())*radius/68*(1 if kind=='offset+' else -1))
+            axis,step,depth = self.height_drag
+            shift = (delta.x()*axis.x()+delta.y()*axis.y())*step
+            # Absolute displacement from press, independent of repaint/event rate.
+            c = c + n*(shift/max(.1,1-shift*depth))
         else:
             hit = self.surface(pt)
             if hit:
@@ -735,8 +915,13 @@ class Placement(C.QObject):
                     p = c+current-first
                 q = n.rotateTo(normal)
                 c = p-(initial-c) if initial is not None and not self.last_surface else p
-        axes = [a.rotateBy(q)*k for a in (u,n,v)]
-        mc.xform(self.roots[0],ws=True,matrix=[value for a in axes for value in (*a,0)]+[* (c*units()),1])
+        root = self.roots[0]
+        if not kind.startswith('offset'):
+            axes = [axis.rotateBy(q) for axis in self.drag_axes]
+            origin = mc.xform(root,q=True,ws=True,matrix=True)[12:15]
+            mc.xform(root,ws=True,matrix=[value for axis in axes for value in (*axis,0)]+[*origin,1])
+        current = om.MVector(mc.xform(root,q=True,ws=True,rp=True))
+        mc.move(*list(c*units()-current),root,relative=True,worldSpace=True)
 
     def eventFilter(self,obj,e):
         try:
@@ -777,7 +962,7 @@ class Placement(C.QObject):
             return False
         from model_pack_mirror_viewport import distance
         kind = 'free'
-        for name,shape in self.handles:
+        for name,shape in sorted(self.handles,key=lambda h:h[0]=='rotate'):
             if name=='scale':
                 match = shape.contains(pt)
             else:
@@ -786,7 +971,15 @@ class Placement(C.QObject):
                 kind = name
                 break
         frame = self.asset_frame()
-        initial = self.plane_point(pt,*frame[:2]) if self.plane.containsPoint(pt,Qt.OddEvenFill) or kind=='rotate' else None
+        self.hover_edge = self.edge_at(pt)
+        if self.hover_edge is not None:
+            kind = 'edge'
+            c,n,u,v,radius = frame
+            self.edge_direction = v if self.hover_edge%2==0 else u
+            self.height_drag = self.height_axis((c,self.edge_direction,u,v,radius))
+        if kind.startswith('offset'):
+            self.height_drag = self.height_axis(frame)
+        initial = self.plane_point(pt,*frame[:2]) if self.plane.containsPoint(pt,Qt.OddEvenFill) or kind in ('rotate','edge') else None
         mc.undoInfo(openChunk=True,chunkName='Asset placement')
         self.drag = kind,pt,frame,self.owner.factor.value(),initial
         if kind=='free' and initial is None:
@@ -841,7 +1034,7 @@ class Library(W.QFrame):
         self.heading.setObjectName('head')
         head.addWidget(self.heading,1)
         self.menu_btn = button(head,'...',self.options)
-        self.menu_btn.setToolTip('Поиск, папки и настройки')
+        self.menu_btn.setToolTip('Search, folders and settings')
         close = button(head,'×',self.close)
         for b in (close,self.menu_btn):
             b.setObjectName('small')
@@ -857,7 +1050,7 @@ class Library(W.QFrame):
             return layout
         left = page()
         self.search = W.QLineEdit()
-        self.search.setPlaceholderText('Поиск по библиотеке')
+        self.search.setPlaceholderText('Search library')
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.populate)
         left.addWidget(self.search)
@@ -903,7 +1096,9 @@ class Library(W.QFrame):
         line = row(left)
         self.session = None
         self.scale_label = ScaleLabel(self)
-        line.addWidget(self.scale_label,1)
+        line.setSpacing(5)
+        self.scale_label.setFixedWidth(self.scale_label.sizeHint().width()+4)
+        line.addWidget(self.scale_label)
         self.factor = W.QDoubleSpinBox()
         self.factor.setRange(.0001,10000)
         self.factor.setDecimals(4)
@@ -911,14 +1106,15 @@ class Library(W.QFrame):
         self.factor.setSingleStep(.05)
         self.factor.setValue(mc.optionVar(q=SCALE_KEY) if mc.optionVar(exists=SCALE_KEY) else 1)
         self.factor.valueChanged.connect(self.live_scale)
-        self.factor.setToolTip('Масштаб при импорте')
-        self.factor.setFixedWidth(134)
+        self.factor.setToolTip('Import scale')
+        self.factor.setFixedWidth(88)
         line.addWidget(self.factor)
-        button(left,'Редактировать выделенное',self.edit_selected)
-        button(left,'+   Добавить в библиотеку',self.begin)
+        line.addStretch(1)
+        button(line,'Edit Selected',self.edit_selected)
+        button(left,'+   Add to Library',self.begin)
         panel = page()
-        self.preview = W.QLabel('Выделите меш в Maya')
-        self.preview.setFixedHeight(172)
+        self.preview = W.QLabel('Select a mesh in Maya')
+        self.preview.setFixedHeight(292)
         self.preview.setAlignment(Qt.AlignCenter)
         self.preview.setStyleSheet('background:#292929;border-radius:8px')
         panel.addWidget(self.preview)
@@ -927,25 +1123,28 @@ class Library(W.QFrame):
         form = W.QFormLayout()
         panel.addLayout(form)
         self.name = W.QLineEdit()
-        form.addRow('Имя',self.name)
+        form.addRow('Name',self.name)
         self.align = W.QComboBox()
-        self.align.addItems(['Как в сцене','Центр в ноль','Основание на Y = 0','Гранью вниз'])
-        self.align.setCurrentIndex(2)
+        self.align.addItems(['As in Scene','Center at Origin','Base at Y = 0','Face Down'])
+        saved = mc.optionVar(q=ALIGN_KEY) if mc.optionVar(exists=ALIGN_KEY) else 2
+        self.align.setCurrentIndex(saved if saved in range(self.align.count()) else 2)
+        self.align.currentIndexChanged.connect(lambda index:mc.optionVar(iv=(ALIGN_KEY,index)))
+        self.source_group = None
         align_row = W.QHBoxLayout()
         self.align.setMinimumContentsLength(8)
         self.align.setSizeAdjustPolicy(W.QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.align.setSizePolicy(W.QSizePolicy.Ignored,W.QSizePolicy.Fixed)
         align_row.addWidget(self.align,1)
-        apply_btn = button(align_row,'Применить',self.align_selection)
-        apply_btn.setToolTip('Выровнять выделение в сцене · Ctrl+Z для отмены')
-        form.addRow('Выравнивание',align_row)
-        self.neutral = W.QCheckBox('Заменить материалы на Lambert')
+        apply_btn = button(align_row,'Apply',self.align_selection)
+        apply_btn.setToolTip('Align selection in Maya · Ctrl+Z to undo')
+        form.addRow('Alignment',align_row)
+        self.neutral = W.QCheckBox('Replace materials with Lambert')
         panel.addWidget(self.neutral)
         panel.addStretch()
-        button(panel,'Обновить превью выделения',self.prepare)
+        button(panel,'Update Preview',self.prepare)
         actions = row(panel)
-        button(actions,'Назад',self.back)
-        button(actions,'Сохранить в библиотеку',self.export)
+        button(actions,'Back',self.back)
+        button(actions,'Save to Library',self.export)
         self.status = W.QLabel()
         self.status.setFixedHeight(17)
         self.status.setStyleSheet('color:#c4c6c5;font-size:11px')
@@ -963,11 +1162,11 @@ class Library(W.QFrame):
         self.finish()
         roots = selected_assets()
         if len(roots)!=1:
-            raise ValueError('Выделите один меш из библиотеки в сцене')
+            raise ValueError('Select one library mesh in Maya')
         mc.select(roots,replace=True)
         self.sync_scale(roots[0])
         self.session = Placement(self,roots,editing=True)
-        self.status.setText('Правка   ·   Enter — готово   ·   Esc — отменить')
+        self.status.setText('Editing   ·   Enter — done   ·   Esc — cancel')
 
     def live_scale(self,k):
         mc.optionVar(fv=(SCALE_KEY,k))
@@ -979,7 +1178,7 @@ class Library(W.QFrame):
         session,self.session = self.session,None
         if session:
             session.stop()
-            self.status.setText('Двойной клик — добавить или заменить')
+            self.status.setText('Double-click to add or replace')
 
     def showEvent(self,event):
         super().showEvent(event)
@@ -1047,12 +1246,12 @@ class Library(W.QFrame):
             else:
                 self.search.show()
                 self.search.setFocus()
-        menu.addAction('Поиск',search)
-        menu.addAction('Обновить',self.refresh)
+        menu.addAction('Search',search)
+        menu.addAction('Refresh',self.refresh)
         menu.addSeparator()
-        menu.addAction('Новый раздел',lambda:self.add(0))
-        menu.addAction('Новая категория',lambda:self.add(1))
-        menu.addAction('Выбрать папку Hub…',self.choose)
+        menu.addAction('New Section',lambda:self.add(0))
+        menu.addAction('New Category',lambda:self.add(1))
+        menu.addAction('Choose Hub Folder…',self.choose)
         menu.exec(G.QCursor.pos())
 
     def context(self,pos):
@@ -1062,9 +1261,45 @@ class Library(W.QFrame):
         self.grid.setCurrentItem(item)
         menu = W.QMenu(self)
         for i in range(self.format.count()):
-            action = menu.addAction('Импортировать '+self.format.itemText(i))
+            action = menu.addAction('Import '+self.format.itemText(i))
             action.triggered.connect(lambda checked=False,index=i:self.import_as(index))
+        menu.addSeparator()
+        menu.addAction('Remove from Library',self.remove_asset)
         menu.exec(G.QCursor.pos())
+
+    @guard
+    def remove_asset(self):
+        item = self.grid.currentItem()
+        if not item:
+            return
+        self.dismiss()
+        files = item.data(Qt.UserRole)[2]
+        paths = [Path(f) for ext,f in files.items() if ext in FORMATS+IMAGES]
+        folder = paths[0].parent.resolve()
+        if not folder.is_relative_to(self.root.resolve()) or any(
+                p.is_symlink() or p.parent.resolve()!=folder or not p.is_file() for p in paths):
+            raise ValueError('Check the folder and refresh the library')
+        if W.QMessageBox.question(self,'Remove from Library',
+                f'Remove “{item.text()}” from the library?\nThe mesh and preview will move to .trash in the category folder. Scene objects will stay in place.',
+                W.QMessageBox.Yes|W.QMessageBox.No,W.QMessageBox.No)!=W.QMessageBox.Yes:
+            return
+        trash = folder/'.trash'
+        trash.mkdir(exist_ok=True)
+        if trash.resolve().parent!=folder:
+            raise ValueError('Invalid trash path')
+        dest = Path(tempfile.mkdtemp(dir=trash,prefix='asset-'))
+        moved = []
+        try:
+            for src in paths:
+                src.rename(dest/src.name)
+                moved.append(src)
+        except OSError:
+            for src in reversed(moved):
+                (dest/src.name).rename(src)
+            raise
+        self.refresh()
+        self.status.setText('Moved to .trash')
+        self.status.setToolTip(str(dest))
 
     def import_as(self,index):
         self.format.setCurrentIndex(index)
@@ -1073,25 +1308,25 @@ class Library(W.QFrame):
     def begin(self):
         self.finish()
         if not self.folder():
-            self.status.setText('Сначала создайте категорию через ⋯')
+            self.status.setText('Create a category using ⋯ first')
             return
         self.dismiss()
-        self.align.setCurrentIndex(2)
+        self.source_group = None
         self.name.clear()
-        self.preview.setText('Выделите меш в Maya')
+        self.preview.setText('Select a mesh in Maya')
         self.pages.setCurrentIndex(1)
         self.menu_btn.hide()
-        self.heading.setText('Добавить в библиотеку')
+        self.heading.setText('Add to Library')
         if mc.ls(sl=True):
             self.prepare()
         else:
-            self.status.setText('Выделите меш и обновите превью')
+            self.status.setText('Select a mesh and update the preview')
 
     def back(self):
         self.pages.setCurrentIndex(0)
         self.menu_btn.show()
         self.heading.setText('Asset Library')
-        self.status.setText('Двойной клик — добавить или заменить')
+        self.status.setText('Double-click to add or replace')
 
     def zoom(self,n):
         self.grid.setIconSize(C.QSize(n,n))
@@ -1107,7 +1342,8 @@ class Library(W.QFrame):
             while bar.count():
                 bar.removeTab(0)
             for path in paths:
-                index = bar.addTab(path.name.replace('&','&&'))
+                label = {'Болт':'Bolts','Шурупы':'Screws','Винт':'Machine Screws','Коннект':'Connectors','Флоатер':'Floaters','Сетка':'Grids','Ёмкости':'Tanks','Дворники':'Wipers','Инструмент':'Tools','Крепёж':'Fasteners','Люк':'Hatches','Ремни':'Straps','Свет':'Lights','Шасси':'Chassis','Эл. двери':'Door Parts'}.get(path.name,path.name)
+                index = bar.addTab(label.replace('&','&&'))
                 bar.setTabData(index,path)
                 if path==selected:
                     bar.setCurrentIndex(index)
@@ -1127,7 +1363,7 @@ class Library(W.QFrame):
 
     @guard
     def choose(self):
-        path = W.QFileDialog.getExistingDirectory(self,'Папка Hub',str(self.root))
+        path = W.QFileDialog.getExistingDirectory(self,'Hub Folder',str(self.root))
         if path:
             self.root = Path(path)
             mc.optionVar(sv=(OPT,path))
@@ -1136,9 +1372,9 @@ class Library(W.QFrame):
     def add(self,i):
         parent = self.root if not i else self.folder(0)
         if not parent:
-            self.status.setText('Сначала создайте раздел')
+            self.status.setText('Create a section first')
             return
-        name,ok = W.QInputDialog.getText(self,'Новая папка','Имя')
+        name,ok = W.QInputDialog.getText(self,'New Folder','Name')
         if ok:
             try:
                 dest = parent/checked(name)
@@ -1155,7 +1391,7 @@ class Library(W.QFrame):
         self.grid.clear()
         text = self.search.text().strip().casefold()
         folder = self.folder()
-        self.target.setText('Папка  ›  '+(str(folder.relative_to(self.root)) if folder else 'выберите категорию'))
+        self.target.setText('Folder  ›  '+(str(folder.relative_to(self.root)) if folder else 'choose a category'))
         for cat,name,files in self.records:
             if text:
                 if text not in (str(cat.relative_to(self.root))+' '+name).casefold():
@@ -1169,7 +1405,7 @@ class Library(W.QFrame):
             item.setData(Qt.UserRole,(mesh,img,files))
             self.grid.addItem(item)
         self.inspect()
-        self.status.setText(f'{self.grid.count()} из {len(self.records)}   ·   Двойной клик — импорт')
+        self.status.setText(f'{self.grid.count()} of {len(self.records)}   ·   Double-click to import')
 
     def display(self,pix):
         self.preview.setPixmap(pix.scaled(self.preview.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
@@ -1180,12 +1416,24 @@ class Library(W.QFrame):
         if item:
             mesh,img,files = item.data(Qt.UserRole)
             self.format.addItems([e[1:].upper() for e in mesh])
-            self.status.setText(item.text()+'   ·   '+(' / '.join(e[1:].upper() for e in mesh) or 'Нет модели'))
+            self.status.setText(item.text()+'   ·   '+(' / '.join(e[1:].upper() for e in mesh) or 'No mesh'))
+
+    def export_group(self):
+        selected = mc.ls(sl=True,long=True) or []
+        if len(selected)==1 and '.' not in selected[0] and mc.nodeType(selected[0])=='transform':
+            obj = selected[0]
+            self.source_group = obj if not mc.listRelatives(obj,shapes=True,type='mesh') else None
+        elif not (self.source_group and selected and all(
+                item.startswith(self.source_group+'|') and '.f[' in item for item in selected)):
+            self.source_group = None
+        return self.source_group
 
     @guard
     def align_selection(self):
-        apply_alignment(self.align.currentIndex())
-        self.align.setCurrentIndex(0)
+        if self.align.currentIndex()==3 and not mc.filterExpand(sm=34):
+            self.status.setText('Select support faces, then click Apply')
+            return
+        apply_alignment(self.align.currentIndex(),self.export_group())
         self.prepare()
 
     @guard
@@ -1195,7 +1443,7 @@ class Library(W.QFrame):
         points = targets()
         replace = [] if points else selected_assets()
         if any(mc.referenceQuery(r,isNodeReferenced=True) or mc.lockNode(r,q=True,lock=True)[0] for r in replace):
-            raise ValueError('Нельзя заменить заблокированный меш или ссылку')
+            raise ValueError('Cannot replace a locked or referenced mesh')
         with action('Asset Library replace' if replace else 'Asset Library import'):
             self.insert(points,replace)
 
@@ -1203,6 +1451,14 @@ class Library(W.QFrame):
         item = self.grid.currentItem()
         if not item or not self.format.count():
             return
+        parent = ''
+        selection = mc.ls(sl=True,long=True,objectsOnly=True) or []
+        if not points and not replace and len(selection)==1:
+            obj = selection[0]
+            if mc.nodeType(obj)=='mesh':
+                obj = obj.rsplit('|',1)[0]
+            if mc.nodeType(obj)=='transform':
+                parent = obj.rsplit('|',1)[0]
         ext = '.'+self.format.currentText().lower()
         file = item.data(Qt.UserRole)[2][ext]
         from maya import mel
@@ -1220,35 +1476,40 @@ class Library(W.QFrame):
             nodes = mc.file(source.as_posix(),i=True,returnNewNodes=True,ignoreVersion=True,
                             executeScriptNodes=False,mergeNamespacesOnClash=False,namespace=namespace)
         if not mc.ls(nodes,type='mesh'):
-            raise ValueError('Файл не добавил полигональную геометрию')
-        placed = place_nodes(nodes,points,self.factor.value())
+            raise ValueError('File contains no polygon meshes')
+        placed = place_nodes(nodes,points,self.factor.value(),file.stem,parent)
         if replace:
             mark_asset(placed[0],file.stem)
             replace_assets(replace,placed[0],file.stem)
             self.sync_scale(replace[0])
             self.session = Placement(self,replace,editing=True)
-            self.status.setText('Замена · Ctrl+Z — вернуть прежний меш')
+            self.status.setText('Replaced · Ctrl+Z to restore')
             return
         for root in placed:
             mark_asset(root,file.stem)
         self.session = Placement(self,placed)
-        self.status.setText(f'{len(placed)} шт.   ·   Enter — готово   ·   Esc — отменить')
+        self.status.setText(f'{len(placed)} placed   ·   Enter — done   ·   Esc — cancel')
 
     @guard
     def prepare(self):
-        data,box = snapshot(self.align.currentIndex())
+        mode = self.align.currentIndex()
+        group = self.export_group()
+        as_is = mode==3 and not mc.filterExpand(sm=34)
+        data,box = snapshot(0 if as_is else mode,group=group)
         image = render(data)
         self.display(G.QPixmap.fromImage(image))
         if not self.name.text():
-            self.name.setText(data[0][0].fullPathName().split('|')[-2].split(':')[-1])
-        self.status.setText(f'{len(data)} меш.   ·   {box.width:.3g} × {box.height:.3g} × {box.depth:.3g} см')
+            self.name.setText((group or data[0][0].fullPathName().rsplit('|',1)[0]).split('|')[-1].split(':')[-1])
+        self.status.setText(f'Meshes: {len(data)}   ·   {box.width:.3g} × {box.height:.3g} × {box.depth:.3g} cm')
+        if as_is:
+            self.status.setText("No faces selected · Saving as in scene")
         return data,image
 
     @guard
     def export(self):
         folder = self.folder()
         if not folder:
-            raise ValueError('Сначала создайте категорию')
+            raise ValueError('Create a category first')
         result = self.prepare()
         if not result:
             return
@@ -1260,7 +1521,7 @@ class Library(W.QFrame):
         found = self.grid.findItems(name,Qt.MatchExactly)
         if found:
             self.grid.setCurrentItem(found[0])
-        self.status.setText('Сохранено в '+str(folder/name)+'.ma')
+        self.status.setText('Saved to '+str(folder/name)+'.ma')
 
 
 def show(parent):

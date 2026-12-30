@@ -428,11 +428,16 @@ class Canvas(OccludedCanvas):
             # A screen-space fallback keeps normal arrows usable head-on.
             normal_tip=point(c+n*radius);direction=normal_tip-center;length=math.hypot(direction.x(),direction.y())
             direction=direction/length if length>=24 else QtCore.QPointF(.70710678,-.70710678)
-            for sign,label in ((1,'offset+'),(-1,'offset-')):
-                a=center+direction*(18*sign);b=center+direction*(72*sign);color=QtGui.QColor('#7acde4')
-                p.setPen(QtGui.QPen(color,2));p.drawLine(a,b);head(b,a,color)
-                p.drawText(b+QtCore.QPointF(5,-4),'+' if sign>0 else '−')
-                m.handles.append((label,(a,b)))
+            if length>=24 or not hasattr(m,'edge_at'):
+                for sign,label in ((1,'offset+'),(-1,'offset-')):
+                    a=center+direction*(18*sign);b=center+direction*(72*sign);color=QtGui.QColor('#7acde4')
+                    p.setPen(QtGui.QPen(color,2));p.drawLine(a,b);head(b,a,color)
+                    p.drawText(b+QtCore.QPointF(5,-4),'+' if sign>0 else '−')
+                    m.handles.append((label,(a,b)))
+            if getattr(m,'hover_edge',None) is not None:
+                i=m.hover_edge
+                p.setPen(QtGui.QPen(QtGui.QColor('#ff3434'),3))
+                p.drawLine(corners[i],corners[(i+1)%4])
         except (ValueError,RuntimeError):m.handles=[]
 
 class Tool(QtCore.QObject):

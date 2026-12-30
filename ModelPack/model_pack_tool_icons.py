@@ -206,7 +206,7 @@ def tool_pixmap(name,color,size,ratio=1.0,progress=None,ghost=False):
  if len(_TOOL_CACHE)>4000:_TOOL_CACHE.clear()
  _TOOL_CACHE[key]=pix;return pix
 
-MESH_MOTION = frozenset(GROUPS['Mesh']) - {'Symmetry Edit','Asset Library'}
+MESH_MOTION = frozenset(GROUPS['Mesh']) - {'Symmetry Edit'}
 CURVE_MOTION = frozenset(GROUPS['Curves']) - {'Curve Mesh'}
 TOOL_MOTION = MESH_MOTION.union(GROUPS['Edges'], CURVE_MOTION, GROUPS['Surface'])
 
@@ -236,7 +236,38 @@ def paint_tool_motion(p, rect, color, name, motion):
     p.scale(rect.width()/24.,rect.height()/24.)
     p.setBrush(QtCore.Qt.NoBrush)
     pen()
-    if name in ('Combine','Separate'):
+    if name == 'Asset Library':
+        turn = pulse
+        opening = pulse
+        # Both panels share the hinge and the same projective width vector.
+        def project(x,y,cover=False):
+            u,v = (x-2)/20.,(20-y)/13.
+            dx,dy,dw = (-3.35,-10.65,-.035) if cover else (1.95,-14.25,.04)
+            w = 1+turn*(dw*v-.028*u)
+            px = 6.5+14.35*u+dx*v
+            py = 18+2.05*u+dy*v
+            return ((x+turn*(px-x))/w,(y+turn*(py-y))/w)
+        def stroke(coords,cover=False,badge=False):
+            if badge:
+                # Foreshorten the badge without letting it touch the hinge.
+                coords = [(x+opening*((12-x)*.12+(14-y)*.34),y-.85*opening) for x,y in coords]
+            line(*(project(x,y,cover) for x,y in coords))
+        cover = [(2,20),(2,4),(9,4),(12,7),(22,7),(22,20),(2,20)]
+        if opening>.001:
+            # Only the back rim above and beside the front flap is visible.
+            mask = QtGui.QPainterPath()
+            mask.addRect(box(-1,-1,26,26))
+            mask.addPolygon(QtGui.QPolygonF([point(*project(x,y,True)) for x,y in cover]))
+            mask.setFillRule(QtCore.Qt.OddEvenFill)
+            p.save()
+            p.setClipPath(mask,QtCore.Qt.IntersectClip)
+            stroke([(2,20),(2,7),(22,7),(22,20)])
+            p.restore()
+        stroke(cover,True)
+        stroke([(8,12),(12,10),(16,12),(16,16),(12,18),(8,16),(8,12)],True,badge=True)
+        stroke([(8,12),(12,14),(16,12)],True,badge=True)
+        stroke([(12,14),(12,18)],True,badge=True)
+    elif name in ('Combine','Separate'):
         separate = name == 'Separate'
         p.setOpacity(fade)
         p.translate(12,12)
